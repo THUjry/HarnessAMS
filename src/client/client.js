@@ -156,6 +156,22 @@ window.__ModuleLoader__.load({
         'auto.relDay': '{n} 天 {m} 小时前',
         'auto.relDayOnly': '{n} 天前',
         'auto.detailFailed': '加载运行详情失败：{msg}',
+        'auto.colPrompt': '进度提示词',
+        'auto.copyBtn': '复制',
+        'auto.copyHint': '复制描述任务当前状态的提示词（运行中＝进度、失败＝诊断、已结束＝摘要）',
+        'auto.colAuto': '失败后自动分析',
+        'auto.autoHint': '任务失败后自动起新会话分析',
+        'auto.autoSaveFailed': '保存自动分析开关失败：{msg}',
+        'auto.copyPrompt': '复制进度提示词',
+        'auto.newSession': '起新会话分析',
+        'auto.analyzeFailed': '分析请求失败：{msg}',
+        'auto.noteCopied': '已复制到剪贴板',
+        'auto.copyFailed': '复制失败，请重试',
+        'auto.diagDone': '诊断会话已创建 {id} — 请到左侧会话树查看。',
+        'auto.diagFail': '创建诊断会话失败：{err}',
+        'auto.autoDiagDone': '已自动创建诊断会话 {id}',
+        'auto.resultRunning': '运行中',
+        'auto.progressLine': '已执行 {done}/{total} · 当前：{current}',
         'tasks.storeSkipped': 'sessions.json 有 {n} 处不合规内容被跳过',
         'dash.noReports': '（暂无报告）',
         'dash.addTitle': '添加 HTML 报告',
@@ -279,6 +295,12 @@ window.__ModuleLoader__.load({
         'selfchk.summaryFail': '自检失败',
         'selfchk.diagDone': '已创建诊断会话 {id} — 请到左侧会话树查看。',
         'selfchk.diagFail': '创建诊断会话失败：{err}',
+        'selfchk.endAction': '自检结束行为',
+        'selfchk.endHint': '自检失败后诊断提示词的去向',
+        'selfchk.endInject': '提示词注入发起会话（本项目）',
+        'selfchk.endSession': '自动起新会话分析',
+        'selfchk.endSaveFailed': '保存结束行为失败：{msg}',
+        'selfchk.diagInjected': '诊断提示词已注入发起会话 {id} — 该会话将开始分析。',
         'guide.s6t': '仿真进度卡片',
         'guide.s6': '会话里的 batch_poll 调用渲染为专属进度卡片：调用瞬间即显示 0/N 首帧，运行中自动刷新（远程批直读远端进度，本机扫批读本地进度文件；wait_sec 阻塞等待期间全程刷新），并汇总已完成几批、多少个仿真、待完成多少；其余工具调用回退为原始 JSON 显示。不需要时可在控制台页「显示设置」关闭（默认开启）。',
         'set.title': '显示设置',
@@ -422,6 +444,22 @@ window.__ModuleLoader__.load({
         'auto.relDay': '{n}d {m}h ago',
         'auto.relDayOnly': '{n}d ago',
         'auto.detailFailed': 'failed to load run details: {msg}',
+        'auto.colPrompt': 'Progress prompt',
+        'auto.copyBtn': 'Copy',
+        'auto.copyHint': 'Copy a prompt describing the task\'s current run state (running = progress, failed = diagnosis, finished = summary)',
+        'auto.colAuto': 'Auto-analyze on failure',
+        'auto.autoHint': 'Spawn a diagnosis session automatically when the task fails',
+        'auto.autoSaveFailed': 'failed to save the auto-analysis flag: {msg}',
+        'auto.copyPrompt': 'Copy progress prompt',
+        'auto.newSession': 'New session analysis',
+        'auto.analyzeFailed': 'analysis request failed: {msg}',
+        'auto.noteCopied': 'Copied to clipboard',
+        'auto.copyFailed': 'Copy failed — try again',
+        'auto.diagDone': 'Diagnosis session {id} created — see the session tree.',
+        'auto.diagFail': 'Failed to create a diagnosis session: {err}',
+        'auto.autoDiagDone': 'A diagnosis session was created automatically: {id}',
+        'auto.resultRunning': 'Running',
+        'auto.progressLine': '{done}/{total} command files done · current: {current}',
         'tasks.storeSkipped': '{n} invalid entries skipped in sessions.json',
         'dash.noReports': '(no reports)',
         'dash.addTitle': 'Add an HTML report',
@@ -545,6 +583,12 @@ window.__ModuleLoader__.load({
         'selfchk.summaryFail': 'self-check failed',
         'selfchk.diagDone': 'Diagnosis session {id} created — see the session tree.',
         'selfchk.diagFail': 'Failed to create a diagnosis session: {err}',
+        'selfchk.endAction': 'Self-check end behavior',
+        'selfchk.endHint': 'Where the diagnosis prompt of a failed self-check goes',
+        'selfchk.endInject': 'Inject the prompt into the session that started the run (this project)',
+        'selfchk.endSession': 'Start a new session to analyze',
+        'selfchk.endSaveFailed': 'failed to save the end behavior: {msg}',
+        'selfchk.diagInjected': 'Diagnosis prompt delivered into the starting session {id} — the analysis begins there.',
         'guide.s6t': 'Simulation progress cards',
         'guide.s6': 'batch_poll calls in a conversation render as dedicated progress cards: a 0/N first frame '
           + 'appears the moment the call starts, live refresh while it runs (remote batches read the remote '
@@ -885,6 +929,12 @@ window.__ModuleLoader__.load({
   border-color: var(--dsw-alias-border-l4, color-mix(in srgb, currentColor 25%, transparent));
   background: var(--dsw-alias-bg-layer-3, color-mix(in srgb, currentColor 4%, transparent)); }
 .hams-setrow .hams-input:focus { border-color: var(--dsw-alias-state-business-primary, light-dark(rgb(65, 118, 230), rgb(122, 170, 255))); outline: none; }
+/* the automation list's auto-analysis checkbox: a native square tick (not the
+   console's pill switch), tinted with the same brand-primary the switch ON
+   state uses so both controls read as one family */
+.hams-check { flex: 0 0 auto; width: 15px; height: 15px; margin: 0; cursor: pointer;
+  accent-color: var(--dsw-alias-brand-primary, light-dark(rgb(15, 17, 21), rgb(249, 250, 251))); }
+.hams-check:disabled { cursor: default; opacity: .5; }
 `
       document.head.append(el)
     }
@@ -2075,6 +2125,8 @@ window.__ModuleLoader__.load({
       const [browseOpen, setBrowseOpen] = useState(false)
       const [checkAllPending, setCheckAllPending] = useState(false) // auto-save once the check-all run lands
       const [stopping, setStopping] = useState(false) // a stop request is in flight / awaiting the status flip
+      const [endAction, setEndAction] = useState('session') // saved selfcheck_end_action mirror (the select is instant, the server catches up)
+      const [endErr, setEndErr] = useState(null)
       const machines = info?.machines ?? []
       // Last server settings this panel saw: the adoption baseline — a draft
       // key still equal to it was never user-edited, so it follows the server
@@ -2229,6 +2281,26 @@ window.__ModuleLoader__.load({
         }
       }
 
+      // Both launch buttons (one-click self-check AND check-all-and-save) share
+      // startRun above, so the inject end-action delivers the diagnosis prompt
+      // into whichever session started the run — no launch entry is missed.
+      // The select commits the single key immediately (the commitEnv pattern:
+      // one key, never a full base); the saved settings sync it back.
+      const commitEndAction = async (next) => {
+        setEndErr(null)
+        try {
+          await callToolRoute({ sessionId, action: 'save_agentsmd', lang: effectiveLang(), settings: { selfcheck_end_action: next } })
+          refetchSettings()
+        } catch (e) {
+          setEndErr(String(e.message ?? e))
+          refetchSettings() // snap the select back to the server truth on failure
+        }
+      }
+
+      useEffect(() => {
+        setEndAction(settings?.selfcheck_end_action === 'inject' ? 'inject' : 'session')
+      }, [settings])
+
       // stop the running self-check (action=stop deliberately carries NO
       // settings payload — an emergency stop must not commit staged edits)
       const stopRun = async () => {
@@ -2341,6 +2413,26 @@ window.__ModuleLoader__.load({
               onClick: () => { setCheckAllPending(true); void startRun() } },
               running && checkAllPending ? tr('agents.checkAllRunning') : tr('agents.checkAll')),
             h('span', { className: 'hams-dim' }, tr('selfchk.desc'))),
+          // end-behavior select (2026-11-29): where a FAILED self-check's
+          // diagnosis prompt goes — into the session that STARTED the run
+          // (inject: every launch entry, both buttons and the in-chat tool
+          // call, lands on the same recorded session) or a fresh diagnosis
+          // session (the default). Single-key commit, the server truth syncs
+          // the value back.
+          h('div', { className: 'hams-row', style: { margin: '4px 0 0' } },
+            h('span', { className: 'hams-dim', style: { flexShrink: 0 } }, tr('selfchk.endAction') + ' '),
+            h('select', {
+              className: 'hams-select', value: endAction, disabled: !sessionId,
+              title: tr('selfchk.endHint'),
+              onChange: (e) => {
+                const next = e.target.value === 'inject' ? 'inject' : 'session'
+                setEndAction(next)
+                void commitEndAction(next)
+              },
+            },
+              h('option', { value: 'session' }, tr('selfchk.endSession')),
+              h('option', { value: 'inject' }, tr('selfchk.endInject')))),
+          endErr && h('div', { className: 'hams-err' }, txt(tr('selfchk.endSaveFailed', { msg: endErr }))),
           startError && h('div', { className: 'hams-err' }, txt(startError)),
           saveState?.status === 'done' && h('div', { className: 'hams-dim' }, tr('agents.saved', { path: saveState.path ?? '' })),
           saveState?.status === 'failed' && h('div', { className: 'hams-err' }, txt(tr('agents.saveFailed', { msg: saveState.error ?? '' }))),
@@ -2357,8 +2449,10 @@ window.__ModuleLoader__.load({
               ? h('span', { className: 'hams-warn', style: { fontWeight: 600 } }, tr('selfchk.stopped'))
               : h('span', { className: run.summary.ok ? 'hams-good' : 'hams-bad', style: { fontWeight: 600 } },
                 tr(run.summary.ok ? (run.summary.fallback ? 'selfchk.summaryFallback' : 'selfchk.summaryOk') : 'selfchk.summaryFail'))),
-          (run?.diagnoses ?? []).map((d, i) => h('div', { key: i, className: d.status === 'done' ? 'hams-dim' : 'hams-err' },
-            d.status === 'done' ? tr('selfchk.diagDone', { id: d.sessionId ?? '' }) : tr('selfchk.diagFail', { err: d.error ?? '' })))))
+          (run?.diagnoses ?? []).map((d, i) => h('div', { key: i, className: d.status === 'done' || d.status === 'injected' ? 'hams-dim' : 'hams-err' },
+            d.status === 'done' ? tr('selfchk.diagDone', { id: d.sessionId ?? '' })
+              : d.status === 'injected' ? tr('selfchk.diagInjected', { id: d.sessionId ?? '' })
+                : tr('selfchk.diagFail', { err: d.error ?? '' })))))
     }
 
     // ---------- tier 3: the Automation sub-tab list ----------
@@ -2375,8 +2469,18 @@ window.__ModuleLoader__.load({
     // server keeps each task's last run in PROCESS memory (last_run rides
     // the list poll — running/succeeded/failed/aborted, "empty" before the
     // first run of this process) and NO dialog auto-opens after a run —
-    // clicking a FINISHED status fetches the full payload from
-    // /api/automation/result into the dialog. The two time columns are
+    // clicking a status WITH A RECORD (running included, 2026-11-29) fetches
+    // the full payload from /api/automation/result into the dialog. Two more
+    // columns (2026-11-29): the progress-prompt COPY button (POST
+    // /api/automation/analyze mode=copy — the state prompt, running=progress
+    // / failed=debug / finished=summary, goes to the clipboard) and the
+    // failure-auto-analysis checkbox (POST /api/automation/update — a failed
+    // run of a checked task spawns its diagnosis session server-side; the
+    // record surfaces inside the dialog). The dialog's bottom-left pair
+    // [copy progress prompt / new session analysis] rides the same analyze
+    // route (mode session spawns the session; both buttons close the dialog
+    // and the feedback line lands under the list); a dialog showing a
+    // RUNNING entry refreshes every 5 s. The two time columns are
     // RELATIVE (just now / N min / N h / Nd Mh; absolute stamp on the cell
     // title, a 60 s tick keeps the labels honest). A plain flowing table: no
     // scroll container of its own (the parent .hams-body scrolls however
@@ -2402,6 +2506,9 @@ window.__ModuleLoader__.load({
       const [now, setNow] = useState(Date.now()) // relative-time tick so "N min ago" labels stay honest
       const [confirmDel, setConfirmDel] = useState(null) // entry pending its delete confirm
       const [deleting, setDeleting] = useState(false) // a delete POST is in flight
+      const [note, setNote] = useState(null) // {kind:'ok'|'err', text} — the copy/session analysis feedback line
+      const [analyzing, setAnalyzing] = useState(false) // an analyze POST is in flight
+      const [autoPending, setAutoPending] = useState({}) // key -> pending auto_analysis value while its POST is in flight
       const runRefs = useRef({}) // key -> AbortController of the in-flight run
 
       const refetch = useCallback(() => {
@@ -2449,7 +2556,7 @@ window.__ModuleLoader__.load({
         fetchJson(API + '/automation/run', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ sessionId, key: a.key }),
+          body: JSON.stringify({ sessionId, key: a.key, lang: effectiveLang() }),
           signal: ac.signal,
         })
           .then(() => { void refetch() })
@@ -2464,25 +2571,97 @@ window.__ModuleLoader__.load({
           })
       }
 
-      // A finished status's click: fetch the run's full payload from the
-      // process-memory record and open it in the detail dialog — the on-
-      // demand replacement for the old post-run auto-popup.
+      // A status click (any state — running included since 2026-11-29): fetch
+      // the run's record from process memory and open it in the detail dialog.
+      // The terminal payload merges with the entry's debug record (what the
+      // auto/manual analysis did); a running entry arrives whole (progress
+      // fields included). quiet skips the error line for the dialog's
+      // refresh poll.
+      const fetchResult = (a, quiet) => {
+        return fetchJson(API + '/automation/result?sessionId=' + encodeURIComponent(sessionId)
+          + '&key=' + encodeURIComponent(a.key))
+          .then((r) => setResult(r.result ? { ...r.result, key: r.key, debug: r.debug ?? null } : { ...r, debug: r.debug ?? null }))
+          .catch((e) => { if (!quiet) setError(txt(tr('auto.detailFailed', { msg: String(e.message ?? e) }))) })
+      }
       const openResult = (a) => {
         setError(null)
-        fetchJson(API + '/automation/result?sessionId=' + encodeURIComponent(sessionId)
-          + '&key=' + encodeURIComponent(a.key))
-          .then((r) => setResult(r.result ?? r))
-          .catch((e) => setError(txt(tr('auto.detailFailed', { msg: String(e.message ?? e) }))))
+        void fetchResult(a, false)
       }
 
-      // One status cell: icon + label per the task's memory status; the
-      // FINISHED states (done/failed/aborted) are the click targets for the
-      // detail dialog, running/empty are plain text.
+      // While the dialog shows a RUNNING entry, refresh it every 5 s — the
+      // light list poll (last_run) carries no progress fields. The dep values
+      // (status/key) flip to terminal through the refresh itself, which stops
+      // the timer.
+      useEffect(() => {
+        if (!result || result.status !== 'running' || !sessionId) return
+        const timer = setInterval(() => { if (!document.hidden) void fetchResult({ key: result.key }, true) }, 5_000)
+        return () => clearInterval(timer)
+      }, [result?.status, result?.key, sessionId])
+
+      // The analysis actions (2026-11-29): POST /api/automation/analyze builds
+      // the state prompt server-side; mode 'copy' returns it for the
+      // clipboard, mode 'session' spawns the diagnosis session. The dialog
+      // buttons close the dialog regardless of outcome — the feedback line
+      // lands below the list (dim for success, red for failure).
+      const doAnalyze = (a, mode, closeDialog) => {
+        setAnalyzing(true)
+        setError(null)
+        fetchJson(API + '/automation/analyze', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ sessionId, key: a.key, mode, lang: effectiveLang() }),
+        })
+          .then(async (r) => {
+            if (mode === 'copy') {
+              try {
+                await navigator.clipboard.writeText(String(r.prompt ?? ''))
+                setNote({ kind: 'ok', text: txt(tr('auto.noteCopied')) })
+              } catch {
+                setNote({ kind: 'err', text: txt(tr('auto.copyFailed')) })
+              }
+            } else if (r.status === 'done') {
+              setNote({ kind: 'ok', text: txt(tr('auto.diagDone', { id: r.sessionId ?? '' })) })
+            } else {
+              setNote({ kind: 'err', text: txt(tr('auto.diagFail', { err: r.error ?? '' })) })
+            }
+          })
+          .catch((e) => setNote({ kind: 'err', text: txt(tr('auto.analyzeFailed', { msg: String(e.message ?? e) })) }))
+          .finally(() => {
+            setAnalyzing(false)
+            if (closeDialog) setResult(null)
+          })
+      }
+
+      // The auto-analysis checkbox write: optimistic local value while the
+      // field-scoped POST flies; the refetch swaps the list to server truth
+      // and clears the override.
+      const commitAutoAnalysis = (a, next) => {
+        setAutoPending((prev) => ({ ...prev, [a.key]: next }))
+        setError(null)
+        fetchJson(API + '/automation/update', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ sessionId, key: a.key, auto_analysis: next }),
+        })
+          .then(() => refetch().then(() => setAutoPending((prev) => { const n = { ...prev }; delete n[a.key]; return n })))
+          .catch((e) => {
+            setError(txt(tr('auto.autoSaveFailed', { msg: String(e.message ?? e) })))
+            setAutoPending((prev) => { const n = { ...prev }; delete n[a.key]; return n })
+          })
+      }
+
+      // One status cell: icon + label per the task's memory status; every
+      // state with a record (running included, 2026-11-29) is a click target
+      // for the detail dialog — only the never-ran empty mark is plain text.
       const statusCell = (a) => {
         const st = running[a.key] || a.last_run?.status === 'running'
           ? 'running'
           : (a.last_run?.status ?? null)
-        if (st === 'running') return h('span', { className: 'hams-run' }, AUTO_STATUS_ICONS.running + ' ' + tr('auto.stRunning'))
+        if (st === 'running') return h('span', {
+          className: 'hams-run hams-statuslink',
+          title: tr('auto.stHint'),
+          onClick: (e) => { e.stopPropagation(); openResult(a) },
+        }, AUTO_STATUS_ICONS.running + ' ' + tr('auto.stRunning'))
         if (st === 'done' || st === 'failed' || st === 'aborted') {
           const cls = st === 'done' ? 'hams-good' : st === 'aborted' ? 'hams-warn' : 'hams-bad'
           return h('span', {
@@ -2531,6 +2710,7 @@ window.__ModuleLoader__.load({
         list?.machine_id == null && (list?.automations ?? []).some((a) => (a.mode ?? 'remote') !== 'local')
           && h('div', { className: 'hams-dim', style: { margin: '4px 0' } }, tr('auto.noMachine')),
         error && h('div', { className: 'hams-err' }, txt(error)),
+        note && h('div', { className: note.kind === 'ok' ? 'hams-dim' : 'hams-err' }, txt(note.text)),
         list === null && !loadErr && h('div', { className: 'hams-dim' }, tr('common.loading')),
         list !== null && h('table', { className: 'hams-table', style: { margin: '0 0 8px' } },
           h('thead', null, h('tr', null,
@@ -2542,10 +2722,12 @@ window.__ModuleLoader__.load({
                 : { field: c.id, dir: 'asc' })),
               title: tr('auto.sortHint'),
             }, tr(c.labelKey) + (sort.field === c.id ? (sort.dir === 'asc' ? ' ↑' : ' ↓') : ''))),
+            h('th', null, tr('auto.colPrompt')),
+            h('th', null, tr('auto.colAuto')),
             h('th', null, tr('auto.colStatus')),
             h('th', { style: { width: '58px' } }, ''))),
           h('tbody', null,
-            rows.length === 0 && h('tr', null, h('td', { colSpan: 6, className: 'hams-dim' }, tr('auto.empty'))),
+            rows.length === 0 && h('tr', null, h('td', { colSpan: 8, className: 'hams-dim' }, tr('auto.empty'))),
             rows.flatMap((a) => {
               const isRunning = !!running[a.key]
               // a run reported by the server but not started from THIS tab
@@ -2572,6 +2754,24 @@ window.__ModuleLoader__.load({
                   h('td', null, txt(a.name)),
                   h('td', { className: 'hams-dim', title: fmtLocalTime(a.created_at) }, fmtRelative(a.created_at, now)),
                   h('td', { className: 'hams-dim', title: fmtLocalTime(a.updated_at) }, fmtRelative(a.updated_at, now)),
+                  h('td', null,
+                    h('button', {
+                      className: 'hams-btn hams-btn-sm',
+                      disabled: analyzing || !a.last_run,
+                      title: tr('auto.copyHint'),
+                      onClick: (e) => {
+                        e.stopPropagation()
+                        doAnalyze(a, 'copy', false)
+                      },
+                    }, tr('auto.copyBtn'))),
+                  h('td', null,
+                    h('input', {
+                      type: 'checkbox', className: 'hams-check',
+                      checked: autoPending[a.key] ?? (a.auto_analysis === true),
+                      title: tr('auto.autoHint'),
+                      onClick: (e) => e.stopPropagation(),
+                      onChange: (e) => { e.stopPropagation(); commitAutoAnalysis(a, e.target.checked) },
+                    })),
                   h('td', null, statusCell(a)),
                   h('td', null,
                     h('button', {
@@ -2584,7 +2784,7 @@ window.__ModuleLoader__.load({
                       },
                     }, tr('auto.delete')))),
                 expanded === a.key && h('tr', { key: a.key + ':detail' },
-                  h('td', { colSpan: 6 },
+                  h('td', { colSpan: 8 },
                     h('div', { className: 'hams-dim' }, txt(a.description || tr('auto.noDesc'))),
                     h('div', { className: 'hams-dim', style: { margin: '4px 0 0' } },
                       tr(a.mode === 'local' ? 'auto.modeLocal' : 'auto.modeRemote')),
@@ -2604,13 +2804,19 @@ window.__ModuleLoader__.load({
           h('div', { className: 'hams-dialog hams-browse-dialog' },
             h('h3', null, tr('auto.resultTitle', { name: result.name })),
             h('div', {
-              className: result.status === 'done' ? 'hams-good' : result.status === 'aborted' ? 'hams-warn' : 'hams-bad',
+              className: result.status === 'running' ? 'hams-run' : result.status === 'done' ? 'hams-good' : result.status === 'aborted' ? 'hams-warn' : 'hams-bad',
               style: { fontWeight: 600 },
-            }, tr(result.status === 'done' ? 'auto.resultDone'
-              : result.status === 'aborted' ? 'auto.resultAborted' : 'auto.resultFailed')
+            }, tr(result.status === 'running' ? 'auto.resultRunning'
+              : result.status === 'done' ? 'auto.resultDone'
+                : result.status === 'aborted' ? 'auto.resultAborted' : 'auto.resultFailed')
               + ' — ' + txt(result.mode === 'local' ? tr('auto.localRun') : (result.machine ?? ''))),
+            result.status === 'running' && h('div', { className: 'hams-dim' },
+              tr('auto.progressLine', { done: String(result.done ?? 0), total: String(result.total ?? '?'), current: result.current ?? '—' })),
             h('div', { className: 'hams-dim' },
-              tr('auto.resultTime', { start: fmtLocalTime(result.started_at), end: fmtLocalTime(result.finished_at) })),
+              tr('auto.resultTime', { start: fmtLocalTime(result.started_at), end: result.finished_at ? fmtLocalTime(result.finished_at) : '…' })),
+            result.debug && h('div', { className: result.debug.status === 'done' ? 'hams-dim' : 'hams-err' },
+              txt(result.debug.status === 'done' ? tr('auto.autoDiagDone', { id: result.debug.sessionId ?? '' })
+                : tr('auto.diagFail', { err: result.debug.error ?? '' }))),
             h('div', { className: 'hams-field' },
               (result.results ?? []).map((r, i) => h('div', { key: (r.file ?? '') + ':' + (r.line ?? i), style: { margin: '6px 0' } },
                 h('div', null,
@@ -2624,7 +2830,12 @@ window.__ModuleLoader__.load({
                 (r.text || r.stdout || r.stderr || r.error) && h(ClampText, {
                   text: [r.error, r.text, r.stdout, r.stderr ? '[stderr]\n' + r.stderr : ''].filter(Boolean).join('\n'),
                 })))),
-            h('div', { className: 'hams-row', style: { justifyContent: 'flex-end' } },
+            h('div', { className: 'hams-row', style: { justifyContent: 'space-between' } },
+              h('div', { className: 'hams-row', style: { margin: '0' } },
+                h('button', { className: 'hams-btn', disabled: analyzing, onClick: () => void doAnalyze(result, 'copy', true) },
+                  tr('auto.copyPrompt')),
+                h('button', { className: 'hams-btn', disabled: analyzing, onClick: () => void doAnalyze(result, 'session', true) },
+                  tr('auto.newSession'))),
               h('button', { className: 'hams-btn', onClick: () => setResult(null) }, tr('common.close'))))),
         confirmDel && h('div', {
           className: 'hams-dialog-backdrop',

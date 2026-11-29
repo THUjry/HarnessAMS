@@ -193,22 +193,39 @@ test('client half: single tab — two-entry strip (project overview + this sessi
   assert.ok(src.includes('useState(readOverviewView)'), 'ProjectOverviewView must restore the persisted view on mount')
   assert.ok(src.includes('rememberOverviewView'), 'overview view switch must write the persisted choice')
   // The automation sub-view carries the interactive list: the component, its
-  // four endpoints (list / run / delete / result), the confirm dialog copy,
-  // and the column copy domain (zh/en symmetry is the dict key-set test's
-  // business)
+  // six endpoints (list / run / update / analyze / delete / result), the
+  // confirm dialog copy, the analysis column/button copy, and the column
+  // copy domain (zh/en symmetry is the dict key-set test's business)
   assert.ok(src.includes('function AutomationList'), 'automation list component')
   assert.ok(src.includes("API + '/automation?sessionId='"), 'the list reads GET /api/automation')
   assert.ok(src.includes("API + '/automation/run'"), 'runs go through POST /api/automation/run')
+  assert.ok(src.includes("API + '/automation/update'"), 'the auto-analysis checkbox writes POST /api/automation/update')
+  assert.ok(src.includes("API + '/automation/analyze'"), 'the analysis buttons go through POST /api/automation/analyze')
   assert.ok(src.includes("API + '/automation/delete'"), 'row deletion goes through POST /api/automation/delete')
-  assert.ok(src.includes("API + '/automation/result?sessionId='"), 'a finished status fetches the run details')
+  assert.ok(src.includes("API + '/automation/result?sessionId='"), 'a recorded status fetches the run details')
   assert.ok(src.includes("'auto.colName'"), 'automation column copy key')
   assert.ok(src.includes("'auto.colStatus'"), 'status column copy key')
   assert.ok(src.includes("'auto.stEmpty'"), 'the never-run status copy key')
+  assert.ok(src.includes("'auto.colPrompt'"), 'the progress-prompt column copy key')
+  assert.ok(src.includes("'auto.colAuto'"), 'the auto-analysis column copy key')
+  assert.ok(src.includes('hams-check'), 'the auto-analysis checkbox style class')
+  assert.ok(src.includes('navigator.clipboard.writeText'), 'copy mode writes the clipboard on click')
+  assert.ok(src.includes("justifyContent: 'space-between'"), 'the dialog footer seats the analysis buttons left of close')
+  assert.ok(src.includes("'auto.copyPrompt'"), 'the dialog copy button copy key')
+  assert.ok(src.includes("'auto.newSession'"), 'the dialog session button copy key')
   assert.ok(src.includes('function fmtRelative'), 'relative-time formatter for the time columns')
   assert.ok(src.includes('last_run'), 'the list consumes the process-memory run status')
   assert.ok(src.includes('hams-statuslink'), 'a finished status cell is the click affordance')
   assert.ok(src.includes("'auto.delTitle'"), 'delete confirm dialog copy key')
   assert.ok(src.includes("'auto.modeLocal'"), 'the detail view names the execution channel')
+  // the self-check panel: the end-action select and the both-buttons funnel —
+  // the inject delivery targets whichever session started the run, so a
+  // refactored button must keep sharing startRun
+  assert.ok(src.includes("'selfchk.endAction'"), 'the self-check end-action select copy key')
+  assert.ok(src.includes("'selfchk.endInject'"), 'the inject option copy key')
+  assert.ok(src.includes("'selfchk.diagInjected'"), 'the injected diagnosis record copy key')
+  assert.ok(src.includes('selfcheck_end_action'), 'the select commits the settings key')
+  assert.ok(src.includes('setCheckAllPending(true); void startRun()'), 'check-all-and-save rides the same startRun funnel as one-click self-check')
   // The check sub-view keeps its contract (per-session)
   assert.ok(/id: 'check', labelKey: 'tasks\.viewCheck'/.test(src), 'TASK_VIEWS must carry the check view')
   assert.ok(src.includes("API + '/session-config"), 'check sub-view reads through the session-config API')
