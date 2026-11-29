@@ -40,6 +40,7 @@ const ENUMS = {
   run_mode: ['local', 'remote'],
   scheduler: ['lsf', 'ssh'],
   simulator: ['spectre', 'none'],
+  selfcheck_end_action: ['inject', 'session'],
   compute_script_local: ['python', 'js'],
   compute_script_remote: ['python', 'js'],
   local_python_numpy: ['yes', 'no', 'fallback'],
@@ -82,6 +83,12 @@ export function defaultSettings() {
     // the name collided with batch_submit's remote_dir ARG — the batch output
     // dir it auto-names under remote_root, a different thing)
     selfcheck_remote_dir: '.harnessams/selfcheck',
+    // 2026-11-29: what a FAILED self-check does with its diagnosis prompt.
+    // 'inject' delivers it into the session that STARTED the run (any launch
+    // button — both share one startRun funnel — or the in-chat tool call; the
+    // run records that sessionId); 'session' spawns a fresh diagnosis session
+    // (the behavior before the key existed).
+    selfcheck_end_action: 'session',
     scheduler: 'lsf',
     simulator: 'spectre',
     compute_script_local: 'python',

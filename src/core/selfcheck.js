@@ -61,7 +61,7 @@ import { updateNodePins, updateLocalFacts } from './globalstore.js'
 import { localEnvFacts } from './checks.js'
 import { ensureProjectScripts, genSelfcheckRcPath, isProjectLocalScriptsRoot } from './scriptStage.js'
 import { syncAgentsMd } from './agentsmd.js'
-import { sanitizeFailed, createDiagnosisSession } from './diagnose.js'
+import { sanitizeFailed, createDiagnosisSession, injectDiagnosisPrompt } from './diagnose.js'
 
 export const SELFCHECK_ASSETS = path.join(PKG_ROOT, 'selfcheck')
 export const GOLDEN_DIR = path.join(SELFCHECK_ASSETS, 'golden')
@@ -276,7 +276,7 @@ async function diagnoseSteps(run, steps, trigger) {
   const workspaceId = localWorkspaceId
   const record = { trigger, status: 'failed', sessionId: null, error: null,
     title: 'HarnessAMS diagnosis: selfcheck @ ' + (machine ? (machine.name || machine.host) : 'local') }
-  if (!workspaceId) {
+  if (!workspaceId && settings.selfcheck_end_action !== 'inject') {
     record.error = 'no workspace to anchor the diagnosis session (project workspace not registered)'
     run.diagnoses.push(record)
     void persistRun(run)
@@ -291,6 +291,24 @@ async function diagnoseSteps(run, steps, trigger) {
     failed,
     lang,
   })
+  // settings.selfcheck_end_action='inject' (2026-11-29): deliver the prompt
+  // into the session that STARTED this run — every launch entry (both Overview
+  // buttons share one startRun funnel, and the in-chat tool call resolves its
+  // own session) lands on run._priv.sessionId, so the analysis happens right
+  // where the user is instead of a fresh session. No workspace anchor needed:
+  // the target session already exists.
+  if (settings.selfcheck_end_action === 'inject') {
+    record.status = 'injected'
+    record.sessionId = run._priv.sessionId
+    const inj = await injectDiagnosisPrompt(ctx, { sessionId: run._priv.sessionId, prompt })
+    if (inj.error) {
+      record.status = 'failed'
+      record.error = inj.error
+    }
+    run.diagnoses.push(record)
+    void persistRun(run)
+    return
+  }
   const r = await createDiagnosisSession(ctx, { workspaceId, title: record.title, prompt })
   if (r.error) record.error = r.error
   else record.status = 'done'

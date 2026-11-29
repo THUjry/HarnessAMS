@@ -7,6 +7,9 @@
 // Overview health-check handoff (buildDiagnosisPrompt + POST /api/checks/analyze)
 // was retired with that panel on 2026-11-18 — selfcheck.js builds its own prompt
 // and consumes sanitizeFailed/createDiagnosisSession directly.
+// 2026-11-29: prompt() also delivers into an EXISTING session — the
+// settings.selfcheck_end_action='inject' face targets the session that STARTED
+// the run, so the analysis happens where the user already is.
 // Deliberately PRIVATE: no ctx service key and no model tool is registered for
 // this — other plugins cannot route through it (by design).
 import { randomUUID } from 'node:crypto'
@@ -81,4 +84,29 @@ export async function createDiagnosisSession(ctx, { workspaceId, title, prompt }
     if (typeof sc.rename === 'function') await sc.rename({ sessionId, title })
   } catch { /* the title is cosmetic */ }
   return { sessionId }
+}
+
+// Deliver the diagnosis prompt into an EXISTING session (the
+// selfcheck_end_action='inject' face): the target is the session that STARTED
+// the self-check run, so no create()/workspace binding is involved. Same
+// lazy-degrading sessionController access and prompt(request, signal) contract
+// as createDiagnosisSession above; soft-fails with { error }, never throws.
+export async function injectDiagnosisPrompt(ctx, { sessionId, prompt }) {
+  const sc = typeof ctx?.get === 'function' ? ctx.get('sessionController') : null
+  if (!sc || typeof sc.prompt !== 'function') {
+    return { error: 'sessionController service unavailable — cannot deliver the diagnosis prompt (dsh version without the session API?)' }
+  }
+  if (typeof sessionId !== 'string' || !sessionId) {
+    return { error: 'no session to deliver the diagnosis prompt into (the run recorded no starting session)' }
+  }
+  try {
+    await sc.prompt({
+      sessionId,
+      requestId: 'hams-diag-' + randomUUID(),
+      content: [{ type: 'text', text: prompt }],
+    }, AbortSignal.timeout(15000))
+  } catch (e) {
+    return { error: 'diagnosis prompt delivery failed: ' + String(e?.message ?? e) }
+  }
+  return { ok: true }
 }

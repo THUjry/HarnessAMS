@@ -557,7 +557,7 @@ const PIN_SPECTRE = '/opt/tools/spectre/bin/spectre'
 test('settings: defaults, validation, persistence, workspace section', async () => {
   assert.deepEqual(defaultSettings(), {
     cluster_env: 'out-of-cluster', run_mode: 'local', machine_id: null, remote_root: null,
-    selfcheck_remote_dir: '.harnessams/selfcheck',
+    selfcheck_remote_dir: '.harnessams/selfcheck', selfcheck_end_action: 'session',
     scheduler: 'lsf', simulator: 'spectre', compute_script_local: 'python', compute_script_remote: 'python',
     remote_python: null, remote_spectre_cmd: null,
     local_python_version: null, local_python_path: null, local_python_numpy: null, remote_python_numpy: null,
@@ -621,7 +621,7 @@ test('settings: defaults, validation, persistence, workspace section', async () 
   assert.match(validateSettings({ ...defaultSettings(), remote_python: 42 }).error, /absolute path to the executable, or null/)
   // a payload that omits every pin key (the established partial usage) is legal
   const partial = validateSettings({ cluster_env: 'out-of-cluster', run_mode: 'remote', machine_id: 'node1', remote_root: '/home/op/sim',
-    selfcheck_remote_dir: '.harnessams/selfcheck', scheduler: 'ssh', simulator: 'spectre', compute_script_local: 'python', compute_script_remote: 'python' })
+    selfcheck_remote_dir: '.harnessams/selfcheck', selfcheck_end_action: 'session', scheduler: 'ssh', simulator: 'spectre', compute_script_local: 'python', compute_script_remote: 'python' })
   assert.ok(!partial.error, partial.error)
   assert.equal(partial.settings.remote_python, null)
   assert.equal(partial.settings.remote_spectre_cmd, null)
@@ -629,6 +629,7 @@ test('settings: defaults, validation, persistence, workspace section', async () 
   assert.match(validateSettings({ ...defaultSettings(), simulator: 'ngspice' }).error, /simulator must be one of/)
   assert.match(validateSettings({ ...defaultSettings(), scheduler: 'none' }).error, /scheduler must be one of/)
   assert.match(validateSettings({ ...defaultSettings(), cluster_env: 'cluster' }).error, /cluster_env must be one of/)
+  assert.match(validateSettings({ ...defaultSettings(), selfcheck_end_action: 'copy' }).error, /selfcheck_end_action must be one of/)
   assert.match(validateSettings({ ...defaultSettings(), run_mode: 'remote' }).error, /run_mode=remote requires machine_id/)
   assert.match(validateSettings({ ...defaultSettings(), run_mode: 'remote', machine_id: 'm1' }).error,
     /run_mode=remote requires remote_root/)
@@ -1355,6 +1356,31 @@ test('flow: simulator=spectre + local', async () => {
     assert.ok(fs.existsSync(path.join(run.runDir, 'selfcheck_run.json')))
     const left = await waitArtifactsGone(run.runDir)
     assert.deepEqual(left, [], 'clean run must leave only selfcheck_run.json: ' + left.join(', '))
+  } finally { f.restoreAll() }
+})
+
+test('flow: inject end-action — the failed steps\' prompt goes into the session that started the run', async () => {
+  const f = await startFlow({
+    settings: { run_mode: 'remote', machine_id: 'node1', remote_root: '/home/op/sim', scheduler: 'lsf',
+      compute_script_remote: 'js', selfcheck_end_action: 'inject' },
+    scenario: { lsfSubmitFail: true },
+  })
+  try {
+    assert.ok(f.start.runId, f.start.error)
+    await waitDone(f.start.runId, f.projectPath)
+    const run = await waitDiagnoses(f.start.runId, f.projectPath, 1)
+    // no session is created; the prompt is delivered into the STARTING session
+    assert.equal(f.ctx.__scCalls.create.length, 0)
+    assert.equal(f.ctx.__scCalls.rename.length, 0)
+    assert.equal(f.ctx.__scCalls.prompt.length, 1)
+    assert.equal(f.ctx.__scCalls.prompt[0].sessionId, f.sessionId)
+    assert.match(f.ctx.__scCalls.prompt[0].content[0].text, /project self-check/)
+    assert.match(f.ctx.__scCalls.prompt[0].content[0].text, /scheduler=lsf/)
+    const d = run.diagnoses[0]
+    assert.equal(d.status, 'injected')
+    assert.equal(d.sessionId, f.sessionId)
+    assert.equal(d.error, null)
+    assert.equal(run.summary.ok, true, 'the ssh fallback still settles the run green')
   } finally { f.restoreAll() }
 })
 

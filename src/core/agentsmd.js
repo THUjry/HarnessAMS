@@ -63,7 +63,8 @@ const scalar = (v) => (v === null || v === undefined ? 'null' : typeof v === 'bo
 // toolchain pins remote_python / remote_spectre_cmd, the remote_python_numpy
 // tri-state, and the self-check dir).
 // 2026-11-25 shape (D-006/D-003): the local env rows carry the local_ prefix,
-// the selfcheck group sits at the tail (selfcheck_remote_dir + the verdicts),
+// the selfcheck group sits at the tail (selfcheck_remote_dir,
+// selfcheck_end_action + the verdicts),
 // and rows that would render null because they do not apply (machine_id,
 // remote_root / remote_scripts_dir in local mode) are OMITTED, not left
 // empty — a synced values build never leaves an unfilled row behind.
@@ -104,6 +105,7 @@ function yamlLines({ syncedAt, workspaceRoot, settings, env, run }) {
   row('local_python_path', s.local_python_path ?? null)
   row('local_python_numpy', s.local_python_numpy ?? null)
   row('selfcheck_remote_dir', s.selfcheck_remote_dir)
+  row('selfcheck_end_action', s.selfcheck_end_action)
   row('last_selfcheck_run_id', run?.run_id ?? null)
   row('last_selfcheck_finished_at', run?.finished_at ?? null)
   row('last_selfcheck_local', run?.local ?? null)

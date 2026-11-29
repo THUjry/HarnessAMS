@@ -40,6 +40,7 @@ const ROW_MAP = [
   ['remote_root', 'remote_root'],
   ['remote_python_numpy', 'remote_python_numpy'],
   ['selfcheck_remote_dir', 'selfcheck_remote_dir'],
+  ['selfcheck_end_action', 'selfcheck_end_action'],
   ['local_python_version', 'local_python_version'],
   ['local_python_path', 'local_python_path'],
   ['local_python_numpy', 'local_python_numpy'],
