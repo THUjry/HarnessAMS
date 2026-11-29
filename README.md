@@ -1,6 +1,6 @@
 # HarnessAMS
 
-> HarnessAMS top-level entry repo: plugin index + install guide + compatibility matrix; also hosts the aggregate bundle `dsh-harnessams-suite`. Mission: an open-source project doing AMS (analog/mixed-signal) design with an LLM harness, built on the DSH (`@deepseek-ai/dsh`) plugin system — "everything is a plugin". **Current status**: stage 1 (core entry + pre-layout simulation) development complete and feature-frozen; plugins are implemented and smoke-tested but **not yet published** — the npm install commands below become usable after the v0.1.0 release; use the dev-mount until then.
+> HarnessAMS top-level entry repo: plugin index + install guide + compatibility matrix; also hosts the aggregate bundle `dsh-harnessams-suite`. Mission: an open-source project doing AMS (analog/mixed-signal) design with an LLM harness, built on the DSH (`@deepseek-ai/dsh`) plugin system — "everything is a plugin". **Current status**: stage 1 (core entry + pre-layout simulation) development complete and feature-frozen; plugins are implemented and smoke-tested but **not yet published** — the npm install commands below become usable after the v0.1.0 release; use the dev-mount until then. This repo's docs describe the current implementation only; development history lives in the root HarnessAMSproject repo's stage chronicle.
 
 ## Plugin index
 
@@ -16,23 +16,22 @@
 ```
 src/                     dsh-harnessams — console plugin package:
                          index.js (host-half routes + model-tool registration, plain JS, no build chain),
-                         server/ (host-half modules: workspace/checks/project/machines/assets/dashboard/
-                                 checkparams/agentsmd/remotebrowse/diagnose/selfcheck/progress/settings/
-                                 forkdetect),
-                         tools/ + tool.js/py.js/batch.js/remote.js/localchannel.js/trash.js
-                                 + core/automation.js (the 9 model tools, incl. harnessams_selfcheck
-                                 and the automation trio — automation.js holds the shared runner,
-                                 the in-memory run status (RUN_MEMORY), the over-50-line
-                                 command-file warning and the fresh-project demo
-                                 seeding; progress_files.js holds the shared run-directory progress
-                                 ladder; localchannel.js is the in-cluster
-                                 ctx.shell + local-copy channel),
-                         client.js (browser half — single-file classic script on window.__ModuleLoader__),
-                         assets/ (plotly.min.js + THIRD_PARTY_NOTICES),
-                         scripts/ (project self-check compute twins under selfcheck/)
+                         lib/ (zero-dependency leaf primitives: io/paths/remotepath),
+                         channel/ (process boundaries: remote.js the dsh-ssh funnel, localchannel.js,
+                                  py.js, picker.js, openlocal.js),
+                         core/ (domain core: project/session/config stores, self-check orchestration,
+                                batch/progress/report engines, automation.js, safetyrules.js,
+                                pollframes.js, scriptStage.js),
+                         server/ (HTTP route payloads: assets/dashboard/progress/progressRemote/
+                                  machines/remotebrowse),
+                         tools/ (batch.js, gen_report.js, selfcheck.js, trash.js, automation.js),
+                         tool.js / skills.js / subagent.js (registration infra + the byte-mirrored identity policy),
+                         client/client.js (browser half — single-file classic script on window.__ModuleLoader__),
+                         skills/ (bundled skills), assets/ (plotly.min.js + THIRD_PARTY_NOTICES),
+                         scripts/selfcheck/ (compute twins), selfcheck/ (RC gen script + golden dataset)
 install_suite/           dsh-harnessams-suite — aggregate bundle (pure patch package)
 tests/                   unit tests (bare node --test, from the repo root; see the Test map below)
-docs/                    plugin index, compatibility matrix
+docs/                    plugin index, compatibility matrix, decisions
 CHANGELOG.md / SECURITY.md / PUBLISH.md
 ```
 
@@ -160,7 +159,8 @@ The command recipes and pitfalls live in the SmartAnaSim skill pages `virtuoso-i
 
 | Package | Ships beyond the entry JS | Deliberately NOT shipped |
 |---|---|---|
-| `dsh-harnessams` (`src/`) | `client/` (`client.js` — the browser half, combo-loaded as-is through the package's `./client` export); `lib/` (zero-dependency leaf primitives — io/paths/remotepath, the single implementations of the atomic write, the BOM-tolerant JSON readers, PKG_ROOT/DSH_HOME and the POSIX remote-path helpers); `channel/` (process-boundary modules — remote.js the dsh-ssh funnel with buildChannel/lookupMachine, localchannel, py, picker, openlocal); `core/` (the domain core — the project/session/config stores, the self-check orchestration, and the batch/progress/report engines); `server/` (HTTP route payloads — assets, dashboard, progress, progressRemote, machines, remotebrowse); `tools/` + `tool.js`/`skills.js` (the 9 model tools: `batch_submit` (local/ssh/lsf per `cluster_env`) + `batch_poll` (monitor + terminal auto-fetch) + `gen_sweep_report` + `register_report` + `safe_trash` (restore/purge + the `empty` purge-all) + `harnessams_selfcheck` + `config_automation` + `run_automation` + `local_exec` — the automation trio runs the shared command library per `mode` (`remote` machine_id shell / `local` tool-per-line with host commands through `local_exec`), `core/automation.js` holding the shared runner, the in-memory run status (RUN_MEMORY), the over-50-line-file warning and the fresh-project demo; the report pipeline and trash are pure JS; the report engine's PNG exporter adds jsdom + @napi-rs/canvas + @resvg/resvg-js runtime deps — all prebuilt, zero install scripts); `cordis.patch.yml` (bundle patch); `assets/plotly.min.js` (about 4.6 MB, offline report rendering and `/harnessams/assets/` in-app serving) + `assets/THIRD_PARTY_NOTICES.md` (Plotly attribution; the notices file carries the vendored-xterm removal note from the remote-terminal retirement); `scripts/selfcheck/` (`selfcheck_verify.py` + `selfcheck_verify.mjs`, the self-check compute twins — same JSON contract); `selfcheck/` (the RC self-check assets: `script/analysis/gen_selfcheck_rc.py` + `golden/`, a 36-file analytic 3×3 psfascii dataset that replays the pipeline without a simulator) | `docs/`, `tests/`, the repo-root README/AGENTS/CHANGELOG || `dsh-harnessams-suite` (`install_suite/`) | `cordis.patch.yml` only (pure patch package) | everything else |
+| `dsh-harnessams` (`src/`) | `client/` (`client.js` — the browser half, combo-loaded as-is through the package's `./client` export); `lib/` (zero-dependency leaf primitives — io/paths/remotepath, the single implementations of the atomic write, the BOM-tolerant JSON readers, PKG_ROOT/DSH_HOME and the POSIX remote-path helpers); `channel/` (process-boundary modules — remote.js the dsh-ssh funnel with buildChannel/lookupMachine, localchannel, py, picker, openlocal); `core/` (the domain core — the project/session/config stores, the self-check orchestration, and the batch/progress/report engines); `server/` (HTTP route payloads — assets, dashboard, progress, progressRemote, machines, remotebrowse); `tools/` + `tool.js`/`skills.js` (the 9 model tools: `batch_submit` (local/ssh/lsf per `cluster_env`) + `batch_poll` (monitor + terminal auto-fetch) + `gen_sweep_report` + `register_report` + `safe_trash` (restore/purge + the `empty` purge-all) + `harnessams_selfcheck` + `config_automation` + `run_automation` + `local_exec` — the automation trio runs the shared command library per `mode` (`remote` machine_id shell / `local` tool-per-line with host commands through `local_exec`), `core/automation.js` holding the shared runner, the in-memory run status (RUN_MEMORY), the over-50-line-file warning and the fresh-project demo; the report pipeline and trash are pure JS; the report engine's PNG exporter adds jsdom + @napi-rs/canvas + @resvg/resvg-js runtime deps — all prebuilt, zero install scripts); `cordis.patch.yml` (bundle patch); `assets/plotly.min.js` (about 4.6 MB, offline report rendering and `/harnessams/assets/` in-app serving) + `assets/THIRD_PARTY_NOTICES.md` (Plotly attribution and the vendored-asset notices); `scripts/selfcheck/` (`selfcheck_verify.py` + `selfcheck_verify.mjs`, the self-check compute twins — same JSON contract); `selfcheck/` (the RC self-check assets: `script/analysis/gen_selfcheck_rc.py` + `golden/`, a 36-file analytic 3×3 psfascii dataset that replays the pipeline without a simulator) | `docs/`, `tests/`, the repo-root README/AGENTS/CHANGELOG |
+| `dsh-harnessams-suite` (`install_suite/`) | `cordis.patch.yml` only (pure patch package) | everything else |
 
 The master `plotly.min.js` travels inside the `dsh-harnessams` tarball, so suite installs get offline reports: report HEADs load it by default through the plugin server's same-origin `/harnessams/assets/` route, and the only per-project copy is created on demand — when a report is opened outside the sidebar — so local-file viewing stays offline-capable (the workspace config gains the `plotly_url` declaration only after that first successful copy; see `docs/decisions.md`, D-008). `PUBLISH.md` holds the must-contain / must-not-contain checks that guard each tarball.
 
@@ -206,6 +206,7 @@ Note: with the npm-installed CLI, `--profile web` already names the profile — 
 
 - `docs/plugin-index.md`: plugin index (spec/deps/permission boundaries/verified DSH versions);
 - `docs/compatibility.md`: DSH version × plugin version compatibility matrix;
+- `docs/decisions.md`: the decision list (D-001..D-012, current state only);
 - `CHANGELOG.md` / `SECURITY.md` / `PUBLISH.md`: release records, security boundaries, publishing runbook;
 - Each plugin repo carries its own README and AGENTS.md.
 

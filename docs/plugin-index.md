@@ -1,10 +1,10 @@
 # Plugin index
 
-> Basis: top-level repo responsibilities — each plugin's spec, version, dependencies, permission boundaries, verified DSH version. The status column is updated per milestone; entries marked "TBD at M1" are backfilled when the plugin lands.
+> Basis: top-level repo responsibilities — each plugin's spec, version, dependencies, permission boundaries, verified DSH version. The status column reflects the current implementation; update it when a plugin ships.
 
 | Plugin | npm package / spec | row id | Dependencies (@deepseek-ai/dsh-*, peer range) | Permission boundary | Verified DSH | Status |
 |---|---|---|---|---|---|---|
-| HarnessAMS top | `dsh-harnessams` | `harnessams-top` | `@deepseek-ai/dsh-host-webserver >=0.0.1-rc.1`; client half: `dsh-client-ui-renderer`, `dsh-client-locale >=0.1.2-rc.1 <0.3.0` | webServer routes (GET APIs + PUT /api/session-config + POST /api/tool — the single write funnel for tool actions incl. settings; retired write routes answer 404/405 with pointers); workspaceRegistry (read-only session-to-workspace mapping); dsh-ssh tool shell (ssh_list/ssh_exec/ssh_upload/ssh_download by alias — zero gating); local command execution via Node child_process (Host plugin, outside the agent sandbox) | 0.2.2-rc.5 | implemented, pre-release |
+| HarnessAMS top | `dsh-harnessams` | `harnessams-top` | `@deepseek-ai/dsh-host-webserver >=0.0.1-rc.1`; client half: `dsh-client-ui-renderer`, `dsh-client-locale >=0.1.2-rc.1 <0.3.0` | webServer routes (GET APIs + PUT /api/session-config + POST /api/tool — the single write funnel for tool actions incl. settings); workspaceRegistry (read-only session-to-workspace mapping); dsh-ssh tool shell (ssh_list/ssh_exec/ssh_upload/ssh_download by alias — zero gating); local command execution via Node child_process (Host plugin, outside the agent sandbox) | 0.2.2-rc.5 | implemented, pre-release |
 | SmartAnaSim | `dsh-harnessams-smart-ana-sim` | `harnessams-smart-ana-sim` | `none (schemastery only, via dependencies)` | assembly-layer rejection (checks before the simulator); scripts spawn system Python | 0.2.2-rc.5 | implemented, pre-release |
 | SmartPostLayout | (repo in stage 2) | `harnessams-smart-post-layout` | — | — | — | not started |
 | aligner | (repo in stage 3) | `harnessams-aligner` | — | — | — | not started |
