@@ -63,14 +63,14 @@ window.__ModuleLoader__.load({
         'console.config': '项目配置＝各工作区自己的 .harnessams/workspace_config.json',
         'console.coreTitle': '核心配置',
         'console.envScope': '作用于项目：{project}',
-        'console.noActiveSession': '暂无活动会话——打开任意会话后可在此切换工作环境。',
+        'console.noActiveSession': '暂无活动会话——打开任意会话后可在此查看工作环境。',
         'guide.btn': '使用引导',
         'guide.caption': '第一次使用 HarnessAMS？从工作方式、提交作业到报告查看，一条引导走完。',
         'guide.title': '开始使用 HarnessAMS',
         'guide.back': '返回',
         'guide.done': '开始使用',
         'guide.s1t': '工作方式：本地还是远程',
-        'guide.s1': '本地 — spectre 本地闭环（SmartAnaSim 网表预检＋手搓 run 目录＋batch_submit 本机后台扫批＋脚本解析＋报告；需本机自备 Spectre）。远程 — 机器（主机别名与凭据）在 dsh-ssh 插件里配置管理；远端根路径是各项目自己的设置（项目总览设置表「远端根路径」行）。',
+        'guide.s1': '本地 — spectre 本地闭环（SmartAnaSim 网表预检＋手搓 run 目录＋batch_submit 本机后台扫批＋脚本解析＋报告；需本机自备 Spectre）。远程 — 机器（主机别名与凭据）在 dsh-ssh 插件里配置管理；远端根路径是各项目自己的设置（项目总览设置表「远端根路径」行）。集群外项目固定为远程。',
         'guide.s2t': '提交作业方式',
         'guide.s2': '统一走 batch_submit，调度语义随工作环境（控制台页「核心配置」开关）：集群内 — local 本机后台运行、ssh 到其他节点运行、lsf 本机直接 bsub（共享文件系统，文件不经 ssh）；集群外 — local 不可用、ssh 在 ssh 节点运行（第二跳走 dsh-ssh 代理配置）、lsf 先经 dsh-ssh 到集群再 bsub。进度与取回用 batch_poll（完成时自动拉回 sweep_progress.json 与 errlog.txt）。',
         'guide.s2slurm': 'slurm —— 暂不支持。',
@@ -253,7 +253,7 @@ window.__ModuleLoader__.load({
         'pset.envTitle': '工作环境',
         'pset.envIn': '集群内',
         'pset.envOut': '集群外',
-        'pset.envHint': '本机是否身处集群共享文件系统；切换需确认',
+        'pset.envHint': '本机是否身处集群共享文件系统；集群内工作暂时停用，拨杆已锁定',
         'envc.title': '切换工作环境',
         'envc.bodyIn': '切换到「集群内」：本机即集群节点（共享文件系统）——local 本机运行、ssh 到其他节点运行、lsf 本机直接 bsub；文件不再经 ssh 传输。',
         'envc.bodyOut': '切换到「集群外」：远程操作经 dsh-ssh——local 不可用、ssh 在 ssh 节点运行（第二跳走 dsh-ssh 代理配置）、lsf 先 ssh 到集群再 bsub；文件经 ssh 上传/取回。',
@@ -351,14 +351,14 @@ window.__ModuleLoader__.load({
         'console.config': 'Project config = each workspace\'s own .harnessams/workspace_config.json',
         'console.coreTitle': 'Core configuration',
         'console.envScope': 'Applies to project: {project}',
-        'console.noActiveSession': 'No active session — open any session to switch the working environment here.',
+        'console.noActiveSession': 'No active session — open any session to see the working environment here.',
         'guide.btn': 'Guide',
         'guide.caption': 'First time here? One guided pass over working modes, job submission and reports.',
         'guide.title': 'Get started with HarnessAMS',
         'guide.back': 'Back',
         'guide.done': 'Get started',
         'guide.s1t': 'Working mode: local or remote',
-        'guide.s1': 'Local — the spectre loop runs on this machine (SmartAnaSim netlist pre-check + a hand-written run directory + batch_submit local background sweeps + script parsing + report; Spectre must be installed locally). Remote — hosts (aliases and credentials) are configured and managed in the dsh-ssh plugin; each remote root is a per-project setting (the “Remote root” row of the project overview settings table).',
+        'guide.s1': 'Local — the spectre loop runs on this machine (SmartAnaSim netlist pre-check + a hand-written run directory + batch_submit local background sweeps + script parsing + report; Spectre must be installed locally). Remote — hosts (aliases and credentials) are configured and managed in the dsh-ssh plugin; each remote root is a per-project setting (the “Remote root” row of the project overview settings table). Out-of-cluster projects are remote-only.',
         'guide.s2t': 'Job submission',
         'guide.s2': 'Everything goes through batch_submit, with scheduler semantics set by the working environment (the console page\'s Core-configuration switch): in-cluster — local runs in the background on this host, ssh runs on another node, lsf submits bsub locally (shared filesystem; files never cross ssh); out-of-cluster — local is unavailable, ssh runs on the ssh node (a second hop goes through the dsh-ssh proxy config), lsf submits through dsh-ssh. Monitor and retrieve with batch_poll (a finished batch pulls sweep_progress.json and errlog.txt back automatically).',
         'guide.s2slurm': 'slurm — not supported yet.',
@@ -541,7 +541,7 @@ window.__ModuleLoader__.load({
         'pset.envTitle': 'Working environment',
         'pset.envIn': 'in-cluster',
         'pset.envOut': 'out-of-cluster',
-        'pset.envHint': 'whether this host sits on the cluster\'s shared filesystem; switching asks first',
+        'pset.envHint': 'whether this host sits on the cluster\'s shared filesystem; in-cluster work is temporarily suspended (switch locked)',
         'envc.title': 'Switch working environment',
         'envc.bodyIn': 'Switch to in-cluster: this host is itself a cluster node on the shared filesystem — local runs here, ssh runs on another node, lsf submits bsub locally; files never cross ssh.',
         'envc.bodyOut': 'Switch to out-of-cluster: remote work goes through dsh-ssh — local is unavailable, ssh runs on the ssh node (a second hop goes through the dsh-ssh proxy config), lsf submits through the cluster\'s ssh node; files upload/fetch over ssh.',
@@ -1415,6 +1415,12 @@ window.__ModuleLoader__.load({
     // the AGENTS.md workflow for the new environment in the same call. The
     // console page is project-less, so the switch rides the ACTIVE session's
     // project via activeSessionProbe (declared near lastActiveSessionId).
+    // In-cluster work is temporarily shelved (user ruling 2026-11-29): the
+    // switch displays the stored value but cannot be flipped. The confirm
+    // dialog + commitEnv below stay in place, dormant — delete this constant
+    // to re-enable the switch.
+    const ENV_SWITCH_LOCKED = true
+
     function CoreConfigSection() {
       const [env, setEnv] = useState(null) // saved cluster_env; null = not loaded yet
       const [projectTitle, setProjectTitle] = useState(null)
@@ -1474,7 +1480,7 @@ window.__ModuleLoader__.load({
               h('div', { className: 'hams-dim' }, tr('pset.envHint'))),
             h('div', { className: 'hams-setrow-ctl' },
               env != null && h('span', { className: 'hams-dim' }, tr(inCluster ? 'pset.envIn' : 'pset.envOut')),
-              h(SetSwitch, { checked: inCluster, disabled: env == null || saving, ariaLabel: tr('pset.envTitle'),
+              h(SetSwitch, { checked: inCluster, disabled: ENV_SWITCH_LOCKED || env == null || saving, ariaLabel: tr('pset.envTitle'),
                 onChange: (next) => { setSaveState(null); setEnvDialog(next ? 'in-cluster' : 'out-of-cluster') } }))),
           projectTitle && h('div', { className: 'hams-dim' }, tr('console.envScope', { project: projectTitle })),
           saveState?.status === 'failed' && h('div', { className: 'hams-err' }, txt(saveState.error ?? '')),
@@ -1891,9 +1897,13 @@ window.__ModuleLoader__.load({
     // setting's self-check verdict (aggregated from the run's steps
     // server-tagged with a settingColumn). Row visibility cascades off the
     // mode/simulator choices (a local project hides the machine/scheduler/
-    // remote-compute rows).
+    // remote-compute rows). Out-of-cluster projects are remote-only
+    // (2026-11-29): the mode row shows in-cluster only, and the server
+    // normalizes any stored or default local to remote at read time — so the
+    // machine/scheduler/remote-compute rows stay visible out-of-cluster.
     const SETTING_COLS = [
       { id: 'run_mode', labelKey: 'pset.colMode', column: 'run_mode',
+        visible: (s) => s.cluster_env === 'in-cluster',
         options: [['local', 'pset.mode.local'], ['remote', 'pset.mode.remote']] },
       { id: 'machine_id', labelKey: 'pset.colMachine', column: 'machine', kind: 'machine',
         visible: (s) => s.run_mode === 'remote' },

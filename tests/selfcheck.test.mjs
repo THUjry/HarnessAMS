@@ -564,7 +564,7 @@ test('settings: defaults, validation, persistence, workspace section', async () 
   })
   // python facts: the numpy tri-states are enum-or-null; the loose string
   // facts are string-or-null with a length and control-character gate (a valid
-  // base: the bare defaults fail the out-of-cluster local-spectre coupling)
+  // base: the bare defaults fail the out-of-cluster remote-only rule)
   const factsBase = { ...defaultSettings(), cluster_env: 'in-cluster' }
   for (const k of ['local_python_numpy', 'remote_python_numpy']) {
     assert.equal(validateSettings({ ...factsBase, [k]: null }).settings[k], null)
@@ -598,7 +598,7 @@ test('settings: defaults, validation, persistence, workspace section', async () 
   assert.ok(!v.error, v.error)
   assert.equal(v.settings.compute_script_remote, 'js')
   // toolchain pins: an absolute path to the executable file, or null.
-  // (positive cases need a valid base: out-of-cluster + local + spectre is refused)
+  // (positive cases need a valid base: out-of-cluster + local is refused)
   const ok = { ...defaultSettings(), cluster_env: 'in-cluster' }
   const pinned = validateSettings({ ...ok, remote_python: PIN_PY, remote_spectre_cmd: PIN_SPECTRE })
   assert.ok(!pinned.error, pinned.error)
@@ -633,11 +633,13 @@ test('settings: defaults, validation, persistence, workspace section', async () 
   assert.match(validateSettings({ ...defaultSettings(), run_mode: 'remote' }).error, /run_mode=remote requires machine_id/)
   assert.match(validateSettings({ ...defaultSettings(), run_mode: 'remote', machine_id: 'm1' }).error,
     /run_mode=remote requires remote_root/)
-  // coupling: out-of-cluster forbids local spectre (the host cannot run it)
+  // coupling: out-of-cluster forbids local mode entirely (remote-only projects)
   assert.match(validateSettings({ ...defaultSettings(), run_mode: 'local', simulator: 'spectre' }).error,
     /requires cluster_env=in-cluster/)
+  assert.match(validateSettings({ ...defaultSettings(), run_mode: 'local', simulator: 'none' }).error,
+    /requires cluster_env=in-cluster/, 'the none simulator does not rescue out-of-cluster local')
   assert.ok(!validateSettings({ ...defaultSettings(), cluster_env: 'in-cluster' }).error)
-  assert.ok(!validateSettings({ ...defaultSettings(), simulator: 'none' }).error)
+  assert.ok(!validateSettings({ ...defaultSettings(), cluster_env: 'in-cluster', simulator: 'none' }).error)
   // in-cluster LSF needs no machine; ssh or out-of-cluster does
   assert.ok(!validateSettings({ ...defaultSettings(), cluster_env: 'in-cluster', run_mode: 'remote',
     remote_root: '/home/op/sim' }).error)
@@ -649,7 +651,7 @@ test('settings: defaults, validation, persistence, workspace section', async () 
 
   const tmp = await tmpDir()
   const missing = await readSettings(tmp)
-  assert.equal(missing.settings.run_mode, 'local') // missing file = defaults
+  assert.equal(missing.settings.run_mode, 'remote') // missing file = defaults; out-of-cluster reads remote-only
   await writeSettings(tmp, v.settings)
   const raw = JSON.parse(await fsp.readFile(configPath(tmp), 'utf8'))
   // fresh file: single config carries the workspace section; the
@@ -682,8 +684,14 @@ test('settings: defaults, validation, persistence, workspace section', async () 
   // hand-edited junk falls back per-key instead of breaking the Overview
   await fsp.writeFile(configPath(tmp), '{"settings":{"run_mode":"bogus","machine_id":"x","report_figs":true}}', 'utf8')
   const dirty = await readSettings(tmp)
-  assert.equal(dirty.settings.run_mode, 'local')
+  assert.equal(dirty.settings.run_mode, 'remote')
   assert.equal(dirty.settings.machine_id, 'x')
+  // out-of-cluster reads run_mode as remote even when the file says local
+  // (remote-only projects); in-cluster keeps a stored local
+  await fsp.writeFile(configPath(tmp), JSON.stringify({ settings: { cluster_env: 'out-of-cluster', run_mode: 'local', machine_id: 'm1', remote_root: '/home/op/sim' } }), 'utf8')
+  assert.equal((await readSettings(tmp)).settings.run_mode, 'remote', 'a stored out-of-cluster local reads as remote')
+  await fsp.writeFile(configPath(tmp), JSON.stringify({ settings: { cluster_env: 'in-cluster', run_mode: 'local' } }), 'utf8')
+  assert.equal((await readSettings(tmp)).settings.run_mode, 'local', 'in-cluster keeps a stored local')
   // unknown scheduler values (incl. "direct"/"none") fall back to
   // the default — no migration, no compat table
   await fsp.writeFile(configPath(tmp), '{"settings":{"scheduler":"none"}}', 'utf8')
@@ -708,7 +716,7 @@ test('settings: defaults, validation, persistence, workspace section', async () 
   const legacy = (await readSettings(tmp)).settings
   assert.equal(legacy.selfcheck_remote_dir, '.harnessams/legacycheck')
   assert.ok(!('remote_dir' in legacy), 'the legacy key does not surface as a setting')
-  assert.equal(legacy.run_mode, 'local', 'the rest stays at defaults')
+  assert.equal(legacy.run_mode, 'remote', 'the rest stays at defaults, run-mode normalized')
 })
 
 test('settings: declarePlotlyUrl adds the declaration surgically (seed-on-open policy)', async () => {
@@ -897,7 +905,7 @@ test('routes: GET project-settings defaults + the /api/tool funnel + guards', as
 
   const ok = await driveRoute(routes, getReq('/harnessams/api/project-settings?sessionId=s1'))
   assert.equal(ok.code, 200)
-  assert.equal(ok.body.settings.run_mode, 'local') // defaults
+  assert.equal(ok.body.settings.run_mode, 'remote') // defaults: out-of-cluster projects read remote-only
 
   // settings ride the tool funnel (the table's confirm button): written, then
   // AGENTS.md synced in the same action
@@ -951,6 +959,13 @@ test('routes: GET project-settings defaults + the /api/tool funnel + guards', as
     async *[Symbol.asyncIterator]() { yield Buffer.from(JSON.stringify({ sessionId: 's1', action: 'save_agentsmd', settings: { run_mode: 'nope' } })) },
   })
   assert.equal(badPut.code, 400)
+
+  // a legacy out-of-cluster + local file migrates on the first remote-shaped
+  // save: the read normalizes to remote, the merge validates, the write persists
+  await fsp.writeFile(configPath(projectPath), JSON.stringify({ settings: { cluster_env: 'out-of-cluster', run_mode: 'local' } }), 'utf8')
+  const migrated = await post({ machine_id: 'm1', remote_root: '/home/op/sim' })
+  assert.equal(migrated.code, 200, JSON.stringify(migrated.body))
+  assert.equal((await readSettings(projectPath)).settings.run_mode, 'remote', 'the first save persists the normalized mode')
 
   const noSession = await driveRoute(routes, getReq('/harnessams/api/project-settings?sessionId=zzz'))
   assert.equal(noSession.code, 404)
@@ -1154,6 +1169,17 @@ test('reconcile: a SYNCED block adopts legal hand-edits; illegal rows warn (agen
     await reconcileSettings(ws)
     assert.equal((await readSettings(ws)).settings.scheduler, 'ssh', 'a deleted row does not clear the value')
 
+    // an out-of-cluster project cannot hand-edit its way back to local mode:
+    // the adopted set breaks the remote-only rule — the json keeps remote
+    // (user blocked, agent warned) and the read-side overlay keeps it too
+    await fsp.writeFile(file, (await fsp.readFile(file, 'utf8')).replace('  run_mode: "remote"', '  run_mode: "local"'), 'utf8')
+    const recLocal = await reconcileSettings(ws)
+    assert.match(recLocal.warnings.join('\n'), /break a settings rule as a set/, 'the local-mode hand-edit is refused as a set')
+    assert.equal((await readSettings(ws)).settings.run_mode, 'remote', 'the json keeps remote')
+    assert.equal((await reconcileSettings(ws, { source: 'user' })).code, 400, 'user callers get the save BLOCKED')
+    const ovLocal = overlaySettingsAt(ws)
+    assert.equal(ovLocal.settings.run_mode, 'remote', 'the overlay keeps remote at read time')
+
     // an UNSYNCED template (first fill, synced_at empty) never adopts: after a
     // second settings write the template still carries the FIRST values —
     // those are placeholders, not hand-edits
@@ -1289,7 +1315,7 @@ test('tool actions: env returns facts+checks; run/status round-trip; project res
   const tmp = await tmpDir()
   const projectPath = path.join(tmp, 'proj')
   await fsp.mkdir(projectPath, { recursive: true })
-  await writeSettings(projectPath, { ...defaultSettings(), simulator: 'none' })
+  await writeSettings(projectPath, { ...defaultSettings(), cluster_env: 'in-cluster', simulator: 'none' })
   const ctx = makeHarness({})
   ctx.workspaceRegistry.list = () => [{ id: 'ws1', path: projectPath, title: 'P', sessionIds: ['s1'] }]
   const project = { id: 'ws1', path: projectPath, title: 'P' }
@@ -1317,8 +1343,8 @@ test('tool actions: env returns facts+checks; run/status round-trip; project res
 // 7) flows
 // ---------------------------------------------------------------------------
 
-test('flow: simulator=spectre + local', async () => {
-  const f = await startFlow({})
+test('flow: simulator=spectre + local (in-cluster)', async () => {
+  const f = await startFlow({ settings: { cluster_env: 'in-cluster' } })
   try {
     const run = await waitDone(f.start.runId, f.projectPath)
     assert.equal(run.summary.ok, true)
@@ -1639,7 +1665,7 @@ test('start guards: unknown machine / missing remote root', async () => {
 })
 
 test('re-entry: a second start while running gets 409', async () => {
-  const f = await startFlow({ scenario: { hangTool: 'batch_submit' } })
+  const f = await startFlow({ scenario: { hangTool: 'batch_submit' }, settings: { cluster_env: 'in-cluster' } })
   try {
     assert.ok(f.start.runId)
     const second = await startSelfcheck(f.ctx, {
@@ -1687,7 +1713,7 @@ test('buildSelfcheckPrompt: english body, artifacts pointer, answer-language lin
 test('persist serialization: status file stays valid JSON through a run and matches the final verdict', async () => {
   const serverSrc = await fsp.readFile(path.join(REPO, 'src', 'core', 'selfcheck.js'), 'utf8')
   assert.ok(serverSrc.includes('run._persistChain'), 'persists must serialize through a per-run chain')
-  const f = await startFlow({ settings: { simulator: 'none' } })
+  const f = await startFlow({ settings: { cluster_env: 'in-cluster', simulator: 'none' } })
   try {
     assert.ok(f.start.runId, f.start.error)
     const file = path.join(f.projectPath, '.harnessams', 'selfcheck', f.start.runId, 'selfcheck_run.json')
@@ -1776,6 +1802,7 @@ test('client static contract: keys bilingual, tool funnel wired, staged table, p
   assert.ok(src.includes('const commitEnv = async (next)'), 'confirm handler commits the switch')
   assert.ok(src.includes("action: 'save_agentsmd', lang: effectiveLang(), settings: { cluster_env: next }"),
     'the switch rides the single write funnel with a ONE-KEY payload (a full base would clobber server-side adoptions)')
+  assert.ok(src.includes('ENV_SWITCH_LOCKED'), 'the env switch is locked (in-cluster work temporarily shelved)')
   assert.ok(src.includes('const pendingSettings = () => {'),
     'pendingSettings computes a dirty DIFF, not a full draft (server-side adoptions survive UI saves)')
   assert.ok(src.includes("tr('envc.ok')") && src.includes("tr('common.cancel')"), 'confirm/cancel labels')

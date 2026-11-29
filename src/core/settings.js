@@ -172,11 +172,22 @@ export function configPath(workspacePath) {
 
 // ---- read/normalize ----------------------------------------------------------
 
+// Out-of-cluster projects are remote-only (2026-11-29): run_mode=local exists
+// only inside the cluster. A stored or default local under out-of-cluster
+// READS as remote — fail-open normalization, and the next write persists it;
+// the write side (validateSettings) rejects the combination outright.
+function normalizeRunModeCoupling(settings) {
+  if (settings.cluster_env === 'out-of-cluster' && settings.run_mode === 'local') {
+    return { ...settings, run_mode: 'remote' }
+  }
+  return settings
+}
+
 function parseConfig(raw) {
   const workspace = defaultWorkspaceSection()
   const settings = defaultSettings()
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-    return { config: { version: 1, workspace, settings }, defaults: true }
+    return { config: { version: 1, workspace, settings: normalizeRunModeCoupling(settings) }, defaults: true }
   }
   const wsIn = raw.workspace
   if (wsIn && typeof wsIn === 'object' && !Array.isArray(wsIn)) {
@@ -214,7 +225,7 @@ function parseConfig(raw) {
       settings.selfcheck_remote_dir = sIn.remote_dir.trim().replace(/\\/g, '/')
     }
   }
-  return { config: { version: 1, workspace, settings } }
+  return { config: { version: 1, workspace, settings: normalizeRunModeCoupling(settings) } }
 }
 
 // A missing file is the defaults, not an error (fresh project, first write
@@ -248,13 +259,14 @@ export async function readSettings(workspacePath) {
 // Settings at a KNOWN project root, synchronously (the batch tools' setup is
 // synchronous). No walk-up (D-002): the caller resolved the project from the
 // calling session (or an explicit project argument). A missing or corrupt file
-// = the defaults (out-of-cluster, the conservative channel).
+// = the defaults, run-mode normalized (out-of-cluster remote, the conservative
+// channel).
 export function readSettingsAt(projectRoot) {
   const base = path.resolve(String(projectRoot ?? '.'))
   try {
     return readConfigSync(base).config.settings
   } catch {
-    return defaultSettings()
+    return normalizeRunModeCoupling(defaultSettings())
   }
 }
 
@@ -370,8 +382,9 @@ export function validateSettingValue(key, value) {
 // merge, or a staged table confirm). remote_root: absolute POSIX path fencing
 // selfcheck_remote_dir (resolveRemoteDir re-fences at use time); ".." rejected here.
 // remote mode requires remote_root always and machine_id unless in-cluster LSF
-// is the only remote channel; out-of-cluster forbids local spectre (the host
-// cannot run it). Per-key rules come from validateSettingValue (single
+// is the only remote channel; out-of-cluster forbids local mode entirely
+// (2026-11-29, projects are remote-only — the host cannot run the worker or
+// spectre). Per-key rules come from validateSettingValue (single
 // authority); the coupling checks below are this function's own.
 export function validateSettings(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) {
@@ -390,8 +403,8 @@ export function validateSettings(input) {
     }
     if (!out.remote_root) return { error: 'run_mode=remote requires remote_root (the absolute remote path that fences selfcheck_remote_dir)' }
   }
-  if (out.cluster_env === 'out-of-cluster' && out.run_mode === 'local' && out.simulator === 'spectre') {
-    return { error: 'run_mode=local with simulator=spectre requires cluster_env=in-cluster (the DSH host itself must run spectre)' }
+  if (out.cluster_env === 'out-of-cluster' && out.run_mode === 'local') {
+    return { error: 'run_mode=local requires cluster_env=in-cluster (out-of-cluster projects are remote-only)' }
   }
   return { settings: out }
 }

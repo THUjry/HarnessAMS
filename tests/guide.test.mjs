@@ -21,9 +21,9 @@ test('guide: console page wiring — seen flag, centered first-run state, persis
 test('console page: settings-style core config and display sections', () => {
   // The console page is two settings-style sections: Core configuration (the
   // cluster-env switch riding the active session's project, confirm-gated,
-  // single-key write) and Display settings. The machines section is removed
-  // (dsh-ssh owns the host list) and the assets section is hidden with its
-  // open-asset column gone.
+  // single-key write — locked while in-cluster work is shelved) and Display
+  // settings. The machines section is removed (dsh-ssh owns the host list)
+  // and the assets section is hidden with its open-asset column gone.
   assert.ok(src.includes('function CoreConfigSection'), 'core-config section component')
   assert.ok(src.includes('function SetSwitch'), 'the official-style switch component')
   assert.ok(src.includes("role: 'switch'"), 'the switch carries the switch role')
@@ -36,6 +36,9 @@ test('console page: settings-style core config and display sections', () => {
   assert.ok(src.includes('// h(Boundary, null, h(AssetsSection, null)),'), 'the assets section is commented out')
   assert.ok(src.includes('settings: { cluster_env: next }'), 'the env write stays single-key')
   assert.ok(src.includes('activeSessionProbe'), 'the console env switch rides the active-session probe')
+  assert.ok(src.includes('ENV_SWITCH_LOCKED'), 'the env switch is locked (in-cluster work temporarily shelved)')
+  assert.ok(src.includes("visible: (s) => s.cluster_env === 'in-cluster'"),
+    'the mode row shows in-cluster only (out-of-cluster projects are remote-only)')
 })
 
 test('guide: bilingual copy — every key exactly twice, slurm marked not supported', () => {
