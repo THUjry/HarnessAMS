@@ -1,14 +1,16 @@
 // Safety-rules gate contract: the three always-on deny red lines (a
 // standalone ssh token in a bash/pwsh/local_exec command; a PDK string in a
 // read file_path, an ssh_download remote/local path, or a local_exec
-// command) versus the passthrough for everything else, plus the waterfall
-// registration shape — a deny short-circuits before next(), a non-match
+// command) versus the ask line (a PDK string in an ssh_exec command) and
+// the passthrough for everything else, plus the waterfall registration
+// shape — a deny or ask short-circuits before next(), a non-match
 // delegates, and a ctx without .on registers nothing.
 // Run: bare `node --test` from the repo root.
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   decideSafety, registerSafetyGate, SSH_DENY_REASON, PDK_DENY_REASON,
+  PDK_ASK_REASON, PDK_ASK_DISPLAY,
 } from '../src/core/safetyrules.js'
 
 const call = (name, args) => ({ name, arguments: args })
@@ -82,6 +84,24 @@ test('safetyrules: a local_exec command is denied on a standalone ssh token or a
   assert.equal(decideSafety(call('local_exec', { command: 'grep -c ssh_exec log.txt' })), null, 'ssh-shaped tokens stay clean')
 })
 
+test('safetyrules: a PDK string in an ssh_exec command becomes an ask with approval copy, not a deny', () => {
+  const base = { alias: 'node6', timeoutMs: 60_000 }
+  for (const command of [
+    'cat /tools/pdk/sky130A/models/sky130.scs',
+    'ls /home/op/PDK',
+    'grep -c corner $HOME/pdk/sky130A/lib.lib',
+  ]) {
+    const d = decideSafety(call('ssh_exec', { ...base, command }))
+    assert.equal(d?.kind, 'ask', `expected ask for ${JSON.stringify(command)}`)
+    assert.equal(d.reason, PDK_ASK_REASON)
+    assert.deepEqual(d.displayReason, PDK_ASK_DISPLAY)
+  }
+  assert.equal(typeof PDK_ASK_DISPLAY.en, 'string')
+  assert.ok(PDK_ASK_DISPLAY.zh.includes('ssh_exec'))
+  assert.equal(decideSafety(call('ssh_exec', { ...base, command: 'cat /home/op/runs/att/sweep_progress.json' })), null)
+  assert.equal(decideSafety(call('ssh_exec', { alias: 'pdk-node', command: 'hostname' })), null)
+})
+
 test('safetyrules: an ssh_download is denied on a PDK remote or local path, not on a PDK-shaped alias', () => {
   const base = {
     alias: 'node6',
@@ -94,18 +114,19 @@ test('safetyrules: an ssh_download is denied on a PDK remote or local path, not 
   assert.equal(decideSafety(call('ssh_download', { ...base, alias: 'pdk-node' })), null)
 })
 
-test('safetyrules: calls outside the three rules, and malformed call shapes, pass through', () => {
+test('safetyrules: calls outside the rules, and malformed call shapes, pass through', () => {
   assert.equal(decideSafety(null), null)
   assert.equal(decideSafety({ name: 'bash' }), null)
   assert.equal(decideSafety(call('bash', undefined)), null)
   assert.equal(decideSafety({ name: 'bash', arguments: 'not-an-object' }), null)
   assert.equal(decideSafety(call('bash', {})), null)
+  assert.equal(decideSafety(call('bash', { command: 'type D:/pdk/sky130A/lib.lib' })), null)
   assert.equal(decideSafety(call('write', { file_path: 'D:/proj/PDK/notes.md' })), null)
-  assert.equal(decideSafety(call('ssh_exec', { alias: 'node6', command: 'cat /pdk/model.lib' })), null)
+  assert.equal(decideSafety(call('ssh_exec', { alias: 'node6', command: 'hostname' })), null)
   assert.equal(decideSafety(call('ssh_upload', { alias: 'node6', localPath: 'D:/proj/PDK/x', remotePath: '/tmp/x' })), null)
 })
 
-test('safetyrules: the waterfall listener denies before next() and delegates otherwise', async () => {
+test('safetyrules: the waterfall listener short-circuits deny and ask before next() and delegates otherwise', async () => {
   let handler = null
   const ctx = {
     on: (event, fn) => {
@@ -125,6 +146,12 @@ test('safetyrules: the waterfall listener denies before next() and delegates oth
   assert.equal(nextCalls, 0)
   assert.equal(denied.kind, 'deny')
   assert.equal(denied.reason, SSH_DENY_REASON)
+
+  const asked = await handler(call('ssh_exec', { alias: 'node6', command: 'cat /pdk/model.lib' }), next)
+  assert.equal(nextCalls, 0)
+  assert.equal(asked.kind, 'ask')
+  assert.equal(asked.reason, PDK_ASK_REASON)
+  assert.deepEqual(asked.displayReason, PDK_ASK_DISPLAY)
 
   const passed = await handler(call('bash', { command: 'ls -la' }), next)
   assert.equal(nextCalls, 1)

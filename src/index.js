@@ -133,9 +133,10 @@ export function apply(ctx) {
     else console.log('[harnessams] registered', names.size, 'tools')
   }, 'harnessams tools')
   ctx.effect(() => {
-    // always-on red lines on the tool waterfall (src/core/safetyrules.js):
+    // always-on rules on the tool waterfall (src/core/safetyrules.js):
     // raw shell ssh from bash/pwsh, PDK strings in read/ssh_download
-    if (ctx.logger?.info) ctx.logger.info('[harnessams] safety gate active (bash/pwsh ssh, PDK reads/downloads)')
+    // (deny), PDK strings in an ssh_exec command (ask)
+    if (ctx.logger?.info) ctx.logger.info('[harnessams] safety gate active (bash/pwsh ssh, PDK reads/downloads denied, ssh_exec PDK ask)')
     else console.log('[harnessams] safety gate active')
     return registerSafetyGate(ctx)
   }, 'harnessams safety gate')

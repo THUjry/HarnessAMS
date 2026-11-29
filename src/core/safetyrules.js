@@ -1,11 +1,11 @@
 // Basic execution-safety gate: a tools/pre-execute waterfall listener with
-// always-on deny rules over three red lines. Fixed red lines, deliberately
-// NOT config-gated and with no escape hatch — the tiered remoteExecGate
-// (D-007) is a separate, still-unimplemented design for the remote command
-// surface. Every rule follows the pre-execute method: the deny reason
-// reaches the model as the tool result (why it is denied + what to do
-// instead), and anything the rules do not match falls through to next()
-// untouched.
+// always-on rules — three deny red lines plus one ask line. Fixed rules,
+// deliberately NOT config-gated and with no escape hatch — the tiered
+// remoteExecGate (D-007) is a separate, still-unimplemented design for the
+// remote command surface. Every rule follows the pre-execute method: the
+// decision reason reaches the model as the tool result or the approval
+// prompt (why it is gated + what to do instead), and anything the rules do
+// not match falls through to next() untouched.
 //   1. raw shell ssh: a standalone `ssh` token anywhere on the command line
 //      of bash, pwsh or local_exec — raw shell ssh bypasses the dsh-ssh
 //      channel (credential handling, logging, connection reuse); the dsh-ssh
@@ -14,6 +14,16 @@
 //   3. PDK moves: an `ssh_download` remotePath/localPath, or a `local_exec`
 //      command (the local host shell — the one local surface that could
 //      reach PDK content), containing "PDK".
+//   4. remote PDK touch: an `ssh_exec` command containing "PDK" — an ask,
+//      not a deny. ssh_exec is the sanctioned remote channel and has
+//      legitimate path-only uses (verify a dir, count files, check a
+//      corner), but a remote cat/grep would return PDK content to the
+//      model, so the call is held for one-shot user approval. Where no
+//      approval responder exists (server-side execRemote callers:
+//      remote-browse find/mkdir, remote automation task lines) or the
+//      approval policy is `never`, an ask falls back to a deterministic
+//      reject carrying this reason — degraded to blocked-with-reason,
+//      never a silent pass.
 // The PDK rules enforce the hard isolation line: the assembly layer is the
 // only channel that ever touches PDK content.
 // The ssh token match is deliberately broad (any standalone occurrence,
@@ -25,6 +35,11 @@
 // Self-flow: this plugin's own remote funnel calls ssh_exec/ssh_upload/
 // ssh_download through ctx.tools and passes this gate too; its downloads
 // are sweep results under remote_root, never PDK paths, so no self-trip.
+// Its exec commands are worker launches and progress cats under
+// remote_root — no PDK strings either; the one self-flow command that
+// embeds an outside path is remote-browse's `find <browsed-dir>`, which
+// trips only when the user browses into a PDK-named directory and then
+// degrades to the reject-with-reason above.
 // The automation local channel's local_exec calls pass here as well — its
 // command is watched exactly like bash/pwsh, so a task line cannot carry
 // raw ssh or PDK strings either.
@@ -46,11 +61,31 @@ export const PDK_DENY_REASON =
   'or download PDK files; reuse the include lines already present in existing ' +
   'simulation logs, or ask the user for the model info you need.'
 
+export const PDK_ASK_REASON =
+  'HarnessAMS safety gate: an ssh_exec command carrying a PDK path needs ' +
+  'one-shot user approval (PDK hard isolation — the assembly layer is the ' +
+  'only channel that touches PDK content). The call is held until the user ' +
+  'answers. If you only need a path or corner confirmed, list the directory ' +
+  'or reuse the include lines already present in existing simulation logs ' +
+  'instead of reading PDK content.'
+
+// Approval-prompt copy for the ask: `en` is the contract-required key, `zh`
+// feeds the Chinese Web UI. Escaped on purpose — literal CJK/fullwidth bytes
+// live only in the two bilingual-UI exemption files.
+export const PDK_ASK_DISPLAY = {
+  en: 'The ssh_exec command contains a PDK path (PDK hard isolation). ' +
+    'Approve to run it once, or reject to cancel.',
+  zh: '\u8BE5 ssh_exec \u547D\u4EE4\u5305\u542B PDK \u8DEF\u5F84\uFF08PDK ' +
+    '\u786C\u9694\u79BB\uFF1A\u88C5\u914D\u5C42\u662F\u552F\u4E00\u89E6\u78B0 PDK ' +
+    '\u5185\u5BB9\u7684\u901A\u9053\uFF09\u3002\u6279\u51C6\u540E\u672C\u6B21\u6267\u884C\uFF0C\u62D2\u7EDD\u5219\u53D6\u6D88\u3002',
+}
+
 // One row per watched field: a rule names the tool, the argument field it
-// watches, the pattern a red-line value must carry, and the deny reason.
-// ssh_download watches two fields and local_exec carries two patterns on its
-// one field, so each gets two rows. Adding a red line is adding a row —
-// decideSafety is the single generic loop that reads it.
+// watches, the pattern a gated value must carry, the reason, and the action
+// — deny (the default: rows without an `action`) or ask. ssh_download
+// watches two fields and local_exec carries two patterns on its one field,
+// so each gets two rows. Adding a rule is adding a row — decideSafety is
+// the single generic loop that reads them.
 const RULES = [
   { tool: 'bash',         field: 'command',    pattern: SSH_TOKEN, reason: SSH_DENY_REASON },
   { tool: 'pwsh',         field: 'command',    pattern: SSH_TOKEN, reason: SSH_DENY_REASON },
@@ -59,28 +94,35 @@ const RULES = [
   { tool: 'ssh_download', field: 'remotePath', pattern: PDK_TOKEN, reason: PDK_DENY_REASON },
   { tool: 'ssh_download', field: 'localPath',  pattern: PDK_TOKEN, reason: PDK_DENY_REASON },
   { tool: 'local_exec',   field: 'command',    pattern: PDK_TOKEN, reason: PDK_DENY_REASON },
+  { tool: 'ssh_exec', field: 'command', pattern: PDK_TOKEN, action: 'ask',
+    reason: PDK_ASK_REASON, displayReason: PDK_ASK_DISPLAY },
 ]
 
 // Pure decision for one pending tool call: { kind: 'deny', reason } when a
-// red line matches, null otherwise. exec.arguments can be undefined (a
-// missing or failed argument snapshot) — that is a no-match, never a throw.
+// deny rule matches, { kind: 'ask', reason, displayReason } when an ask rule
+// matches, null otherwise. exec.arguments can be undefined (a missing or
+// failed argument snapshot) — that is a no-match, never a throw.
 export function decideSafety(exec) {
   const args = exec?.arguments
   if (args === undefined || args === null || typeof args !== 'object') return null
-  for (const { tool, field, pattern, reason } of RULES) {
+  for (const { tool, field, pattern, reason, action, displayReason } of RULES) {
     if (exec.name !== tool) continue
     const value = args[field]
     if (typeof value === 'string' && pattern.test(value)) {
-      return { kind: 'deny', reason }
+      return action === 'ask'
+        ? { kind: 'ask', reason, displayReason }
+        : { kind: 'deny', reason }
     }
   }
   return null
 }
 
-// Waterfall registration: a deny short-circuits before next() (the rest of
-// the pre-execute chain and the tool body never run); everything else
-// delegates. Sync-fast — no await before the decision, so exec.signal
-// observation is moot. Belt-and-braces against embeds without ctx.on.
+// Waterfall registration: a deny or ask decision short-circuits before
+// next() (the rest of the pre-execute chain and the tool body never run —
+// the pipeline hands an ask to ctx.approval, whose allowed-once is what
+// resumes execution); everything else delegates. Sync-fast — no await
+// before the decision, so exec.signal observation is moot.
+// Belt-and-braces against embeds without ctx.on.
 export function registerSafetyGate(ctx) {
   if (typeof ctx?.on !== 'function') return
   return ctx.on('tools/pre-execute', async (exec, next) => {
