@@ -73,7 +73,7 @@ import { genReportTools } from './tools/gen_report.js'
 import { selfcheckTools, runSelfcheckAction } from './tools/selfcheck.js'
 import { safeTrashTool } from './tools/trash.js'
 import { automationTools } from './tools/automation.js'
-import { readAutomations, runAutomation, deleteAutomation, ensureDefaultAutomation, commandFileMeta, readRunStatus, readRunMemory } from './core/automation.js'
+import { readAutomations, runAutomation, updateAutomation, analyzeAutomation, deleteAutomation, ensureDefaultAutomation, commandFileMeta, readRunStatus, readRunMemory } from './core/automation.js'
 import { registerSkills } from './skills.js'
 
 export const name = 'dsh-harnessams'
@@ -298,12 +298,59 @@ async function handle(req, res, ctx) {
       const onClose = () => { if (!res.writableEnded) ac.abort() }
       res.on?.('close', onClose) // optional: plain-object test responses have no emitter
       try {
-        const r = await runAutomation(ctx, { project, key, signal: ac.signal })
+        const r = await runAutomation(ctx, { project, key, signal: ac.signal, lang: body?.lang === 'zh' ? 'zh' : 'en' })
         if (r.error) { json(r.code ?? 400, { error: r.error }); return }
         json(200, r)
       } finally {
         res.off?.('close', onClose)
       }
+      return
+    }
+    if (req.method === 'POST' && route === '/api/automation/update') {
+      // The sidebar Automation list's auto-analysis checkbox (body { sessionId,
+      // key, auto_analysis }) — the UI face of updateAutomation, field-scoped:
+      // ONLY the boolean rides, so a browser call cannot rewrite names or
+      // commands (the config_automation tool stays the full config write
+      // face). Same-origin guard like the other untokened POSTs.
+      const guard = sameOriginError(req)
+      if (guard) { json(403, { error: guard }); return }
+      let body
+      try { body = await readBodyJson(req) } catch (e) { json(400, { error: `bad JSON body: ${e.message}` }); return }
+      const sessionId = body?.sessionId
+      if (!sessionId || typeof sessionId !== 'string') { json(400, { error: 'missing sessionId' }); return }
+      const key = body?.key
+      if (!key || typeof key !== 'string') { json(400, { error: 'missing key (the automation index key)' }); return }
+      if (typeof body?.auto_analysis !== 'boolean') { json(400, { error: 'auto_analysis must be a boolean' }); return }
+      const { project, reason } = sessionProject(ctx.workspaceRegistry, sessionId)
+      if (!project) { json(404, { error: reason ?? 'no project for session' }); return }
+      const r = await updateAutomation(project.path, { key, auto_analysis: body.auto_analysis })
+      if (r.error) { json(r.code ?? 400, { error: r.error }); return }
+      json(200, r)
+      return
+    }
+    if (req.method === 'POST' && route === '/api/automation/analyze') {
+      // The Automation analysis buttons (body { sessionId, key, mode, lang? }):
+      // builds the run-state prompt (running=progress / failed=debug /
+      // done·aborted=summary) from the process-memory record and either
+      // returns it (mode=copy — the client writes the clipboard) or spawns a
+      // diagnosis session (mode=session; the debug-phase record lands on the
+      // memory entry, which is also how the auto_analysis hook reports).
+      // Read-only on the store; same-origin guard like the other POSTs.
+      const guard = sameOriginError(req)
+      if (guard) { json(403, { error: guard }); return }
+      let body
+      try { body = await readBodyJson(req) } catch (e) { json(400, { error: `bad JSON body: ${e.message}` }); return }
+      const sessionId = body?.sessionId
+      if (!sessionId || typeof sessionId !== 'string') { json(400, { error: 'missing sessionId' }); return }
+      const key = body?.key
+      if (!key || typeof key !== 'string') { json(400, { error: 'missing key (the automation index key)' }); return }
+      const mode = body?.mode
+      if (mode !== 'copy' && mode !== 'session') { json(400, { error: 'mode must be "copy" or "session"' }); return }
+      const { project, reason } = sessionProject(ctx.workspaceRegistry, sessionId)
+      if (!project) { json(404, { error: reason ?? 'no project for session' }); return }
+      const r = await analyzeAutomation(ctx, { project, key, mode, lang: body?.lang === 'zh' ? 'zh' : 'en' })
+      if (r.error) { json(r.code ?? 400, { error: r.error }); return }
+      json(200, r)
       return
     }
     if (req.method === 'POST' && route === '/api/automation/delete') {
@@ -498,7 +545,7 @@ async function handle(req, res, ctx) {
       json(200, { ok: true, selfcheck_fresh_min: r.value })
       return
     }
-    json(405, { error: 'GET only (PUT /api/session-config, PUT /api/global-config, POST /api/tool, POST /api/automation/run, POST /api/automation/delete, POST /api/project-init, POST /api/open-local, POST /api/remote-browse/mkdir, POST /api/pick-directory, POST /api/pick-file)' })
+      json(405, { error: 'GET only (PUT /api/session-config, PUT /api/global-config, POST /api/tool, POST /api/automation/run, POST /api/automation/update, POST /api/automation/analyze, POST /api/automation/delete, POST /api/project-init, POST /api/open-local, POST /api/remote-browse/mkdir, POST /api/pick-directory, POST /api/pick-file)' })
     return
   }
 

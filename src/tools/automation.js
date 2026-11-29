@@ -54,6 +54,8 @@ export function automationTools(ctx) {
         + 'content is stored verbatim. mode picks the channel: remote (default) runs the files '
         + 'as shell scripts on the project\'s machine_id, local runs each line as a tool call '
         + '"toolName {json-args}" on this host. '
+        + 'auto_analysis (boolean, default off) opts a task in for automatic failure analysis: '
+        + 'a FAILED run spawns a diagnosis session by itself. '
         + 'This tool never RUNS anything — runs are manual (the sidebar run button) or through '
         + 'run_automation. Purpose, workflow and the execution contract: the bundled automation '
         + 'skill.',
@@ -71,6 +73,8 @@ export function automationTools(ctx) {
           description: 'Ordered command list ({ file, content? } items — the run order; content present creates/overwrites the file, absent = reuse an existing one)' },
         mode: { type: 'string', enum: ['remote', 'local'],
           description: 'Execution channel: remote (default) = the files are shell scripts run sequentially via ssh on the project\'s machine_id; local = each non-comment line is a tool call "toolName {json-args}" executed on this host without ssh (host-side commands: local_exec)' },
+        auto_analysis: { type: 'boolean',
+          description: 'Opt the task into automatic failure analysis: a FAILED run spawns a diagnosis session by itself (default off; update keeps the stored value when omitted)' },
         project: { type: 'string', description: 'Optional explicit workspace path (default: the calling session\'s workspace)' },
       },
       async execute(args, exec) {
@@ -84,6 +88,7 @@ export function automationTools(ctx) {
             description: args.description,
             commands: args.commands,
             mode: args.mode,
+            auto_analysis: args.auto_analysis,
           })
         }
         if (args.action === 'update') {
@@ -93,6 +98,7 @@ export function automationTools(ctx) {
             description: args.description,
             commands: args.commands,
             mode: args.mode,
+            auto_analysis: args.auto_analysis,
           })
         }
         if (args.action === 'delete') return deleteAutomation(p.project.path, { key: args.key })
@@ -112,12 +118,13 @@ export function automationTools(ctx) {
         + 'The execution contract: the bundled automation skill.',
       parameters: {
         key: { type: 'string', required: true, description: 'The automation\'s index key (creating session id + yymmddhhmmss stamp, returned by config_automation add)' },
+        lang: { type: 'string', enum: ['zh', 'en'], description: 'Answer language for the analysis prompt a failed auto_analysis run spawns (default en)' },
       },
       async execute(args, exec) {
         const sessionId = effectiveSessionId(ctx, exec?.agent)
         const p = resolveProjectTool(ctx.workspaceRegistry, sessionId, undefined)
         if (p.error) return { ok: false, error: p.error }
-        return runAutomation(ctx, { project: p.project, key: args.key, signal: exec?.signal ?? null })
+        return runAutomation(ctx, { project: p.project, key: args.key, signal: exec?.signal ?? null, lang: args.lang })
       },
     },
     {

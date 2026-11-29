@@ -1,9 +1,11 @@
 // Per-project automation store + runner (phase-2 automation feature). Two
 // artifacts under <workspace>/.harnessams/:
 //   automation.json — the task list: entries { key, name, description,
-//     created_at, updated_at, created_by_session, files, mode }, where `files`
-//     is an ORDERED list of command-file names (the run order) and `mode`
-//     picks the execution channel ('remote', the default, or 'local').
+//     created_at, updated_at, created_by_session, files, mode, auto_analysis },
+//     where `files` is an ORDERED list of command-file names (the run order),
+//     `mode` picks the execution channel ('remote', the default, or 'local'),
+//     and `auto_analysis` opts a failed run into an automatic diagnosis
+//     session (2026-11-29).
 //   automation/     — the SHARED command library: plain .txt files, FLAT,
 //     deliberately decoupled from tasks — one file may back several tasks
 //     (cross-task reuse), and a task's `files` list is just references.
@@ -35,7 +37,10 @@
 // best-effort, an aborted command may orphan — D-004; local: an aborted race
 // means the tool call may or may not have taken effect). Post-run: the result
 // payload feeds RUN_MEMORY (the sidebar status column and its detail dialog
-// read it); beyond that it stays the reserved extension point.
+// read it); a FAILED run of an auto_analysis task consumes the reserved seam —
+// a diagnosis session spawns automatically (analyzeAutomation below); the
+// running entry carries live file-position progress for the dialog and the
+// progress-analysis prompt.
 // A command file longer than OVERSIZE_LINES warns wherever its content is
 // surfaced (config results, run results, the list view): heavy material
 // belongs on the server, referenced by path, not carried through every run.
@@ -49,6 +54,7 @@ import { parseJsonBom, atomicWrite } from '../lib/io.js'
 import { readSettingsAt } from './settings.js'
 import { ensureAgentsMdTemplate } from './agentsmd.js'
 import { execRemote, callTool } from '../channel/remote.js'
+import { createDiagnosisSession } from './diagnose.js'
 
 const STORE_DIR = '.harnessams'
 const AUTOMATION_FILE = 'automation.json'
@@ -64,6 +70,10 @@ const COMMAND_TIMEOUT_MS = 120_000
 // stdout/stderr kept per result (the payload rides tool results and the
 // sidebar's run dialog — megabyte dumps help nobody)
 const MAX_OUTPUT = 20_000
+// analysis-prompt caps (buildAutomationPrompt): entries and per-field text —
+// the same size discipline diagnose.js applies to the self-check prompt
+const MAX_PROMPT_ENTRIES = 12
+const MAX_PROMPT_TEXT = 1500
 // A command file over this many lines warns: its content rides every run, so
 // heavy material belongs on the server and the file just references it.
 const OVERSIZE_LINES = 50
@@ -81,7 +91,7 @@ const COMMAND_FILE_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}\.txt$/
 // + optional numeric collision suffix.
 const KEY_RE = /^[\w-]{6,160}$/
 
-const ENTRY_KNOWN = new Set(['key', 'name', 'description', 'created_at', 'updated_at', 'created_by_session', 'files', 'mode'])
+const ENTRY_KNOWN = new Set(['key', 'name', 'description', 'created_at', 'updated_at', 'created_by_session', 'files', 'mode', 'auto_analysis'])
 
 // Line count of a command file's content (CRLF/CR fold to LF first — the same
 // fold the runner applies before executing).
@@ -154,8 +164,10 @@ function normalizeCommandsInput(commands) {
 
 // STRICT entry validation (the write path): every known field must hold.
 // Unknown fields are the caller's business (CRUD copies them from the
-// stored entry). Returns { value } or { error }.
-function validateEntryInput({ key, name, description, files, mode }) {
+// stored entry). auto_analysis rides the value ONLY when the caller states
+// it, so an update that does not mention the flag never clears a stored true.
+// Returns { value } or { error }.
+function validateEntryInput({ key, name, description, files, mode, auto_analysis }) {
   if (key != null && (typeof key !== 'string' || !KEY_RE.test(key))) {
     return { error: `invalid automation key: ${JSON.stringify(key)}` }
   }
@@ -172,6 +184,9 @@ function validateEntryInput({ key, name, description, files, mode }) {
   if (mode != null && mode !== 'remote' && mode !== 'local') {
     return { error: `mode must be 'remote' or 'local': ${JSON.stringify(mode)}` }
   }
+  if (auto_analysis != null && typeof auto_analysis !== 'boolean') {
+    return { error: `auto_analysis must be a boolean: ${JSON.stringify(auto_analysis)}` }
+  }
   if (!Array.isArray(files) || files.length < 1) {
     return { error: 'automation files must be a non-empty array of command file names (the run order)' }
   }
@@ -180,7 +195,13 @@ function validateEntryInput({ key, name, description, files, mode }) {
     const e = commandFileError(f)
     if (e) return { error: e }
   }
-  return { value: { key, name: name.trim(), description: String(description ?? '').trim(), files: [...files], mode: mode === 'local' ? 'local' : 'remote' } }
+  return {
+    value: {
+      key, name: name.trim(), description: String(description ?? '').trim(), files: [...files],
+      mode: mode === 'local' ? 'local' : 'remote',
+      ...(auto_analysis != null ? { auto_analysis: auto_analysis === true } : {}),
+    },
+  }
 }
 
 // ---- store read (LENIENT) ------------------------------------------------------
@@ -220,6 +241,14 @@ function normalizeEntryLenient(raw, i) {
     if (raw.mode === 'local' || raw.mode === 'remote') mode = raw.mode
     else warnings.push(`automations[${i}]: mode is not 'remote' or 'local' — treated as remote`)
   }
+  // auto_analysis: only a literal true reads true (absent/false = false); any
+  // other non-null value warns and reads false (the flag gates an automatic
+  // session spawn — a truthy string must not silently arm it)
+  let autoAnalysis = false
+  if (raw.auto_analysis !== undefined && raw.auto_analysis !== null) {
+    if (raw.auto_analysis === true) autoAnalysis = true
+    else if (raw.auto_analysis !== false) warnings.push(`automations[${i}]: auto_analysis is not a boolean — treated as false`)
+  }
   const fallbackStamp = new Date().toISOString()
   const rest = {}
   for (const [k, v] of Object.entries(raw)) if (!ENTRY_KNOWN.has(k)) rest[k] = v
@@ -236,6 +265,7 @@ function normalizeEntryLenient(raw, i) {
       ? { created_by_session: raw.created_by_session } : {}),
     files,
     mode,
+    auto_analysis: autoAnalysis,
   }
   return { entry, warnings }
 }
@@ -370,10 +400,10 @@ async function layCommands(workspacePath, commands) {
   return { files: commands.map((c) => c.file), ...(warnings.length ? { warnings } : {}) }
 }
 
-export async function addAutomation(workspacePath, { sessionId, name, description, commands, mode }) {
+export async function addAutomation(workspacePath, { sessionId, name, description, commands, mode, auto_analysis }) {
   const cn = normalizeCommandsInput(commands)
   if (cn.error) return { error: cn.error, code: 400 }
-  const v = validateEntryInput({ name, description, files: cn.files, mode })
+  const v = validateEntryInput({ name, description, files: cn.files, mode, auto_analysis })
   if (v.error) return { error: v.error, code: 400 }
   const laid = await layCommands(workspacePath, cn.commands)
   if (laid.error) return { error: laid.error, code: 400 }
@@ -382,6 +412,7 @@ export async function addAutomation(workspacePath, { sessionId, name, descriptio
   const now = new Date().toISOString()
   const entry = {
     ...v.value,
+    auto_analysis: v.value.auto_analysis === true,
     key,
     created_at: now,
     updated_at: now,
@@ -395,7 +426,7 @@ export async function addAutomation(workspacePath, { sessionId, name, descriptio
   }
 }
 
-export async function updateAutomation(workspacePath, { key, name, description, commands, mode }) {
+export async function updateAutomation(workspacePath, { key, name, description, commands, mode, auto_analysis }) {
   if (typeof key !== 'string' || !key.trim()) return { error: 'key is required for action=update', code: 400 }
   const k = key.trim()
   const store = await readAutomations(workspacePath)
@@ -419,6 +450,9 @@ export async function updateAutomation(workspacePath, { key, name, description, 
     files,
     // mode follows the update-merge semantics: pass it to switch, omit to keep
     mode: mode != null ? mode : (cur.mode ?? 'remote'),
+    // same for auto_analysis: state it to switch, omit to keep (the lenient
+    // read always materializes the flag, so cur carries a boolean here)
+    auto_analysis: auto_analysis != null ? auto_analysis : (cur.auto_analysis === true ? true : null),
   })
   if (v.error) return { error: v.error, code: 400 }
   // unknown fields of the stored entry ride through the update (D-003)
@@ -429,6 +463,7 @@ export async function updateAutomation(workspacePath, { key, name, description, 
   const warnings = [...store.warnings, ...laidWarnings]
   return {
     ok: true, key: k, name: entry.name, files: entry.files, mode: entry.mode,
+    ...(entry.auto_analysis === true ? { auto_analysis: true } : {}),
     ...(warnings.length ? { warnings } : {}),
   }
 }
@@ -592,9 +627,11 @@ async function runRemoteCommand(ctx, machine, file, command, meta, signal) {
 // independently — a failure does not stop the rest (the overall status just
 // fails). The caller's `signal` (a tool turn's exec.signal or the UI route's
 // request-abort controller) races each call and rides the batch input.
-// Post-run behavior is the reserved seam beyond RUN_MEMORY: this payload is
-// the extension point; nothing else acts on it beyond the caller's echo yet.
-export async function runAutomation(ctx, { project, key, signal }) {
+// Post-run: the payload feeds RUN_MEMORY; the reserved seam's first consumer
+// (2026-11-29) is the auto_analysis hook in the finally below (a FAILED run
+// spawns its diagnosis session) — the list/dialog analysis buttons ride
+// analyzeAutomation.
+export async function runAutomation(ctx, { project, key, signal, lang }) {
   if (typeof key !== 'string' || !key.trim()) return { error: 'automation key is required', code: 400 }
   const k = key.trim()
   const store = await readAutomations(project.path)
@@ -613,16 +650,31 @@ export async function runAutomation(ctx, { project, key, signal }) {
     machine = settings.machine_id
   }
   const startedAt = new Date().toISOString()
+  const langEff = lang === 'zh' ? 'zh' : 'en'
   // the in-memory status goes live only after the validations — a refused run
-  // (bad key, unconfigured machine) leaves the task's previous status as-is
+  // (bad key, unconfigured machine) leaves the task's previous status as-is.
+  // total/done/current plus the partial-results snapshot give the status
+  // dialog and the progress-analysis prompt a live position (mutated in place
+  // by syncProgress; the terminal write replaces the entry)
   RUN_MEMORY.set(runMemoryKey(project.path, k), {
     status: 'running', started_at: startedAt,
     mode: isLocal ? 'local' : 'remote', machine, key: k, name: entry.name,
+    lang: langEff, total: entry.files.length, done: 0, current: entry.files[0] ?? null,
   })
   const results = []
+  const syncProgress = (done, current) => {
+    const mem = RUN_MEMORY.get(runMemoryKey(project.path, k))
+    if (mem && mem.status === 'running') {
+      mem.done = done
+      mem.current = current
+      mem.results = results.slice()
+    }
+  }
   let payload
   try {
-    for (const file of entry.files) {
+    for (let fi = 0; fi < entry.files.length; fi++) {
+      const file = entry.files[fi]
+      syncProgress(fi, file)
       let content
       try {
         // executed from disk at run time: CRLF folds to LF so a stray Windows
@@ -639,6 +691,7 @@ export async function runAutomation(ctx, { project, key, signal }) {
       } else {
         results.push(await runRemoteCommand(ctx, machine, file, content, meta, signal))
       }
+      syncProgress(fi + 1, entry.files[fi + 1] ?? null)
     }
     const status = signal?.aborted === true
       ? 'aborted'
@@ -679,10 +732,149 @@ export async function runAutomation(ctx, { project, key, signal }) {
       machine: payload.machine,
       key: k,
       name: payload.name,
+      lang: langEff,
       result: payload,
     })
+    // the reserved post-run seam (2026-11-29): a FAILED run of an
+    // auto_analysis task spawns its diagnosis session automatically —
+    // fire-and-forget, the run has already settled and the record lands on
+    // the terminal entry for the dialog either way
+    if (payload.status === 'failed' && entry.auto_analysis === true) {
+      void analyzeAutomation(ctx, { project, key: k, mode: 'session', lang: langEff, trigger: 'auto' })
+        .catch(() => { /* best-effort by contract */ })
+    }
   }
   return payload
+}
+
+// ---- run analysis (2026-11-29): the state prompt + two delivery modes ----------
+
+function capPromptText(s) {
+  const t = String(s ?? '')
+  return t.length > MAX_PROMPT_TEXT ? t.slice(0, MAX_PROMPT_TEXT) + `… (${t.length} chars total)` : t
+}
+
+// The analysis prompt for one task's run state. Three phases by the RUN_MEMORY
+// entry's status: 'progress' (running — assess healthy vs stuck), 'debug'
+// (failed — root cause), 'summary' (done/aborted — outcome recap). English
+// body with a trailing answer-language line, the same shape
+// buildSelfcheckPrompt uses; per-command material is size-capped so a
+// many-command run still yields a few KB.
+export function buildAutomationPrompt({ phase, name, key, mode, machine, files, run, lang }) {
+  const lines = []
+  lines.push('You are the diagnostic agent of the HarnessAMS workbench.')
+  lines.push('')
+  if (phase === 'progress') {
+    lines.push('An automation task run is IN PROGRESS. Assess whether it is healthy or stuck.')
+  } else if (phase === 'debug') {
+    lines.push('An automation task run reported failures. Diagnose the root cause.')
+  } else {
+    lines.push('An automation task run has finished. Summarize the outcome and flag anything anomalous.')
+  }
+  lines.push('Context:')
+  lines.push(`- Task: ${name} (key ${key})`)
+  lines.push(mode === 'local'
+    ? '- Mode: local — each command-file line is one tool call on this host'
+    : `- Mode: remote — each command file runs as a shell script on machine "${machine ?? 'n/a'}" via dsh-ssh`)
+  if (Array.isArray(files) && files.length) {
+    lines.push(`- Command files (run order): ${files.join(', ')}`)
+  }
+  lines.push(`- Started: ${run?.started_at ?? 'n/a'}`)
+  if (phase === 'progress') {
+    const t0 = Date.parse(run?.started_at ?? '')
+    const elapsed = Number.isFinite(t0) ? Math.max(0, Math.round((Date.now() - t0) / 1000)) : null
+    lines.push(`- Elapsed so far: ${elapsed != null ? elapsed + ' s' : 'n/a'}`)
+    lines.push(`- Position: command file ${run?.current ?? 'n/a'} (file ${Number(run?.done ?? 0) + 1} of ${run?.total ?? '?'})`)
+  } else {
+    lines.push(`- Finished: ${run?.finished_at ?? 'n/a'} (status: ${run?.status ?? 'n/a'})`)
+  }
+  lines.push(`- Time: ${new Date().toISOString()}`)
+  const results = Array.isArray(run?.results) ? run.results : []
+  if (results.length) {
+    lines.push('')
+    lines.push(phase === 'progress' ? 'Results so far, verbatim:' : 'Per-command results, verbatim:')
+    for (let i = 0; i < Math.min(results.length, MAX_PROMPT_ENTRIES); i++) {
+      const r = results[i] ?? {}
+      lines.push(`${i + 1}. ${r.file ?? '?'}${r.tool ? ' [' + r.tool + ']' : ''} — ${r.ok ? 'ok' : 'FAILED'}`
+        + `${r.exitCode != null ? ', exit ' + r.exitCode : ''}${r.timedOut ? ', timed out' : ''}`
+        + `${r.duration_ms != null ? ', ' + r.duration_ms + ' ms' : ''}${r.line != null ? ' (line ' + r.line + ')' : ''}`)
+      const text = [r.error, r.stdout, r.stderr ? '[stderr] ' + r.stderr : ''].filter(Boolean).join('\n')
+      if (text) lines.push('   ' + capPromptText(text))
+    }
+    if (results.length > MAX_PROMPT_ENTRIES) {
+      lines.push(`(+ ${results.length - MAX_PROMPT_ENTRIES} more commands not shown)`)
+    }
+  }
+  lines.push('')
+  lines.push('Instructions:')
+  lines.push('- READ-ONLY analysis: do not create, modify, move, or delete anything.')
+  if (mode !== 'local') {
+    lines.push(`- You may run read-only commands on machine "${machine ?? 'n/a'}" via the dsh-ssh ssh_exec tool to verify. If the channel itself errors out, say so and analyze from the evidence above instead.`)
+  } else {
+    lines.push('- You may run read-only local commands to verify (this host).')
+  }
+  if (phase === 'debug') {
+    lines.push('- The likely fault families: machine connectivity/permissions, command failure (non-zero exit), per-command timeout (120 s), local tool-call rejection, command-file content. Identify which one this is.')
+    lines.push('- Give: (1) the most likely root cause, (2) the evidence for it, (3) the next concrete read-only command(s) to confirm, and, when obvious, (4) what a fix would look like — without applying it.')
+  } else if (phase === 'progress') {
+    lines.push('- Judge stuck vs normal: each command has a 120 s per-command deadline; one long-running command is normal, silence well past the deadline is not.')
+  } else {
+    lines.push('- Recap: which commands succeeded or failed, whether any output looks anomalous, and whether the task seems fit to re-run as-is.')
+  }
+  lines.push('- Keep the answer compact and structured.')
+  lines.push('')
+  lines.push(lang === 'zh' ? 'Answer in Chinese.' : 'Answer in English.')
+  return lines.join('\n')
+}
+
+// Build the state prompt for one task's last run and deliver it one of two
+// ways: mode 'copy' returns { status: 'prompt', prompt } (the caller writes
+// the clipboard); mode 'session' spawns a diagnosis session anchored to the
+// project workspace. The debug-phase session record also lands on the
+// RUN_MEMORY terminal entry (the dialog surfaces what the analysis did);
+// progress/summary records are return-only (a terminal write replaces them
+// anyway). trigger distinguishes the automatic post-failure spawn ('auto' —
+// runAutomation's finally) from the UI buttons ('manual').
+export async function analyzeAutomation(ctx, { project, key, mode, lang, trigger = 'manual' }) {
+  if (typeof key !== 'string' || !key.trim()) return { error: 'automation key is required', code: 400 }
+  if (mode !== 'copy' && mode !== 'session') return { error: 'mode must be "copy" or "session"', code: 400 }
+  const k = key.trim()
+  const mem = readRunMemory(project.path, k)
+  if (!mem) {
+    return { error: 'no run recorded for this automation (run status lives in process memory only — a host restart clears it)', code: 404 }
+  }
+  const phase = mem.status === 'running' ? 'progress' : mem.status === 'failed' ? 'debug' : 'summary'
+  const langEff = lang === 'zh' ? 'zh' : (typeof mem.lang === 'string' ? mem.lang : 'en')
+  const store = await readAutomations(project.path)
+  const entry = store.automations.find((a) => a.key === k) ?? null
+  const title = 'HarnessAMS diagnosis: automation @ ' + (mem.mode === 'local' ? 'local' : (mem.machine ?? 'remote'))
+  // terminal entries carry the results inside `result`; running entries carry
+  // them (plus the position fields) directly — one view serves both
+  const runView = { ...mem, ...(mem.result ?? {}) }
+  const prompt = buildAutomationPrompt({
+    phase, name: mem.name, key: k, mode: mem.mode, machine: mem.machine,
+    files: entry?.files ?? [], run: runView, lang: langEff,
+  })
+  const record = { trigger, phase, status: 'failed', sessionId: null, error: null, title, at: new Date().toISOString() }
+  if (mode === 'copy') {
+    record.status = 'prompt'
+    record.prompt = prompt
+    return { ok: true, ...record }
+  }
+  // the session mode anchors to the project's workspace — the same lookup the
+  // self-check orchestrator uses (selfcheck.js localWorkspaceId)
+  const workspaceId = (typeof ctx.workspaceRegistry?.list === 'function' ? ctx.workspaceRegistry.list() : [])
+    .find((x) => x?.path === project.path)?.id ?? null
+  if (!workspaceId) {
+    record.error = 'no workspace to anchor the diagnosis session (project workspace not registered)'
+  } else {
+    const r = await createDiagnosisSession(ctx, { workspaceId, title, prompt })
+    if (r.error) record.error = r.error
+    else record.status = 'done'
+    record.sessionId = r.sessionId ?? null
+  }
+  if (phase === 'debug') mem.debug = record
+  return { ok: true, ...record }
 }
 
 // ---- the list view's per-file metadata ---------------------------------------------

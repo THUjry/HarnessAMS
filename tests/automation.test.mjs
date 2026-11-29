@@ -1,12 +1,15 @@
 // Automation store + runner contracts: the shared .txt command library under
 // .harnessams/automation/, the automation.json task list (lenient read /
-// strict write), the key format, the entry's execution mode, the oversize
-// warning, the seeded default demo, and the sequential runner (remote: the
-// dsh-ssh exec funnel; local: one tool call per line through the registered
-// tool surface; the last run's status/result stays in process memory) — plus
-// the config_automation / run_automation / local_exec tool faces and their
-// routes (list / run / delete / result). The tool shells are mocks speaking
-// the dsh-tools batch contract; the route driver is the shared helpers one.
+// strict write), the key format, the entry's execution mode and auto-analysis
+// flag, the oversize warning, the seeded default demo, and the sequential
+// runner (remote: the dsh-ssh exec funnel; local: one tool call per line
+// through the registered tool surface; the last run's status/result stays in
+// process memory, the running entry carries live position progress, and a
+// failed auto-analysis task spawns its diagnosis session) — plus the
+// config_automation / run_automation / local_exec tool faces and their routes
+// (list / run / update / analyze / delete / result). The tool shells are
+// mocks speaking the dsh-tools batch contract; the route driver is the
+// shared helpers one.
 // Run: bare `node --test` from the repo root.
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -20,6 +23,7 @@ import {
   addAutomation, updateAutomation, deleteAutomation, readAutomations,
   writeCommandFile, runAutomation, makeAutomationKey, ensureDefaultAutomation,
   automationPath, commandDirPath, readRunMemory, readRunStatus,
+  buildAutomationPrompt, analyzeAutomation,
 } from '../src/core/automation.js'
 
 const rmrf = (dir) => fsp.rm(dir, { recursive: true, force: true })
@@ -551,7 +555,7 @@ test('tools: run_automation takes only the key; config_automation is the action 
   const [configDef, runDef] = automationTools({})
   const configTool = makeTool(configDef)
   const runTool = makeTool(runDef)
-  assert.deepEqual(Object.keys(runTool.parameters.properties), ['key'], 'the index key is the only field')
+  assert.deepEqual(Object.keys(runTool.parameters.properties), ['key', 'lang'], 'the index key plus the optional analysis answer language')
   assert.deepEqual(runTool.parameters.required, ['key'])
     assert.deepEqual(configTool.parameters.properties.action.enum, ['add', 'update', 'delete'])
     assert.deepEqual(configTool.parameters.properties.mode.enum, ['remote', 'local'], 'the execution channel switch')
@@ -810,4 +814,240 @@ test('runner: local_exec lines ride the local channel with the project injected'
     assert.equal(r.results[0].ok, true)
     assert.match(r.results[0].text, /exit 0/, 'the value text becomes the line payload')
   } finally { await rmrf(dir) }
+})
+
+test('store: auto_analysis — default off, update keeps when omitted, lenient read coerces', async () => {
+  const dir = await makeProject()
+  try {
+    const a1 = await addAutomation(dir, { sessionId: 's-ana', name: 'a1', commands: [{ file: 'a.txt', content: 'echo a' }] })
+    await addAutomation(dir, { sessionId: 's-ana', name: 'a2', auto_analysis: true, commands: [{ file: 'b.txt', content: 'echo b' }] })
+    assert.equal(a1.ok, true)
+    const first = await readAutomations(dir)
+    assert.equal(first.automations.find((x) => x.name === 'a1').auto_analysis, false, 'add defaults the flag off')
+    assert.equal(first.automations.find((x) => x.name === 'a2').auto_analysis, true)
+    const k1 = first.automations.find((x) => x.name === 'a1').key
+    await updateAutomation(dir, { key: k1, name: 'a1' })
+    assert.equal((await readAutomations(dir)).automations.find((x) => x.key === k1).auto_analysis, false, 'an update without the flag keeps the stored value')
+    await updateAutomation(dir, { key: k1, auto_analysis: true })
+    assert.equal((await readAutomations(dir)).automations.find((x) => x.key === k1).auto_analysis, true)
+    await updateAutomation(dir, { key: k1, auto_analysis: false })
+    assert.equal((await readAutomations(dir)).automations.find((x) => x.key === k1).auto_analysis, false)
+    const bad = await updateAutomation(dir, { key: k1, auto_analysis: 'yes' })
+    assert.match(bad.error, /auto_analysis must be a boolean/)
+    // lenient read: only a literal true arms the flag; junk warns and reads false
+    await fsp.writeFile(automationPath(dir), JSON.stringify({ automations: [
+      { key: 'k-ana-000001', name: 't', files: ['a.txt'], auto_analysis: true },
+      { key: 'k-ana-000002', name: 'j', files: ['a.txt'], auto_analysis: 'yes' },
+    ] }))
+    const lr = await readAutomations(dir)
+    assert.equal(lr.automations.find((x) => x.key === 'k-ana-000001').auto_analysis, true)
+    assert.equal(lr.automations.find((x) => x.key === 'k-ana-000002').auto_analysis, false)
+    assert.ok(lr.warnings.some((w) => /auto_analysis is not a boolean/.test(w)))
+  } finally { await rmrf(dir) }
+})
+
+test('runner: the running memory entry carries file-position progress and the run language', async () => {
+  const dir = await makeProject({ machineId: null })
+  try {
+    await addAutomation(dir, { sessionId: 's-pr', name: 'prog', mode: 'local', commands: [
+      { file: 'one.txt', content: 'safe_trash {"action":"empty"}' },
+      { file: 'two.txt', content: 'safe_trash {"action":"list"}' },
+    ] })
+    const { automations } = await readAutomations(dir)
+    const key = automations[0].key
+    const seen = []
+    const { ctx } = makeToolCtx({
+      safe_trash: () => { const m = readRunMemory(dir, key); if (m) seen.push({ ...m }); return { value: { ok: true, output: 'ok' } } },
+    })
+    const r = await runAutomation(ctx, { project: { path: dir }, key, lang: 'zh' })
+    assert.equal(r.status, 'done')
+    assert.ok(seen.length >= 2, 'each command observed the running entry')
+    for (const m of seen) {
+      assert.equal(m.status, 'running')
+      assert.equal(m.total, 2)
+    }
+    assert.ok(seen.some((m) => m.current === 'one.txt' && m.done === 0), 'position at the first file')
+    assert.ok(seen.some((m) => m.current === 'two.txt' && m.done === 1), 'position advanced to the second file')
+    assert.ok(seen.some((m) => Array.isArray(m.results) && m.results.length === 1), 'partial results ride the running entry')
+    const after = readRunMemory(dir, key)
+    assert.equal(after.lang, 'zh', 'the terminal entry keeps the run language for auto analysis')
+  } finally { await rmrf(dir) }
+})
+
+test('analyze: the route builds the state prompt; copy returns it, session spawns a diagnosis session', async () => {
+  const dir = await makeProject()
+  try {
+    await addAutomation(dir, { sessionId: 's-an', name: 'ana', commands: [{ file: 'f.txt', content: 'false' }] })
+    const { automations } = await readAutomations(dir)
+    const key = automations[0].key
+    const scCalls = { create: [], prompt: [], rename: [] }
+    const { ctx } = makeSshCtx(() => ({ value: { success: false, stdout: '', stderr: 'boom', exitCode: 1 } }))
+    ctx.workspaceRegistry = { list: () => [{ id: 'w1', path: dir, title: 'w', sessionIds: ['s-an'] }] }
+    ctx.get = (n) => (n === 'sessionController' ? {
+      create: async () => { scCalls.create.push(1); return { sessionId: 'diag-1' } },
+      prompt: async (req, signal) => { scCalls.prompt.push(req); signal?.throwIfAborted?.() },
+      rename: async ({ sessionId, title }) => { scCalls.rename.push({ sessionId, title }) },
+    } : undefined)
+    const handler = await registerRoutes(ctx)
+    const run = await callPost(handler, 'http://127.0.0.1/harnessams/api/automation/run', { sessionId: 's-an', key })
+    assert.equal(run.body.status, 'failed')
+    // copy mode: the debug prompt comes back for the clipboard
+    const copy = await callPost(handler, 'http://127.0.0.1/harnessams/api/automation/analyze',
+      { sessionId: 's-an', key, mode: 'copy', lang: 'zh' })
+    assert.equal(copy.code, 200)
+    assert.equal(copy.body.status, 'prompt')
+    assert.equal(copy.body.phase, 'debug')
+    assert.match(copy.body.prompt, /diagnostic agent of the HarnessAMS workbench/)
+    assert.match(copy.body.prompt, /reported failures/)
+    assert.match(copy.body.prompt, /boom/)
+    assert.match(copy.body.prompt, /Answer in Chinese\./)
+    assert.equal(scCalls.create.length, 0, 'copy mode never touches sessionController')
+    // session mode: the session spawns and the record lands on the memory entry
+    const ses = await callPost(handler, 'http://127.0.0.1/harnessams/api/automation/analyze',
+      { sessionId: 's-an', key, mode: 'session' })
+    assert.equal(ses.code, 200)
+    assert.equal(ses.body.status, 'done')
+    assert.equal(ses.body.sessionId, 'diag-1')
+    assert.equal(scCalls.create.length, 1)
+    assert.match(scCalls.prompt[0].content[0].text, /root cause/)
+    assert.equal(readRunMemory(dir, key).debug.status, 'done')
+    // guards: bad mode 400, no run record 404, cross-site POST 403
+    const badMode = await callPost(handler, 'http://127.0.0.1/harnessams/api/automation/analyze',
+      { sessionId: 's-an', key, mode: 'toast' })
+    assert.equal(badMode.code, 400)
+    const noRun = await callPost(handler, 'http://127.0.0.1/harnessams/api/automation/analyze',
+      { sessionId: 's-an', key: 'nope', mode: 'copy' })
+    assert.equal(noRun.code, 404)
+    const cross = await callRoute(handler, {
+      method: 'POST', url: 'http://127.0.0.1/harnessams/api/automation/analyze',
+      headers: { 'sec-fetch-site': 'cross-site' },
+      async *[Symbol.asyncIterator]() { yield Buffer.from('{}') },
+    })
+    assert.equal(cross.code, 403)
+  } finally { await rmrf(dir) }
+})
+
+test('analyze: finished runs summarize; the update route writes the flag field-scoped', async () => {
+  const dir = await makeProject()
+  try {
+    await addAutomation(dir, { sessionId: 's-a2', name: 'sm', commands: [{ file: 'ok.txt', content: 'true' }] })
+    const { automations } = await readAutomations(dir)
+    const key = automations[0].key
+    const { ctx } = makeSshCtx(okExec)
+    ctx.workspaceRegistry = { list: () => [{ id: 'w1', path: dir, title: 'w', sessionIds: ['s-a2'] }] }
+    const handler = await registerRoutes(ctx)
+    await callPost(handler, 'http://127.0.0.1/harnessams/api/automation/run', { sessionId: 's-a2', key })
+    const sum = await callPost(handler, 'http://127.0.0.1/harnessams/api/automation/analyze',
+      { sessionId: 's-a2', key, mode: 'copy' })
+    assert.equal(sum.code, 200)
+    assert.equal(sum.body.phase, 'summary')
+    assert.match(sum.body.prompt, /has finished/)
+    assert.match(sum.body.prompt, /Answer in English\./)
+    // the update route: boolean only, a non-boolean is refused, cross-site fenced
+    const upd = await callPost(handler, 'http://127.0.0.1/harnessams/api/automation/update',
+      { sessionId: 's-a2', key, auto_analysis: true })
+    assert.equal(upd.code, 200)
+    assert.equal((await readAutomations(dir)).automations.find((x) => x.key === key).auto_analysis, true)
+    const bad = await callPost(handler, 'http://127.0.0.1/harnessams/api/automation/update',
+      { sessionId: 's-a2', key, auto_analysis: 'yes' })
+    assert.equal(bad.code, 400)
+    const cross = await callRoute(handler, {
+      method: 'POST', url: 'http://127.0.0.1/harnessams/api/automation/update',
+      headers: { 'sec-fetch-site': 'cross-site' },
+      async *[Symbol.asyncIterator]() { yield Buffer.from('{}') },
+    })
+    assert.equal(cross.code, 403)
+  } finally { await rmrf(dir) }
+})
+
+test('analyze: a run in flight assesses progress — position and partial results in the prompt', async () => {
+  const dir = await makeProject({ machineId: null })
+  try {
+    await addAutomation(dir, { sessionId: 's-a3', name: 'prog', mode: 'local', commands: [
+      { file: 'p1.txt', content: 'safe_trash {"action":"empty"}' },
+      { file: 'p2.txt', content: 'safe_trash {"action":"empty"}' },
+    ] })
+    const { automations } = await readAutomations(dir)
+    const key = automations[0].key
+    let mid = null
+    const { ctx } = makeToolCtx({
+      safe_trash: async () => {
+        if (!mid) mid = await analyzeAutomation(ctx, { project: { path: dir }, key, mode: 'copy', lang: 'en' })
+        return { value: { ok: true, output: 'ok' } }
+      },
+    })
+    const r = await runAutomation(ctx, { project: { path: dir }, key })
+    assert.equal(r.status, 'done')
+    assert.equal(mid.status, 'prompt')
+    assert.equal(mid.phase, 'progress')
+    assert.match(mid.prompt, /IN PROGRESS/)
+    assert.match(mid.prompt, /Position: command file p1\.txt/)
+    assert.match(mid.prompt, /file 1 of 2/)
+  } finally { await rmrf(dir) }
+})
+
+test('runner: a failed auto_analysis task spawns its diagnosis session automatically', async () => {
+  const dir = await makeProject()
+  try {
+    await addAutomation(dir, { sessionId: 's-auto', name: 'autofail', auto_analysis: true, commands: [{ file: 'f.txt', content: 'false' }] })
+    const { automations } = await readAutomations(dir)
+    const key = automations[0].key
+    const scCalls = { create: [], prompt: [] }
+    const { ctx } = makeSshCtx(() => ({ value: { success: false, stdout: '', stderr: 'nope', exitCode: 1 } }))
+    ctx.workspaceRegistry = { list: () => [{ id: 'w1', path: dir, title: 'w', sessionIds: ['s-auto'] }] }
+    ctx.get = (n) => (n === 'sessionController' ? {
+      create: async () => { scCalls.create.push(1); return { sessionId: 'diag-auto' } },
+      prompt: async (req) => { scCalls.prompt.push(req) },
+    } : undefined)
+    const r = await runAutomation(ctx, { project: { path: dir }, key, lang: 'zh' })
+    assert.equal(r.status, 'failed')
+    // the spawn is fire-and-forget off the terminal write — poll the entry for the record
+    const t0 = Date.now()
+    let mem = null
+    while (Date.now() - t0 < 5_000) {
+      mem = readRunMemory(dir, key)
+      if (mem?.debug) break
+      await sleep(20)
+    }
+    assert.equal(mem.debug.trigger, 'auto')
+    assert.equal(mem.debug.phase, 'debug')
+    assert.equal(mem.debug.status, 'done')
+    assert.equal(mem.debug.sessionId, 'diag-auto')
+    assert.equal(scCalls.create.length, 1)
+    assert.match(scCalls.prompt[0].content[0].text, /reported failures/)
+    assert.match(scCalls.prompt[0].content[0].text, /Answer in Chinese\./, 'the run language carries into the auto prompt')
+  } finally { await rmrf(dir) }
+})
+
+test('buildAutomationPrompt: three phases, output caps, answer language', () => {
+  const debug = buildAutomationPrompt({
+    phase: 'debug', name: 't', key: 'k', mode: 'remote', machine: 'node1', files: ['a.txt'],
+    run: { status: 'failed', started_at: '2026-11-29T00:00:00Z', finished_at: '2026-11-29T00:01:00Z',
+      results: [{ file: 'a.txt', ok: false, exitCode: 1, stderr: 'x'.repeat(2000) }] },
+    lang: 'en',
+  })
+  assert.match(debug, /reported failures/)
+  assert.match(debug, /machine "node1"/)
+  assert.match(debug, /120 s/)
+  assert.match(debug, /2009 chars total/, 'the "[stderr] " prefix plus a 2000-char field caps at the prompt limit')
+  assert.match(debug, /Answer in English\./)
+  const summary = buildAutomationPrompt({
+    phase: 'summary', name: 't', key: 'k', mode: 'local', machine: null, files: ['a.txt'],
+    run: { status: 'aborted', started_at: '2026-11-29T00:00:00Z', finished_at: '2026-11-29T00:00:30Z',
+      results: Array.from({ length: 15 }, (_, i) => ({ file: 'f' + i + '.txt', ok: i % 2 === 0 })) },
+    lang: 'zh',
+  })
+  assert.match(summary, /has finished/)
+  assert.match(summary, /status: aborted/)
+  assert.match(summary, /\+ 3 more commands not shown/, '15 results cap at 12 entries')
+  assert.match(summary, /Answer in Chinese\./)
+  const progress = buildAutomationPrompt({
+    phase: 'progress', name: 't', key: 'k', mode: 'local', machine: null, files: ['a.txt', 'b.txt', 'c.txt'],
+    run: { status: 'running', started_at: new Date().toISOString(), done: 1, total: 3, current: 'b.txt', results: [] },
+    lang: 'en',
+  })
+  assert.match(progress, /IN PROGRESS/)
+  assert.match(progress, /Position: command file b\.txt/)
+  assert.match(progress, /file 2 of 3/)
+  assert.match(progress, /stuck vs normal/)
 })
