@@ -25,6 +25,26 @@ export async function execLocal(ctx, command, { timeoutMs = 40_000, workdir, sig
   if (signal?.aborted) {
     return { ok: false, isError: true, text: 'aborted before dispatch', stdout: '', stderr: 'aborted before dispatch', exitCode: -1, timedOut: false, aborted: true }
   }
+  // Explicit sandbox policy: a bare seam request gets the executor's
+  // agentless fallback, whose workspace root is the HOST process cwd — a
+  // host launched from the user profile then holds the OS temp dir inside
+  // the workspace and the Windows ACL runner refuses every spawn
+  // (SANDBOX_INVALID_TEMP_ROOT) while session-tool shell calls on the same
+  // host succeed. Pin the workspace-write root to the caller's workdir (the
+  // automation channel always passes the task's project) on top of the
+  // deployment's resolved mode and grants. The policy service is consumed
+  // optionally through ctx.get (no inject declaration — plain-object test
+  // ctxs carry none), and a non-absolute workdir stays policy-less, leaving
+  // the seam's own fallback in place.
+  let sandboxPolicy
+  if (workdir && path.isAbsolute(String(workdir))) {
+    try {
+      const policy = ctx?.get?.('sandboxPolicy')
+      if (policy && typeof policy.resolve === 'function') {
+        sandboxPolicy = { ...policy.resolve(), workspaceRoot: String(workdir) }
+      }
+    } catch { /* no policy service: the seam's fallback stands */ }
+  }
   try {
     const spec = shell.resolve({
       command,
@@ -32,6 +52,7 @@ export async function execLocal(ctx, command, { timeoutMs = 40_000, workdir, sig
       onExpiry: 'kill',
       ...(workdir ? { workdir } : {}),
       ...(signal ? { signal } : {}),
+      ...(sandboxPolicy ? { sandboxPolicy } : {}),
     })
     const run = await shell.execute(spec)
     const res = await run.result()

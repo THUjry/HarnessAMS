@@ -643,6 +643,26 @@ test('local_exec: one command through the host shell seam with the project as cw
   } finally { await rmrf(dir) }
 })
 
+test('local_exec: the seam request carries an explicit sandbox policy pinned to the project', async () => {
+  const dir = await makeProject()
+  try {
+    // the deployment policy service resolves with the host-cwd fallback root
+    const { ctx, specs } = makeShellCtx({ stdout: { text: 'hi' }, stderr: { text: '' }, exitCode: 0 })
+    ctx.get = (name) => name === 'sandboxPolicy'
+      ? { resolve: () => ({ mode: 'workspace-write', workspaceRoot: 'C:\\Host\\Cwd' }) }
+      : undefined
+    const t = localExecTool(ctx)
+    await t.execute({ command: 'echo hi', project: dir }, { callId: 'hams-sim-pol' })
+    assert.equal(specs[0].sandboxPolicy.workspaceRoot, dir, 'the workspace root is pinned to the project, not the host cwd')
+    assert.equal(specs[0].sandboxPolicy.mode, 'workspace-write', 'the deployment mode rides along')
+    // without the service the request stays policy-less (the seam stamps its own fallback)
+    const bare = makeShellCtx({ stdout: { text: 'hi' }, stderr: { text: '' }, exitCode: 0 })
+    const tb = localExecTool(bare.ctx)
+    await tb.execute({ command: 'echo hi', project: dir }, { callId: 'hams-sim-bare' })
+    assert.equal('sandboxPolicy' in bare.specs[0], false, 'no policy service means no policy field')
+  } finally { await rmrf(dir) }
+})
+
 test('local_exec: exit codes, deadlines and a pre-aborted signal map onto the value', async () => {
   const dir = await makeProject()
   try {
