@@ -54,24 +54,22 @@ test('apply injects both system prompt sections (fail-open)', async () => {
   const policy = byName['harnessams:remote-wait-policy']
   assert.ok(discipline, 'model-source section registered')
   assert.equal(discipline.order, 5400)
-  assert.match(discipline.text, /never read files under PDK or model-library directories/)
-  assert.match(discipline.text, /include lines already present in simulation logs/)
-  assert.match(discipline.text, /one minimal no-parameter simulation/)
-  assert.match(discipline.text, /stop and ask the user instead of inspecting PDK trees/)
+  assert.match(discipline.text, /Never read PDK or model-library files/)
+  assert.match(discipline.text, /include lines already present in the user's simulation logs/)
+  assert.match(discipline.text, /reuse them verbatim/)
+  assert.match(discipline.text, /ask the user for a past run's log/)
   assert.ok(policy, 'wait-policy section registered')
   assert.equal(policy.order, 5500)
-  // the prompt keeps the ask-first/no-fallback/no-raw-ssh safety core only;
-  // the operational cadence lives in the project AGENTS.md workflow table
-  // and the batch-sweep skill; the raw-shell-ssh leg is stated as enforced
-  // by the pre-execute safety gate
-  assert.match(policy.text, /stop and ask the user first/)
-  assert.match(policy.text, /never improvise a workaround on your own/)
-  assert.match(policy.text, /explicit user approval/)
-  assert.match(policy.text, /dsh-ssh tools \(ssh_exec\/ssh_upload\/ssh_download\)/)
-  assert.match(policy.text, /pre-execute safety rule DENIES any bash\/pwsh command carrying a standalone ssh token/)
-  assert.match(policy.text, /prefer the SAS\/HA plugin tools/)
-  assert.match(policy.text, /two working environments/, 'the env-dichotomy pointer rides the policy')
-  assert.match(policy.text, /cluster_env row of the project.s AGENTS\.md config block/, 'points at the yaml row of the config block')
+  // 2026-11-30 shrink (the "rules only, no justifications" ruling): the
+  // workflow pointer to AGENTS.md, ask-first on failure, dsh-ssh tools only,
+  // and the enforced legs (raw shell ssh, PDK reads) as one hard fact each —
+  // the reasons live in the safety gate's deny text, not here
+  assert.match(policy.text, /lives in the project's AGENTS\.md config block/)
+  assert.match(policy.text, /stop and ask the user; never improvise a workaround/)
+  assert.match(policy.text, /dsh-ssh tools \(ssh_exec\/ssh_upload\/ssh_download\) only/)
+  assert.match(policy.text, /already hard-denied by the pre-execute safety gate/)
+  assert.ok(policy.text.length < 700, 'the policy stays compact (rules only)')
+  assert.ok(discipline.text.length < 500, 'the discipline stays compact (rules only)')
   // fail-open: without the service, apply still mounts routes/tools quietly
   const bare = {
     effect: (fn) => fn(),
@@ -220,11 +218,18 @@ test('client half: single tab — two-entry strip (project overview + this sessi
   assert.ok(src.includes("'auto.modeLocal'"), 'the detail view names the execution channel')
   // the self-check panel: the end-action select and the both-buttons funnel —
   // the inject delivery targets whichever session started the run, so a
-  // refactored button must keep sharing startRun
+  // refactored button must keep sharing startRun. The select STAGES the key
+  // into the draft (the launch/save buttons commit it — no immediate save,
+  // nothing unrelated can block the change); the copy-progress-prompt button
+  // rides its own analyze route
   assert.ok(src.includes("'selfchk.endAction'"), 'the self-check end-action select copy key')
   assert.ok(src.includes("'selfchk.endInject'"), 'the inject option copy key')
   assert.ok(src.includes("'selfchk.diagInjected'"), 'the injected diagnosis record copy key')
-  assert.ok(src.includes('selfcheck_end_action'), 'the select commits the settings key')
+  assert.ok(src.includes("updateSetting('selfcheck_end_action'"), 'the select stages the settings key into the draft (saved at launch, not on change)')
+  assert.ok(!src.includes('commitEndAction') && !src.includes('selfchk.endSaveFailed'), 'no immediate single-key commit on the end-action change')
+  assert.ok(src.includes("API + '/selfcheck/analyze'"), 'the copy-progress-prompt button posts the self-check analyze route')
+  assert.ok(src.includes("'selfchk.copyPrompt'"), 'the copy button copy key')
+  assert.ok(src.includes('setCheckAllRunId'), 'the check-all auto-save is gated on the run id this click started')
   assert.ok(src.includes('setCheckAllPending(true); void startRun()'), 'check-all-and-save rides the same startRun funnel as one-click self-check')
   // The check sub-view keeps its contract (per-session)
   assert.ok(/id: 'check', labelKey: 'tasks\.viewCheck'/.test(src), 'TASK_VIEWS must carry the check view')

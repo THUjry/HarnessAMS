@@ -62,7 +62,6 @@ window.__ModuleLoader__.load({
         'console.infoFailed': 'info 读取失败：{msg}',
         'console.config': '项目配置＝各工作区自己的 .harnessams/workspace_config.json',
         'console.coreTitle': '核心配置',
-        'console.envScope': '作用于项目：{project}',
         'console.noActiveSession': '暂无活动会话——打开任意会话后可在此查看工作环境。',
         'guide.btn': '使用引导',
         'guide.caption': '第一次使用 HarnessAMS？从工作方式、提交作业到报告查看，一条引导走完。',
@@ -79,7 +78,7 @@ window.__ModuleLoader__.load({
         'guide.s4t': '仿真插件套件',
         'guide.s4': '套件合计 16 个工具：SmartAnaSim 7（spectre_pre_check 网表预检＋snp_guide/读取/提取三件＋gen_vsch_import/export 两件＋post_check 按需数据完整性诊断，sNp 读取/提取经 snp_guide 按需激活；另随包 smart-spectre 配置技能与可直跑的 worker/解析/诊断脚本）＋HarnessAMS 9（batch_submit 三模式提交（内置网表预检）、batch_poll 轮询/取回、gen_sweep_report 报告、register_report 挂载已有报告、safe_trash 回收站（含清空）、harnessams_selfcheck 自检、config_automation/run_automation 自动化任务的增改删与触发、local_exec 本地任务行宿主命令（仅自动化通道内可用））。除 sNp 读取/提取外默认全注册；使用引导仅由 HarnessAMS 提供。',
         'guide.s5t': '日常入口速查',
-        'guide.s5': 'HarnessAMS 侧栏「项目总览」— 两个子页：「项目配置与总览」＝项目设置表＋项目自检为主入口：保存到AGENTS.md（项目配置表一键落盘）/ 一键自检 / 列出本机环境（node/python 版本＋绝对路径）/ 全部检查并保存，工作目录经 dsh-ssh 远程目录浏览选取；「自动化」＝自动化任务列表（config_automation 工具增/改/删、run_automation 为 agent 调试触发面；行内「运行」＝手工触发：远程任务在项目 machine_id 上顺序执行命令 .txt、本地任务逐行调工具不套 ssh 壳（本机命令用 local_exec 工具），运行结果显示在「状态」列、点击状态文字弹出详情；行尾「删除」移除任务条目、命令 .txt 保留在共享库；新项目默认带一条「清空垃圾桶」示例）；「会话」— 当前会话自己的工作区：「仪表盘」报告面板（gen_sweep_report 生成报告即自动登记进本会话，也可浏览添加已有报告；「打开」经系统默认浏览器以本地文件打开——plotly 与数据走本地相对路径可离线渲染；分支会话首见自动复制上一活跃会话的整份配置）、「参数检查」本会话的检查参数编辑（未确认按项目缺省∪内置缺省生效）；交互 shell 用 dsh-ssh 自带的 SSH 终端面板。',
+        'guide.s5': 'HarnessAMS 侧栏「项目总览」— 两个子页：「项目配置与自检」＝项目设置表＋项目自检为主入口：保存到AGENTS.md（项目配置表一键落盘）/ 一键自检 / 列出本机环境（node/python 版本＋绝对路径）/ 全部检查并保存，工作目录经 dsh-ssh 远程目录浏览选取；「自动化」＝自动化任务列表（config_automation 工具增/改/删、run_automation 为 agent 调试触发面；行内「运行」＝手工触发：远程任务在项目 machine_id 上顺序执行命令 .txt、本地任务逐行调工具不套 ssh 壳（本机命令用 local_exec 工具），运行结果显示在「状态」列、点击状态文字弹出详情；行尾「删除」移除任务条目、命令 .txt 保留在共享库；新项目默认带一条「清空垃圾桶」示例）；「会话」— 当前会话自己的工作区：「仪表盘」报告面板（gen_sweep_report 生成报告即自动登记进本会话，也可浏览添加已有报告；「打开」经系统默认浏览器以本地文件打开——plotly 与数据走本地相对路径可离线渲染；分支会话首见自动复制上一活跃会话的整份配置）、「参数检查」本会话的检查参数编辑（未确认按项目缺省∪内置缺省生效）；交互 shell 用 dsh-ssh 自带的 SSH 终端面板。',
         'chk.running': '检查中…',
         'chk.colItem': '检查项',
         'chk.colResult': '结果',
@@ -108,9 +107,10 @@ window.__ModuleLoader__.load({
         'tasks.projectOverview': '项目总览',
         'tasks.sessionTab': '会话',
         'tasks.projectLabel': '项目：',
+        'tasks.projectPathLabel': '项目路径：',
         'tasks.viewCheck': '参数检查',
         'tasks.viewDashboard': '仪表盘',
-        'tasks.viewConfig': '项目配置与总览',
+        'tasks.viewConfig': '项目配置与自检',
         'tasks.viewAutomation': '自动化',
         'auto.colName': '任务名称',
         'auto.colCreated': '创建时间',
@@ -123,7 +123,7 @@ window.__ModuleLoader__.load({
         'auto.run': '运行',
         'auto.stop': '中止',
         'auto.runFailed': '运行失败：{msg}',
-        'auto.noMachine': '未配置 machine_id——运行前先在「项目配置与总览」的设置表选 dsh-ssh 主机别名。',
+        'auto.noMachine': '未配置 machine_id——运行前先在「项目配置与自检」的设置表选 dsh-ssh 主机别名。',
         'auto.storeSkipped': 'automation.json 有 {n} 处不合规内容被跳过',
         'auto.resultTitle': '自动化运行结果：{name}',
         'auto.resultDone': '全部命令成功',
@@ -295,11 +295,16 @@ window.__ModuleLoader__.load({
         'selfchk.summaryFail': '自检失败',
         'selfchk.diagDone': '已创建诊断会话 {id} — 请到左侧会话树查看。',
         'selfchk.diagFail': '创建诊断会话失败：{err}',
-        'selfchk.endAction': '自检结束行为',
+        'selfchk.endAction': '自检失败时的行为',
         'selfchk.endHint': '自检失败后诊断提示词的去向',
         'selfchk.endInject': '提示词注入发起会话（本项目）',
         'selfchk.endSession': '自动起新会话分析',
-        'selfchk.endSaveFailed': '保存结束行为失败：{msg}',
+        'selfchk.copyPrompt': '复制进度状态提示词',
+        'selfchk.copyHint': '复制描述自检当前状态的提示词（运行中＝进度、失败＝诊断、已结束＝摘要）',
+        'selfchk.promptCopied': '已复制到剪贴板',
+        'selfchk.copyFailed': '复制失败，请重试',
+        'selfchk.pyOk': 'python {v}',
+        'selfchk.pyMissing': '未在测量路径找到 python',
         'selfchk.diagInjected': '诊断提示词已注入发起会话 {id} — 该会话将开始分析。',
         'guide.s6t': '仿真进度卡片',
         'guide.s6': '会话里的 batch_poll 调用渲染为专属进度卡片：调用瞬间即显示 0/N 首帧，运行中自动刷新（远程批直读远端进度，本机扫批读本地进度文件；wait_sec 阻塞等待期间全程刷新），并汇总已完成几批、多少个仿真、待完成多少；其余工具调用回退为原始 JSON 显示。不需要时可在控制台页「显示设置」关闭（默认开启）。',
@@ -350,7 +355,6 @@ window.__ModuleLoader__.load({
         'console.infoFailed': 'info failed: {msg}',
         'console.config': 'Project config = each workspace\'s own .harnessams/workspace_config.json',
         'console.coreTitle': 'Core configuration',
-        'console.envScope': 'Applies to project: {project}',
         'console.noActiveSession': 'No active session — open any session to see the working environment here.',
         'guide.btn': 'Guide',
         'guide.caption': 'First time here? One guided pass over working modes, job submission and reports.',
@@ -367,7 +371,7 @@ window.__ModuleLoader__.load({
         'guide.s4t': 'Simulation plugin suites',
         'guide.s4': 'The suite registers 16 tools in total: SmartAnaSim 7 (spectre_pre_check netlist pre-check, the snp_guide/read/extract trio, the gen_vsch_import/export pair and the on-demand post_check data-integrity diagnostic — the two sNp read/extract tools activate on demand via snp_guide; the package also ships the smart-spectre configuration skill and directly runnable worker/parser/diagnostic scripts) and HarnessAMS 9 (batch_submit with its three schedulers and the built-in netlist pre-check, batch_poll monitoring/retrieval, gen_sweep_report, register_report for mounting an existing report, safe_trash incl. the empty purge-all, the harnessams_selfcheck self-check, the automation trio config_automation/run_automation/local_exec over the shared command library and task store — local_exec being the local channel\'s host-command tool, automation-internal). All except the sNp read/extract pair are registered by default — guidance is provided by HarnessAMS only.',
         'guide.s5t': 'Where things live',
-        'guide.s5': 'HarnessAMS sidebar “Project overview” — two sub-tabs: “Config & overview” — the project-settings table plus project self-check as the single entry: save to AGENTS.md (one-click project-config table), one-click self-check, list local environment (node/python versions + absolute paths), check all & save; the working directory is picked through the dsh-ssh remote directory browser; and “Automation” — the automation task list (the config_automation tool is the CRUD face, run_automation the agent/debug trigger; the row\'s Run button is the manual trigger — remote tasks execute the referenced .txt sequentially on the project\'s machine_id, local tasks make one tool call per line with no ssh wrapper (host-side commands via the local_exec tool), the run outcome lands in the status column — click the status text for the details dialog; the row\'s trailing Delete removes the entry and keeps the shared .txt files; a fresh project ships one “empty project trash” demo); “Session” — the current session\'s own workspace: “Dashboard”, the report panel (gen_sweep_report registers generated reports into the calling session automatically; existing reports can be browsed in; “Open” launches the report file with the system default browser — plotly and data resolve from relative local paths, offline-capable; a forked session starts from a copy of the previously active session\'s whole config) and “Checks”, the session\'s own check parameters (unconfirmed keys fall back to project defaults ∪ built-in defaults); for an interactive shell use dsh-ssh\'s own SSH terminal panel.',
+        'guide.s5': 'HarnessAMS sidebar “Project overview” — two sub-tabs: “Config & self-check” — the project-settings table plus project self-check as the single entry: save to AGENTS.md (one-click project-config table), one-click self-check, list local environment (node/python versions + absolute paths), check all & save; the working directory is picked through the dsh-ssh remote directory browser; and “Automation” — the automation task list (the config_automation tool is the CRUD face, run_automation the agent/debug trigger; the row\'s Run button is the manual trigger — remote tasks execute the referenced .txt sequentially on the project\'s machine_id, local tasks make one tool call per line with no ssh wrapper (host-side commands via the local_exec tool), the run outcome lands in the status column — click the status text for the details dialog; the row\'s trailing Delete removes the entry and keeps the shared .txt files; a fresh project ships one “empty project trash” demo); “Session” — the current session\'s own workspace: “Dashboard”, the report panel (gen_sweep_report registers generated reports into the calling session automatically; existing reports can be browsed in; “Open” launches the report file with the system default browser — plotly and data resolve from relative local paths, offline-capable; a forked session starts from a copy of the previously active session\'s whole config) and “Checks”, the session\'s own check parameters (unconfirmed keys fall back to project defaults ∪ built-in defaults); for an interactive shell use dsh-ssh\'s own SSH terminal panel.',
         'chk.running': 'Running…',
         'chk.colItem': 'Item',
         'chk.colResult': 'Result',
@@ -396,9 +400,10 @@ window.__ModuleLoader__.load({
         'tasks.projectOverview': 'Project overview',
         'tasks.sessionTab': 'Session',
         'tasks.projectLabel': 'Project: ',
+        'tasks.projectPathLabel': 'Project path: ',
         'tasks.viewCheck': 'Checks',
         'tasks.viewDashboard': 'Dashboard',
-        'tasks.viewConfig': 'Config & overview',
+        'tasks.viewConfig': 'Config & self-check',
         'tasks.viewAutomation': 'Automation',
         'auto.colName': 'Task name',
         'auto.colCreated': 'Created',
@@ -411,7 +416,7 @@ window.__ModuleLoader__.load({
         'auto.run': 'Run',
         'auto.stop': 'Abort',
         'auto.runFailed': 'run failed: {msg}',
-        'auto.noMachine': 'machine_id is not configured — pick a dsh-ssh host alias in the Config & overview settings table before running.',
+        'auto.noMachine': 'machine_id is not configured — pick a dsh-ssh host alias in the Config & self-check settings table before running.',
         'auto.storeSkipped': '{n} invalid entries skipped in automation.json',
         'auto.resultTitle': 'Automation result: {name}',
         'auto.resultDone': 'all commands passed',
@@ -583,11 +588,16 @@ window.__ModuleLoader__.load({
         'selfchk.summaryFail': 'self-check failed',
         'selfchk.diagDone': 'Diagnosis session {id} created — see the session tree.',
         'selfchk.diagFail': 'Failed to create a diagnosis session: {err}',
-        'selfchk.endAction': 'Self-check end behavior',
+        'selfchk.endAction': 'Behavior on self-check failure',
         'selfchk.endHint': 'Where the diagnosis prompt of a failed self-check goes',
         'selfchk.endInject': 'Inject the prompt into the session that started the run (this project)',
         'selfchk.endSession': 'Start a new session to analyze',
-        'selfchk.endSaveFailed': 'failed to save the end behavior: {msg}',
+        'selfchk.copyPrompt': 'Copy progress prompt',
+        'selfchk.copyHint': 'Copy a prompt describing the self-check\'s current state (running=progress, failed=diagnosis, finished=summary)',
+        'selfchk.promptCopied': 'Copied to clipboard',
+        'selfchk.copyFailed': 'Copy failed, please retry',
+        'selfchk.pyOk': 'python {v}',
+        'selfchk.pyMissing': 'python not found at the measured path',
         'selfchk.diagInjected': 'Diagnosis prompt delivered into the starting session {id} — the analysis begins there.',
         'guide.s6t': 'Simulation progress cards',
         'guide.s6': 'batch_poll calls in a conversation render as dedicated progress cards: a 0/N first frame '
@@ -1423,7 +1433,6 @@ window.__ModuleLoader__.load({
 
     function CoreConfigSection() {
       const [env, setEnv] = useState(null) // saved cluster_env; null = not loaded yet
-      const [projectTitle, setProjectTitle] = useState(null)
       const [envDialog, setEnvDialog] = useState(null) // pending cluster_env switch awaiting its confirm dialog
       const [saveState, setSaveState] = useState(null) // {status:'running'|'failed', error?}
       const [sid, setSid] = useState(() => activeSessionProbe.id)
@@ -1437,19 +1446,16 @@ window.__ModuleLoader__.load({
         return () => clearInterval(timer)
       }, [sid])
 
-      // reconcile cluster_env + the scope line with the probe's project: full
-      // refetch on a session change, 1 s JSON-compare revalidate otherwise
-      // (paused while hidden or saving — the same discipline as the project
-      // overview's settings poll)
+      // reconcile cluster_env with the probe's project: full refetch on a
+      // session change, 1 s JSON-compare revalidate otherwise (paused while
+      // hidden or saving — the same discipline as the project overview's
+      // settings poll)
       useEffect(() => {
         let alive = true
-        if (!sid) { setEnv(null); setProjectTitle(null); return }
+        if (!sid) { setEnv(null); return }
         const load = () => {
           fetchJson(API + '/project-settings?sessionId=' + encodeURIComponent(sid))
             .then((r) => { if (alive) { const v = r?.settings?.cluster_env ?? null; setEnv((prev) => (prev === v ? prev : v)) } })
-            .catch(() => { /* keep the last value */ })
-          fetchJson(API + '/project?sessionId=' + encodeURIComponent(sid))
-            .then((r) => { if (alive) { const t = r?.project?.title || r?.project?.path || null; setProjectTitle((prev) => (prev === t ? prev : t)) } })
             .catch(() => { /* keep the last value */ })
         }
         load()
@@ -1482,7 +1488,6 @@ window.__ModuleLoader__.load({
               env != null && h('span', { className: 'hams-dim' }, tr(inCluster ? 'pset.envIn' : 'pset.envOut')),
               h(SetSwitch, { checked: inCluster, disabled: ENV_SWITCH_LOCKED || env == null || saving, ariaLabel: tr('pset.envTitle'),
                 onChange: (next) => { setSaveState(null); setEnvDialog(next ? 'in-cluster' : 'out-of-cluster') } }))),
-          projectTitle && h('div', { className: 'hams-dim' }, tr('console.envScope', { project: projectTitle })),
           saveState?.status === 'failed' && h('div', { className: 'hams-err' }, txt(saveState.error ?? '')),
           envDialog && h('div', { className: 'hams-dialog-backdrop', onClick: (e) => { if (e.target === e.currentTarget) setEnvDialog(null) } },
             h('div', { className: 'hams-dialog' },
@@ -1999,6 +2004,21 @@ window.__ModuleLoader__.load({
       return { state: verdict, text, title }
     }
 
+    // The "local compute" row's presence fallback (2026-11-30 user ruling):
+    // while no run step has covered the column (a remote run only reaches its
+    // local leg — download + cross-check — at the END of the chain), python
+    // sitting at the measured path is a pass. The server folds the fs check
+    // into /api/project's facts (local_python), so it follows the overview's
+    // revalidate cadence. Python language only — js keeps the restore chain
+    // (its interpreter is the host node this UI runs in).
+    function localPythonCell(c, draft, facts) {
+      if (c.column !== 'compute_local' || draft?.compute_script_local !== 'python') return null
+      const py = facts?.local_python
+      if (!py || (py.exists !== true && py.exists !== false)) return null
+      if (py.exists) return { state: 'ok', text: tr('selfchk.pyOk', { v: py.version || '' }).trim(), title: py.path || '' }
+      return { state: 'bad', text: tr('selfchk.pyMissing'), title: py.path || '' }
+    }
+
     // The table edits STAGE into a draft (nothing hits the wire per cell); a
     // row whose staged value differs from the SAVED settings shows a red
     // "out of sync" marker in its own status cell (per-row, not global — the
@@ -2028,6 +2048,7 @@ window.__ModuleLoader__.load({
           ?? (c.column === 'run_mode' && run?.summary
             ? { state: run.summary.ok ? 'ok' : 'bad', text: tr(run.summary.ok ? 'selfchk.summaryOk' : 'selfchk.summaryFail'), title: '' }
             : null)
+          ?? localPythonCell(c, draft, facts)
           ?? restoredCellResult(facts, c.column, nowMs)
         if (rowDirty) {
           return h('td', { key: c.id, className: 'hams-bad', title: tr('pset.stagedHint') }, '● ' + tr('pset.unsaved'))
@@ -2134,9 +2155,9 @@ window.__ModuleLoader__.load({
       const [saveState, setSaveState] = useState(null) // {status:'running'|'done'|'failed', path?, error?}
       const [browseOpen, setBrowseOpen] = useState(false)
       const [checkAllPending, setCheckAllPending] = useState(false) // auto-save once the check-all run lands
+      const [checkAllRunId, setCheckAllRunId] = useState(null) // the run id THIS check-all click started — the auto-save gate
       const [stopping, setStopping] = useState(false) // a stop request is in flight / awaiting the status flip
-      const [endAction, setEndAction] = useState('session') // saved selfcheck_end_action mirror (the select is instant, the server catches up)
-      const [endErr, setEndErr] = useState(null)
+      const [promptNote, setPromptNote] = useState(null) // {ok, text} — the copy-progress-prompt button's transient note
       const machines = info?.machines ?? []
       // Last server settings this panel saw: the adoption baseline — a draft
       // key still equal to it was never user-edited, so it follows the server
@@ -2284,32 +2305,35 @@ window.__ModuleLoader__.load({
           const r = await callToolRoute({ sessionId, action: 'run', lang: effectiveLang(), settings: settingsArg })
           commitOk(r)
           refetchSettings()
+          setCheckAllRunId(r.run_id)
           setRun({ id: r.run_id, status: 'running', steps: [], diagnoses: [], scope: null })
         } catch (e) {
           setStartError(tr('selfchk.startFailed', { msg: String(e.message ?? e) }))
           setCheckAllPending(false)
+          setCheckAllRunId(null)
         }
       }
 
-      // Both launch buttons (one-click self-check AND check-all-and-save) share
-      // startRun above, so the inject end-action delivers the diagnosis prompt
-      // into whichever session started the run — no launch entry is missed.
-      // The select commits the single key immediately (the commitEnv pattern:
-      // one key, never a full base); the saved settings sync it back.
-      const commitEndAction = async (next) => {
-        setEndErr(null)
+      // The copy-progress-prompt button (2026-11-30): fetch the run-state
+      // prompt the server builds from the live or last-synced run and write
+      // it to the clipboard — the automation analyze route's copy mode,
+      // self-check side. Copy-only by design: the failed-run delivery
+      // (inject/session) stays the run's own business.
+      const copyProgressPrompt = async () => {
+        if (!promptRunId) return
+        setPromptNote(null)
         try {
-          await callToolRoute({ sessionId, action: 'save_agentsmd', lang: effectiveLang(), settings: { selfcheck_end_action: next } })
-          refetchSettings()
+          const r = await fetchJson(API + '/selfcheck/analyze', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ sessionId, run_id: promptRunId, lang: effectiveLang() }),
+          })
+          await navigator.clipboard.writeText(String(r?.prompt ?? ''))
+          setPromptNote({ ok: true, text: tr('selfchk.promptCopied') })
         } catch (e) {
-          setEndErr(String(e.message ?? e))
-          refetchSettings() // snap the select back to the server truth on failure
+          setPromptNote({ ok: false, text: tr('selfchk.copyFailed') })
         }
       }
-
-      useEffect(() => {
-        setEndAction(settings?.selfcheck_end_action === 'inject' ? 'inject' : 'session')
-      }, [settings])
 
       // stop the running self-check (action=stop deliberately carries NO
       // settings payload — an emergency stop must not commit staged edits)
@@ -2355,12 +2379,23 @@ window.__ModuleLoader__.load({
 
       // "check all & save": once THIS button's self-check run lands, write the
       // measured values once (the flag keeps ordinary one-click runs save-free;
-      // the finalize-side auto-sync already refreshed AGENTS.md anyway).
+      // the finalize-side auto-sync already refreshed AGENTS.md anyway). The
+      // run-id gate is the race fix (2026-11-30): the click used to fire the
+      // auto-save against the PREVIOUS run's still-'done' snapshot while the
+      // new run was only starting — surfacing a spurious save error mid-run;
+      // now the save fires only for the run this click started, after it
+      // lands (any other terminal status just consumes the flag).
       useEffect(() => {
-        if (!checkAllPending || run?.status !== 'done') return
-        setCheckAllPending(false)
-        void saveAgents()
-      }, [checkAllPending, run?.status])
+        if (!checkAllPending || run?.id !== checkAllRunId) return
+        if (run?.status === 'done') {
+          setCheckAllPending(false)
+          setCheckAllRunId(null)
+          void saveAgents()
+        } else if (run?.status && run.status !== 'running') {
+          setCheckAllPending(false)
+          setCheckAllRunId(null)
+        }
+      }, [checkAllPending, checkAllRunId, run?.id, run?.status])
 
       const remote = draft?.run_mode === 'remote'
       const machine = machines.find((m) => m.id === draft?.machine_id) ?? null
@@ -2369,6 +2404,7 @@ window.__ModuleLoader__.load({
         ? draft.selfcheck_remote_dir
         : (root ? root + '/' + (draft?.selfcheck_remote_dir ?? '') : '$ROOT/' + (draft?.selfcheck_remote_dir ?? ''))
       const running = run?.status === 'running'
+      const promptRunId = run?.id ?? facts?.last_selfcheck_run_id ?? null
       const envRunning = envRun?.status === 'running'
       const saving = saveState?.status === 'running'
 
@@ -2423,26 +2459,32 @@ window.__ModuleLoader__.load({
               onClick: () => { setCheckAllPending(true); void startRun() } },
               running && checkAllPending ? tr('agents.checkAllRunning') : tr('agents.checkAll')),
             h('span', { className: 'hams-dim' }, tr('selfchk.desc'))),
-          // end-behavior select (2026-11-29): where a FAILED self-check's
-          // diagnosis prompt goes — into the session that STARTED the run
-          // (inject: every launch entry, both buttons and the in-chat tool
-          // call, lands on the same recorded session) or a fresh diagnosis
-          // session (the default). Single-key commit, the server truth syncs
-          // the value back.
+          // end-behavior select (2026-11-29; 2026-11-30 rework): where a
+          // FAILED self-check's diagnosis prompt goes — into the session that
+          // STARTED the run (inject: every launch entry, both buttons and the
+          // in-chat tool call, lands on the same recorded session) or a fresh
+          // diagnosis session (the default). The value STAGES into the
+          // settings draft like every table row — the launch (or the
+          // confirm/save buttons) commits it, so no save fires on the change
+          // itself and nothing unrelated can block it — and the select LOCKS
+          // while a run is in flight. The button on the right copies the
+          // run-state prompt for the clipboard.
           h('div', { className: 'hams-row', style: { margin: '4px 0 0' } },
             h('span', { className: 'hams-dim', style: { flexShrink: 0 } }, tr('selfchk.endAction') + ' '),
             h('select', {
-              className: 'hams-select', value: endAction, disabled: !sessionId,
+              className: 'hams-select', value: draft.selfcheck_end_action === 'inject' ? 'inject' : 'session',
+              disabled: !sessionId || running,
               title: tr('selfchk.endHint'),
-              onChange: (e) => {
-                const next = e.target.value === 'inject' ? 'inject' : 'session'
-                setEndAction(next)
-                void commitEndAction(next)
-              },
+              onChange: (e) => updateSetting('selfcheck_end_action', e.target.value === 'inject' ? 'inject' : 'session'),
             },
               h('option', { value: 'session' }, tr('selfchk.endSession')),
-              h('option', { value: 'inject' }, tr('selfchk.endInject')))),
-          endErr && h('div', { className: 'hams-err' }, txt(tr('selfchk.endSaveFailed', { msg: endErr }))),
+              h('option', { value: 'inject' }, tr('selfchk.endInject'))),
+            draft.selfcheck_end_action !== settings?.selfcheck_end_action
+              && h('span', { className: 'hams-bad', style: { flexShrink: 0 } }, '● ' + tr('pset.unsaved')),
+            h('button', { className: 'hams-btn hams-btn-sm', style: { flexShrink: 0, marginLeft: 'auto' },
+              disabled: !sessionId || !promptRunId, title: tr('selfchk.copyHint'),
+              onClick: () => void copyProgressPrompt() }, tr('selfchk.copyPrompt')),
+            promptNote && h('span', { className: promptNote.ok ? 'hams-dim' : 'hams-err', style: { flexShrink: 0 } }, txt(promptNote.text))),
           startError && h('div', { className: 'hams-err' }, txt(startError)),
           saveState?.status === 'done' && h('div', { className: 'hams-dim' }, tr('agents.saved', { path: saveState.path ?? '' })),
           saveState?.status === 'failed' && h('div', { className: 'hams-err' }, txt(tr('agents.saveFailed', { msg: saveState.error ?? '' }))),
@@ -2880,28 +2922,39 @@ window.__ModuleLoader__.load({
 
       useEffect(() => {
         let alive = true
+        let first = true
         if (!sessionId) { setProject(null); setReason(tr('tasks.noSession')); return }
-        fetchJson(API + '/project?sessionId=' + encodeURIComponent(sessionId))
-          .then((r) => {
-            if (!alive) return
-            // the facts ride the route as a SIBLING of project (the server's
-            // contract, see index.js /api/project + the selfcheck tests) —
-            // fold them onto the project object here, the cached shape the
-            // restore display reads (D-003)
-            const projectInfo = r?.project ? { ...r.project, selfcheck_facts: r.selfcheck_facts ?? null } : null
-            if (!projectInfo || projectInfo.path !== overviewMemory.path) {
-              // different (or first) project: drop the cached surfaces so the
-              // checks effect below refetches for the new workspace
-              overviewMemory.path = projectInfo?.path ?? null
-              overviewMemory.project = null
-              overviewMemory.checksInfo = null
-              setChecksInfo(null)
-            }
-            setProject(projectInfo)
-            setReason(projectInfo ? null : r.reason ?? null)
-          })
-          .catch((e) => { if (alive) { setProject(null); setReason(String(e.message ?? e)) } })
-        return () => { alive = false }
+        // session-change fetch + a slow 30 s revalidate (JSON-compare,
+        // hidden-paused): a workspace rename, refreshed facts, and the
+        // local-python presence fold all follow without a session switch
+        // (2026-11-30). A FAILED revalidate keeps the last good copy — only
+        // the session-change fetch resets on error.
+        const load = () => {
+          fetchJson(API + '/project?sessionId=' + encodeURIComponent(sessionId))
+            .then((r) => {
+              if (!alive) return
+              // the facts ride the route as a SIBLING of project (the server's
+              // contract, see index.js /api/project + the selfcheck tests) —
+              // fold them onto the project object here, the cached shape the
+              // restore display reads (D-003)
+              const projectInfo = r?.project ? { ...r.project, selfcheck_facts: r.selfcheck_facts ?? null } : null
+              if (!projectInfo || projectInfo.path !== overviewMemory.path) {
+                // different (or first) project: drop the cached surfaces so the
+                // checks effect below refetches for the new workspace
+                overviewMemory.path = projectInfo?.path ?? null
+                overviewMemory.project = null
+                overviewMemory.checksInfo = null
+                setChecksInfo(null)
+              }
+              setProject((prev) => (JSON.stringify(prev) === JSON.stringify(projectInfo) ? prev : projectInfo))
+              setReason(projectInfo ? null : r.reason ?? null)
+            })
+            .catch((e) => { if (alive && first) { setProject(null); setReason(String(e.message ?? e)) } })
+            .finally(() => { first = false })
+        }
+        load()
+        const timer = setInterval(() => { if (!document.hidden) load() }, 30_000)
+        return () => { alive = false; clearInterval(timer) }
       }, [sessionId])
 
       // Machine list for the settings table's dropdown (GET /api/checks — the
@@ -2936,7 +2989,9 @@ window.__ModuleLoader__.load({
         project === undefined && h('div', { className: 'hams-dim' }, tr('tasks.loadingProject')),
         project === null && h('div', { className: 'hams-dim' }, tr('tasks.noProject'), h('br'), null, txt(reason ?? '')),
         project && h('div', { className: 'hams-dim' },
-          tr('tasks.projectLabel'), h('b', null, txt(project.title || project.path)), h('br'), null, txt(project.path)),
+          tr('tasks.projectLabel'), h('b', null, txt(project.title || project.path)), h('br'), null,
+          h('span', { title: project.path || '', style: { display: 'inline-block', maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', verticalAlign: 'bottom' } },
+            tr('tasks.projectPathLabel'), txt(project.path))),
         project && h('div', { className: 'hams-subtabs', role: 'tablist', style: { margin: '8px 0 0' } },
           OVERVIEW_VIEWS.map((v) => h('button', {
             key: v.id,

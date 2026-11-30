@@ -60,7 +60,7 @@ import { reconcileSettings } from './reconcile.js'
 import { updateNodePins, updateLocalFacts } from './globalstore.js'
 import { localEnvFacts } from './checks.js'
 import { ensureProjectScripts, genSelfcheckRcPath, isProjectLocalScriptsRoot } from './scriptStage.js'
-import { syncAgentsMd } from './agentsmd.js'
+import { parseFacts, syncAgentsMd } from './agentsmd.js'
 import { sanitizeFailed, createDiagnosisSession, injectDiagnosisPrompt } from './diagnose.js'
 
 export const SELFCHECK_ASSETS = path.join(PKG_ROOT, 'selfcheck')
@@ -315,6 +315,103 @@ async function diagnoseSteps(run, steps, trigger) {
   record.sessionId = r.sessionId ?? null
   run.diagnoses.push(record)
   void persistRun(run)
+}
+
+// ---------------------------------------------------------------------------
+// Copy-progress-prompt face (POST /api/selfcheck/analyze — the panel button)
+// ---------------------------------------------------------------------------
+
+// The prompt behind the self-check panel's "copy progress prompt" button,
+// phase-shaped like the automation analyze route. 'debug' reuses
+// buildSelfcheckPrompt VERBATIM, so the copied text is the same diagnostic
+// the failed run itself delivers (inject or fresh session); 'progress' and
+// 'summary' are compact siblings. English body + answer-language line, like
+// every diagnosis prompt (server strings stay English).
+const MAX_ANALYZE_STEPS = 24
+
+export function buildSelfcheckAnalyzePrompt({ run, phase, remoteRoot, projectTitle, lang }) {
+  if (phase === 'debug') {
+    const failed = (run.steps ?? []).filter((s) => s && s.ok === false)
+    return buildSelfcheckPrompt({
+      scope: run.scope,
+      runDir: run.runDir,
+      machine: run.scope?.machine ?? null,
+      remotePath: remoteRoot,
+      projectTitle,
+      failed,
+      lang,
+    })
+  }
+  const lines = []
+  lines.push('You are the diagnostic agent of the HarnessAMS workbench.')
+  lines.push('')
+  if (phase === 'progress') {
+    lines.push('A project self-check is IN PROGRESS. Assess whether it is healthy or stuck.')
+  } else {
+    lines.push('A project self-check has finished. Summarize the outcome and flag anything anomalous.')
+  }
+  lines.push('Context:')
+  lines.push(`- Self-check settings: mode=${run.scope?.mode} env=${run.scope?.cluster_env ?? 'n/a'} simulator=${run.scope?.simulator} `
+    + `scheduler=${run.scope?.scheduler ?? 'n/a'} compute=local:${run.scope?.compute_local}/remote:${run.scope?.compute_remote}`)
+  if (run.scope?.machine) {
+    lines.push(`- Machine: ${run.scope.machine.name || run.scope.machine.host}`)
+    if (remoteRoot) lines.push(`- Remote root: ${remoteRoot}`)
+  } else {
+    lines.push('- Machine: local (this host)')
+  }
+  lines.push(`- Run artifacts: ${run.runDir} (selfcheck_run.json under it — inspect it read-only)`)
+  if (projectTitle) lines.push(`- Project: ${projectTitle}`)
+  lines.push(`- Started: ${run.startedAt ?? 'n/a'}`)
+  if (phase !== 'progress') {
+    lines.push(`- Finished: ${run.finishedAt ?? 'n/a'} (status: ${run.status ?? 'n/a'}, ok: ${run.summary?.ok ?? 'n/a'}, `
+      + `local: ${run.summary?.local ?? 'n/a'}, remote: ${run.summary?.remote ?? 'n/a'})`)
+  }
+  lines.push(`- Time: ${new Date().toISOString()}`)
+  const steps = (run.steps ?? []).filter((s) => s && s.item)
+  if (steps.length) {
+    lines.push('')
+    lines.push(phase === 'progress' ? 'Steps so far, verbatim:' : 'Steps, verbatim:')
+    for (const s of steps.slice(-MAX_ANALYZE_STEPS)) {
+      lines.push(`- ${s.section}/${s.item}: ${s.ms == null ? 'in flight' : s.ok === false ? 'FAIL' : s.ok === null ? 'skip' : 'ok'} ${s.result ?? ''}`)
+      if (s.detail) lines.push(`   detail: ${String(s.detail).slice(0, 300)}`)
+    }
+  }
+  lines.push('')
+  lines.push('Instructions:')
+  lines.push('- READ-ONLY analysis: do not create, modify, move, or delete anything.')
+  if (phase === 'progress') {
+    lines.push('- Judge stuck vs normal: the whole run has a 30-minute global budget and long remote steps are normal; silence well past a step\'s own timeout is not.')
+  } else {
+    lines.push('- Recap: which sections or steps failed or warn, and whether the project seems fit to re-run as-is.')
+  }
+  lines.push('- Keep the answer compact and structured.')
+  lines.push('')
+  lines.push(lang === 'zh' ? 'Answer in Chinese.' : 'Answer in English.')
+  return lines.join('\n')
+}
+
+// The panel's copy button resolves its run: the live run id the client knows,
+// else the AGENTS.md facts' last synced run (project-fenced like every run
+// surface). Copy-only by design — the failed-run delivery (inject/session)
+// stays diagnoseSteps' business; this face never spawns or injects anything.
+export async function analyzeSelfcheck({ project, runId, lang }) {
+  let id = typeof runId === 'string' && runId ? runId : null
+  if (!id) {
+    const facts = await parseFacts(project.path).catch(() => null)
+    id = facts?.last_selfcheck_run_id ?? null
+  }
+  if (!id) return { error: 'no self-check run yet for this project (start one first)', code: 404 }
+  const run = getSelfcheck(id, project.path)
+  if (!run) return { error: `no such self-check run in this project: ${id}`, code: 404 }
+  let remoteRoot = null
+  try {
+    const { settings } = await readSettings(project.path)
+    remoteRoot = settings.remote_root ?? null
+  } catch { /* context only */ }
+  const phase = run.status === 'running' ? 'progress'
+    : run.summary && run.summary.ok === false ? 'debug' : 'summary'
+  const prompt = buildSelfcheckAnalyzePrompt({ run, phase, remoteRoot, projectTitle: project.title, lang })
+  return { ok: true, status: 'prompt', phase, run_id: run.id, prompt }
 }
 
 // ---------------------------------------------------------------------------

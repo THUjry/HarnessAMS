@@ -74,6 +74,8 @@ import { selfcheckTools, runSelfcheckAction } from './tools/selfcheck.js'
 import { safeTrashTool } from './tools/trash.js'
 import { automationTools } from './tools/automation.js'
 import { readAutomations, runAutomation, updateAutomation, analyzeAutomation, deleteAutomation, ensureDefaultAutomation, commandFileMeta, readRunStatus, readRunMemory } from './core/automation.js'
+import { analyzeSelfcheck } from './core/selfcheck.js'
+import { localPythonPresence } from './core/checks.js'
 import { registerSkills } from './skills.js'
 
 export const name = 'dsh-harnessams'
@@ -90,24 +92,23 @@ export const name = 'dsh-harnessams'
 export const inject = ['webServer', 'workspaceRegistry', 'tools', 'systemPrompt', 'skills', 'shell', 'agents']
 
 // Execution safety rules injected into the system prompt while this plugin is
-// enabled. 2026-11-24 rework (the "prompts carry SAFETY only" ruling): the
-// operational cadence that used to live here (bounded sleeps, backoff steps,
-// progress-card refresh rates) moved to the project AGENTS.md workflow table
-// and the batch-sweep skill; what stays is the safety core — ask-first on a
-// broken chain, no improvised fallbacks, dsh-ssh tools only — plus the pointer
-// to the project config block. The raw-shell-ssh leg is now ENFORCED, not
-// just instructed: the pre-execute safety gate (src/core/safetyrules.js)
-// denies any bash/pwsh command carrying a standalone ssh token, so the text
-// states it as a hard fact. Static text, registered once at plugin load, so
-// the KV prefix stays stable. Prose, not bullets: the assembled host prompt
-// is plain paragraphs.
-export const REMOTE_WAIT_POLICY = 'HarnessAMS execution safety rules: if the standard chain cannot proceed (repeated tool failures, stuck run, missing capability), stop and ask the user first — never improvise a workaround on your own; any improvised fallback requires explicit user approval and must still go through the dsh-ssh tools (ssh_exec/ssh_upload/ssh_download). Raw ssh from the shell is not merely discouraged — a pre-execute safety rule DENIES any bash/pwsh command carrying a standalone ssh token (in any position or nesting), so attempting it or a rephrased variant just returns a tool error; prefer the SAS/HA plugin tools for every simulation step. Projects run in one of two working environments (cluster_env): read the cluster_env row of the project\'s AGENTS.md config block before choosing scheduler="local"/"ssh"/"lsf". Operational cadence (poll intervals, backoff) lives in that block\'s workflow table, not here.'
+// enabled. 2026-11-30 shrink (the "rules only, no justifications" ruling): the
+// text states the rules in three sentences — workflow pointer to the project
+// AGENTS.md config block, ask-first on failure, dsh-ssh tools only — and the
+// enforced legs (raw shell ssh, PDK reads) as one hard fact each, with no
+// reasoning: the pre-execute safety gate (src/core/safetyrules.js) already
+// denies them, so explanations only burn prompt tokens. Static text,
+// registered once at plugin load, so the KV prefix stays stable. Prose, not
+// bullets: the assembled host prompt is plain paragraphs.
+export const REMOTE_WAIT_POLICY = 'HarnessAMS execution rules: the recommended workflow (cluster_env, scheduler, poll cadence) lives in the project\'s AGENTS.md config block — read it before acting. If a step fails or the chain stalls, stop and ask the user; never improvise a workaround. Remote access goes through the dsh-ssh tools (ssh_exec/ssh_upload/ssh_download) only; raw shell ssh and PDK reads are already hard-denied by the pre-execute safety gate.'
 
-// Model-source discipline (2026-11-23, the schematic round-trip wave): the agent
-// never reads PDK/model-library files; model sections and simulator setup come
-// only from include lines already present in user-provided simulation logs. Same
-// registration shape as the policy above — static text, one section, KV-stable.
-export const MODEL_SOURCE_DISCIPLINE = 'HarnessAMS model-source discipline: never read files under PDK or model-library directories (no browsing, no grepping, no listing to discover model names or sections). The only sanctioned source of model includes, sections and simulator setup is the include lines already present in simulation logs the user provides (the input.scs of a run_dir, or artifacts of past runs) — reuse them verbatim. For a process that has never been run in this workspace, ask the user for the run_dir/log of one minimal no-parameter simulation first and learn the setup from it; afterwards prefer learning from past projects over re-deriving. When unsure which section or include applies, stop and ask the user instead of inspecting PDK trees.'
+// Model-source discipline (2026-11-23, the schematic round-trip wave; shrunk
+// 2026-11-30 with the same rules-only ruling): model sections and simulator
+// setup come only from include lines already present in user-provided
+// simulation logs; PDK reads never happen (the gate denies them anyway).
+// Same registration shape as the policy above — static text, one section,
+// KV-stable.
+export const MODEL_SOURCE_DISCIPLINE = 'HarnessAMS model-source discipline: model includes, sections and simulator setup come only from the include lines already present in the user\'s simulation logs (a past run\'s input.scs or artifacts) — reuse them verbatim. Never read PDK or model-library files; when the setup is unknown, ask the user for a past run\'s log instead.'
 
 export function toolDefinitions(ctx = {}) {
   return [...selfcheckTools(ctx), ...batchTools(ctx), ...genReportTools(ctx), safeTrashTool(ctx), ...automationTools(ctx)]
@@ -350,6 +351,28 @@ async function handle(req, res, ctx) {
       const { project, reason } = sessionProject(ctx.workspaceRegistry, sessionId)
       if (!project) { json(404, { error: reason ?? 'no project for session' }); return }
       const r = await analyzeAutomation(ctx, { project, key, mode, lang: body?.lang === 'zh' ? 'zh' : 'en' })
+      if (r.error) { json(r.code ?? 400, { error: r.error }); return }
+      json(200, r)
+      return
+    }
+    if (req.method === 'POST' && route === '/api/selfcheck/analyze') {
+      // The self-check panel's copy-progress-prompt button (body { sessionId,
+      // run_id?, lang }): resolve the run (the client's live run id, else the
+      // AGENTS.md facts' last synced run, project-fenced) and return the
+      // phase prompt — running=progress / failed=debug (the exact prompt a
+      // failed run delivers) / finished=summary. Copy-only: this face never
+      // spawns or injects anything (mode=session stays the automation
+      // sibling's shape; the failed-run delivery is diagnoseSteps' business).
+      // Read-only on the store; same-origin guard like the sibling POSTs.
+      const guard = sameOriginError(req)
+      if (guard) { json(403, { error: guard }); return }
+      let body
+      try { body = await readBodyJson(req) } catch (e) { json(400, { error: `bad JSON body: ${e.message}` }); return }
+      const sessionId = body?.sessionId
+      if (!sessionId || typeof sessionId !== 'string') { json(400, { error: 'missing sessionId' }); return }
+      const { project, reason } = sessionProject(ctx.workspaceRegistry, sessionId)
+      if (!project) { json(404, { error: reason ?? 'no project for session' }); return }
+      const r = await analyzeSelfcheck({ project, runId: body?.run_id, lang: body?.lang === 'zh' ? 'zh' : 'en' })
       if (r.error) { json(r.code ?? 400, { error: r.error }); return }
       json(200, r)
       return
@@ -704,10 +727,13 @@ async function handle(req, res, ctx) {
     const mapped = sessionProject(ctx.workspaceRegistry, url.searchParams.get('sessionId'))
     // the AGENTS.md self-check facts ride along (D-003): the sidebar restores
     // its status display from the yaml block after a page reload — no global
-    // "latest run" surface, the block is the per-project record
+    // "latest run" surface, the block is the per-project record. The
+    // local-python presence fold (2026-11-30): the "local compute" row's
+    // fallback verdict — python at the measured path is enough (fs check, no
+    // interpreter run), null while nothing is measured.
     if (mapped.project?.path) {
       const facts = await parseFacts(mapped.project.path)
-      if (facts) mapped.selfcheck_facts = { ...facts, fresh_min: await getFreshMin() }
+      if (facts) mapped.selfcheck_facts = { ...facts, fresh_min: await getFreshMin(), local_python: localPythonPresence(mapped.project.path) }
     }
     json(200, { ok: true, ...mapped })
     return

@@ -30,7 +30,8 @@ import { fileURLToPath } from 'node:url'
 import { apply, toolDefinitions } from '../src/index.js'
 import { makeTool } from '../src/tool.js'
 import { defaultSettings, readSettings, readConfig, validateSettings, writeSettings, configPath, healFromGlobalMemory, initProjectStorage, declarePlotlyUrl, defaultSimScriptsDir } from '../src/core/settings.js'
-import { startSelfcheck, stopSelfcheck, getSelfcheck, buildSelfcheckPrompt, GOLDEN_DIR, autoPinToolchain, healProjectScriptsAt } from '../src/core/selfcheck.js'
+import { startSelfcheck, stopSelfcheck, getSelfcheck, buildSelfcheckPrompt, buildSelfcheckAnalyzePrompt, analyzeSelfcheck, GOLDEN_DIR, autoPinToolchain, healProjectScriptsAt } from '../src/core/selfcheck.js'
+import { localPythonPresence } from '../src/core/checks.js'
 import { getNodePins, getLocalFacts, readGlobalStore, setFreshMin, updateNodePins, updateLocalFacts } from '../src/core/globalstore.js'
 import { reconcileSettings, overlaySettingsAt } from '../src/core/reconcile.js'
 import { agentsMdPath, syncAgentsMd } from '../src/core/agentsmd.js'
@@ -975,6 +976,82 @@ test('routes: GET project-settings defaults + the /api/tool funnel + guards', as
   // the tool-surface test's bogus action, and a ghost session 404s above
 })
 
+test('routes: /api/selfcheck/analyze — the phase prompt from the run record; copy-only, fenced', async () => {
+  const tmp = await tmpDir()
+  const projectPath = path.join(tmp, 'proj')
+  await fsp.mkdir(projectPath, { recursive: true })
+  const ctx = makeHarness({})
+  ctx.workspaceRegistry.list = () => [{ id: 'ws1', path: projectPath, title: 'P', sessionIds: ['s1'] }]
+  const routes = []
+  ctx.webServer.register = (r) => routes.push(r)
+  await apply(ctx)
+  // run records on disk (the client's live run may be long gone — the disk
+  // record serves action=status and the analyze route alike)
+  const mkRun = (id, status, summary, steps) => {
+    const runDir = path.join(projectPath, '.harnessams', 'selfcheck', id)
+    fs.mkdirSync(runDir, { recursive: true })
+    fs.writeFileSync(path.join(runDir, 'selfcheck_run.json'), JSON.stringify({
+      id, status, startedAt: '2026-11-30T00:00:00.000Z', finishedAt: '2026-11-30T00:01:00.000Z',
+      runDir, projectPath,
+      scope: { mode: 'remote', cluster_env: 'out-of-cluster', simulator: 'none', scheduler: null,
+        compute_local: 'python', compute_remote: 'python', machine: { id: 'node1', name: 'node1', host: '10.0.0.1' } },
+      steps, summary, diagnoses: [],
+    }))
+    return id
+  }
+  const good = mkRun('rc_good', 'done', { local: true, remote: 'ok', ok: true }, [
+    { section: 'remote', item: 'golden upload (ssh_upload)', settingColumn: 'machine', ok: true, result: '37 files uploaded', detail: '', warn: null, ms: 120, skipReason: null },
+  ])
+  const bad = mkRun('rc_bad', 'done', { local: true, remote: 'failed', ok: false }, [
+    { section: 'remote', item: 'golden upload (ssh_upload)', settingColumn: 'machine', ok: false, result: 'upload failed (2)', detail: 'boom', warn: null, ms: 90, skipReason: null },
+  ])
+  const live = mkRun('rc_live', 'running', null, [
+    { section: 'remote', item: 'golden upload (ssh_upload)', settingColumn: 'machine', ok: true, result: '37 files uploaded', detail: '', warn: null, ms: 120, skipReason: null },
+    { section: 'remote', item: 'remote parse + verify (python)', settingColumn: 'compute_remote', ok: null, result: '', detail: '', warn: null, ms: null, skipReason: null },
+  ])
+  const post = (payload) => driveRoute(routes, {
+    method: 'POST', url: '/harnessams/api/selfcheck/analyze', headers: {},
+    async *[Symbol.asyncIterator]() { yield Buffer.from(JSON.stringify(payload)) },
+  })
+  // summary phase: finished run recap
+  const sum = await post({ sessionId: 's1', run_id: good, lang: 'zh' })
+  assert.equal(sum.code, 200, JSON.stringify(sum.body))
+  assert.equal(sum.body.status, 'prompt')
+  assert.equal(sum.body.phase, 'summary')
+  assert.match(sum.body.prompt, /has finished/)
+  assert.match(sum.body.prompt, /rc_good/)
+  assert.match(sum.body.prompt, /Steps, verbatim:/)
+  assert.match(sum.body.prompt, /Answer in Chinese\./)
+  // debug phase = the failed run's own diagnosis prompt, verbatim
+  const dbg = await post({ sessionId: 's1', run_id: bad })
+  assert.equal(dbg.code, 200)
+  assert.equal(dbg.body.phase, 'debug')
+  assert.match(dbg.body.prompt, /project self-check reported problems/)
+  assert.match(dbg.body.prompt, /Failed steps/)
+  assert.match(dbg.body.prompt, /upload failed/)
+  assert.match(dbg.body.prompt, /Answer in English\./)
+  // progress phase: steps so far + the stuck-vs-normal instruction
+  const prog = await post({ sessionId: 's1', run_id: live })
+  assert.equal(prog.code, 200)
+  assert.equal(prog.body.phase, 'progress')
+  assert.match(prog.body.prompt, /IN PROGRESS/)
+  assert.match(prog.body.prompt, /Steps so far, verbatim:/)
+  assert.match(prog.body.prompt, /30-minute global budget/)
+  // guards: no run yet (no run_id, no synced facts), unknown run, ghost session, cross-site
+  const noRun = await post({ sessionId: 's1' })
+  assert.equal(noRun.code, 404)
+  assert.match(String(noRun.body.error), /no self-check run yet/)
+  const unknown = await post({ sessionId: 's1', run_id: 'rc_nope' })
+  assert.equal(unknown.code, 404)
+  const ghost = await post({ sessionId: 'ghost', run_id: good })
+  assert.equal(ghost.code, 404)
+  const cross = await driveRoute(routes, {
+    method: 'POST', url: '/harnessams/api/selfcheck/analyze', headers: { 'sec-fetch-site': 'cross-site' },
+    async *[Symbol.asyncIterator]() { yield Buffer.from('{}') },
+  })
+  assert.equal(cross.code, 403)
+})
+
 // ---------------------------------------------------------------------------
 // plugin-global store + pin heal + auto-pin + project init
 // ---------------------------------------------------------------------------
@@ -1298,6 +1375,13 @@ test('routes: project-init + global-config + project facts', async () => {
     assert.ok(proj.body.selfcheck_facts, 'the facts ride the project route')
     assert.equal(proj.body.selfcheck_facts.fresh_min, 45)
     assert.equal(proj.body.selfcheck_facts.last_selfcheck_overall, null)
+    // the local-python presence fold (the local-compute row's fallback
+    // verdict): unmeasured → null; a measured path that exists → true
+    assert.equal(proj.body.selfcheck_facts.local_python.exists, null, 'unmeasured local python folds as null')
+    await writeSettings(projectPath, { ...(await readSettings(projectPath)).settings, local_python_path: process.execPath, local_python_version: '3.14.0' })
+    const proj2 = await driveRoute(routes, getReq('/harnessams/api/project?sessionId=s1'))
+    assert.equal(proj2.body.selfcheck_facts.local_python.exists, true, 'a measured path that exists reports present')
+    assert.equal(proj2.body.selfcheck_facts.local_python.version, '3.14.0')
     // session fence still applies
     const badInit = await driveRoute(routes, {
       method: 'POST', url: '/harnessams/api/project-init', headers: {},
@@ -1704,6 +1788,43 @@ test('buildSelfcheckPrompt: english body, artifacts pointer, answer-language lin
   assert.match(p, /Answer in Chinese\./)
 })
 
+test('buildSelfcheckAnalyzePrompt: debug reuses the diagnosis prompt verbatim; progress/summary shapes', () => {
+  const failed = [{ section: 'remote', item: 'remote parse + verify (python)', ok: false, ms: 42, result: 'no [selfcheck] marker', detail: '', warn: null }]
+  const scope = { mode: 'remote', cluster_env: 'out-of-cluster', simulator: 'none', scheduler: null,
+    compute_local: 'python', compute_remote: 'python', machine: { id: 'node1', name: 'node1', host: '192.0.2.10' } }
+  const run = { id: 'rc_x', status: 'done', startedAt: '2026-11-30T00:00:00.000Z', finishedAt: '2026-11-30T00:01:00.000Z',
+    runDir: 'C:/ws/selfcheck/rc_x', projectPath: 'C:/ws', scope, steps: failed, summary: { ok: false }, diagnoses: [] }
+  // debug phase = exactly what a failed run itself delivers (inject/session)
+  const debug = buildSelfcheckAnalyzePrompt({ run, phase: 'debug', remoteRoot: '/home/op/sim', projectTitle: 'T', lang: 'zh' })
+  assert.equal(debug, buildSelfcheckPrompt({ scope, runDir: run.runDir, machine: scope.machine, remotePath: '/home/op/sim', projectTitle: 'T', failed, lang: 'zh' }))
+  const prog = buildSelfcheckAnalyzePrompt({ run: { ...run, status: 'running', summary: null }, phase: 'progress', remoteRoot: null, projectTitle: null, lang: 'en' })
+  assert.match(prog, /IN PROGRESS/)
+  assert.match(prog, /Machine: node1/)
+  assert.match(prog, /30-minute global budget/)
+  assert.match(prog, /Answer in English\./)
+  const sum = buildSelfcheckAnalyzePrompt({ run: { ...run, summary: { ok: true, local: true, remote: 'ok' } }, phase: 'summary', remoteRoot: null, projectTitle: null, lang: 'en' })
+  assert.match(sum, /has finished/)
+  assert.match(sum, /ok: true/)
+  assert.match(sum, /Answer in English\./)
+})
+
+test('localPythonPresence: measured-path existence, fail-open unmeasured', async () => {
+  const tmp = await tmpDir()
+  try {
+    const projectPath = path.join(tmp, 'proj')
+    await fsp.mkdir(projectPath, { recursive: true })
+    assert.equal(localPythonPresence(projectPath).exists, null, 'fresh project: nothing measured')
+    await writeSettings(projectPath, { ...defaultSettings(), local_python_path: process.execPath, local_python_version: '3.14.0' })
+    const hit = localPythonPresence(projectPath)
+    assert.equal(hit.exists, true)
+    assert.equal(hit.version, '3.14.0')
+    assert.equal(hit.path, process.execPath)
+    await writeSettings(projectPath, { ...defaultSettings(), local_python_path: path.join(tmp, 'gone', 'python.exe') })
+    assert.equal(localPythonPresence(projectPath).exists, false, 'a vanished path reports missing')
+    assert.equal(localPythonPresence(path.join(tmp, 'noproj')).exists, null, 'no config: unmeasured, never throws')
+  } finally { await fsp.rm(tmp, { recursive: true, force: true }) }
+})
+
 // ---------------------------------------------------------------------------
 // 10) persist serialization: concurrent fire-and-forget persistRun calls must
 // never interleave into a corrupted concatenated document — the per-run
@@ -1754,6 +1875,8 @@ test('client static contract: keys bilingual, tool funnel wired, staged table, p
     'selfchk.stop', 'selfchk.stopping', 'selfchk.stopped', 'selfchk.stopFailed',
     'selfchk.scopeLocal', 'selfchk.scopeRemote', 'selfchk.noneYet', 'selfchk.skipped',
     'selfchk.summaryOk', 'selfchk.summaryFallback', 'selfchk.summaryFail', 'selfchk.diagDone', 'selfchk.diagFail',
+    'selfchk.copyPrompt', 'selfchk.copyHint', 'selfchk.promptCopied', 'selfchk.copyFailed',
+    'selfchk.pyOk', 'selfchk.pyMissing',
   ])
   assert.ok(src.includes("API + '/tool'"), 'all buttons ride the single /api/tool funnel')
   assert.ok(src.includes('const callToolRoute ='), 'tool funnel helper')
@@ -1762,6 +1885,18 @@ test('client static contract: keys bilingual, tool funnel wired, staged table, p
   assert.ok(src.includes("action: 'stop'"), 'stop button via action=stop')
   assert.ok(src.includes("action: 'env'"), 'local env listing via action=env')
   assert.ok(src.includes("action: 'save_agentsmd'"), 'save/confirm via action=save_agentsmd')
+  // the failure-behavior select stages into the draft (committed by the
+  // launch/save buttons, locked while running); the copy button rides its own
+  // analyze route; the local-compute row falls back to python-at-path
+  assert.ok(src.includes("updateSetting('selfcheck_end_action'"), 'the end-action select stages the settings key into the draft')
+  assert.ok(!src.includes('commitEndAction') && !src.includes('endErr') && !src.includes('selfchk.endSaveFailed'),
+    'no immediate end-action commit — nothing saves on the change itself')
+  assert.ok(src.includes('disabled: !sessionId || running'), 'the end-action select locks while a run is in flight')
+  assert.ok(src.includes("API + '/selfcheck/analyze'"), 'the copy-progress-prompt button posts the self-check analyze route')
+  assert.ok(src.includes('function localPythonCell('), 'the local-compute row presence fallback helper')
+  // the check-all auto-save is gated on the run id this click started (the
+  // stale-'done' race fired a spurious save error mid-run)
+  assert.ok(src.includes('setCheckAllRunId') && src.includes('run?.id !== checkAllRunId'), 'the auto-save effect gates on this click\'s run id')
   assert.ok(src.includes('function ProjectSelfcheck('))
   assert.ok(src.includes('function SettingsTable('))
   assert.ok(src.includes('function SelfcheckSteps('))
