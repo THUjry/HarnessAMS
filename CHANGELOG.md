@@ -21,6 +21,7 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ### Changed
 
+- The console-page working-environment switch is locked and in-cluster work is temporarily shelved (2026-11-29); out-of-cluster projects are remote-only — the settings-table mode row is hidden for them, any stored or default `run_mode: local` reads as `remote` (the next write persists it), and saving `run_mode=local` with `cluster_env=out-of-cluster` is rejected. Tests 229 (no new test blocks; the coupling/read-normalization/migration/reconcile cases folded into the existing suites).
 - The automation list's time columns and post-run behavior (2026-11-28): the two time columns render relative ages (the absolute stamp on hover); a status column (empty/running/succeeded/failed/aborted) replaces the post-run auto-popup — click a finished status for the details dialog; local-channel line results now honor a tool value that says failed (`ok:false`/`success:false`) instead of only thrown errors.
 - Working-environment switch migrated to the console page (2026-11-28): it rides the active session's project via a dedicated probe instead of sitting above the project-overview settings table; machines section removed (dsh-ssh owns hosts); digital-assets section hidden and the open-asset column removed; retired-family-config notice dropped.
 - The `config_automation` / `run_automation` tool descriptions compressed to the necessary minimum (2026-11-28), the detail moving into the bundled `automation` skill.
