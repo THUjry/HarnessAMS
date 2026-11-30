@@ -1,5 +1,5 @@
 // Basic execution-safety gate: a tools/pre-execute waterfall listener with
-// always-on rules — three deny red lines plus one ask line. Fixed rules,
+// always-on rules — four deny red lines plus one ask line. Fixed rules,
 // deliberately NOT config-gated and with no escape hatch — the tiered
 // remoteExecGate (D-007) is a separate, still-unimplemented design for the
 // remote command surface. Every rule follows the pre-execute method: the
@@ -26,6 +26,21 @@
 //      never a silent pass.
 // The PDK rules enforce the hard isolation line: the assembly layer is the
 // only channel that ever touches PDK content.
+//   5. credential store: a "dsh-ssh.json" string in a command (bash, pwsh,
+//      local_exec, ssh_exec) or in a file path (read, ssh_download,
+//      ssh_upload). ~/.dsh/dsh-ssh.json is the dsh-ssh channel's plaintext
+//      credential store, and no model-facing route has a legitimate reason
+//      to touch it — machine and alias facts come from the dsh-ssh panel
+//      and its masked views, not from the raw file. Unlike the PDK rows
+//      this rule also watches ssh_upload: moving the credential file
+//      anywhere, in or out of the host, is a leak — not only an
+//      into-context one. The match is the literal filename,
+//      case-insensitive; the plugin name and its versioned or config-like
+//      neighbors (`dsh-ssh`, `dsh-ssh@0.4.20`, `dsh-ssh-config.txt`) do
+//      not trip. Writes outside the workspace remain the sandbox's job,
+//      exactly as with the PDK rows; and like every string gate this is a
+//      cost-raiser, not a cryptographic boundary — glob or concatenation
+//      obfuscation by a same-uid caller stays outside its reach.
 // The ssh token match is deliberately broad (any standalone occurrence,
 // including argument positions and quoted/nested forms like `bash -c "ssh
 // …"`) so the gate cannot be routed around by re-nesting — a gate that
@@ -34,19 +49,21 @@
 // `ssh-keygen`, `sshpass`, `ssh_exec`, `x.ssh` and `ssh.conf` do not trip.
 // Self-flow: this plugin's own remote funnel calls ssh_exec/ssh_upload/
 // ssh_download through ctx.tools and passes this gate too; its downloads
-// are sweep results under remote_root, never PDK paths, so no self-trip.
-// Its exec commands are worker launches and progress cats under
-// remote_root — no PDK strings either; the one self-flow command that
+// are sweep results under remote_root, never PDK or credential-store
+// paths, so no self-trip. Its exec commands are worker launches and
+// progress cats under remote_root — no PDK or credential strings either;
+// the one self-flow command that
 // embeds an outside path is remote-browse's `find <browsed-dir>`, which
 // trips only when the user browses into a PDK-named directory and then
 // degrades to the reject-with-reason above.
 // The automation local channel's local_exec calls pass here as well — its
 // command is watched exactly like bash/pwsh, so a task line cannot carry
-// raw ssh or PDK strings either.
+// raw ssh, PDK or credential strings either.
 // (covered by tests/safetyrules.test.mjs)
 
 const SSH_TOKEN = /(^|[^A-Za-z0-9_.-])ssh(\s|["']|$)/
 const PDK_TOKEN = /pdk/i
+const DSHSSH_TOKEN = /dsh-ssh\.json/i
 
 export const SSH_DENY_REASON =
   'HarnessAMS safety gate: raw shell ssh is denied. The dsh-ssh tools ' +
@@ -68,6 +85,14 @@ export const PDK_ASK_REASON =
   'answers. If you only need a path or corner confirmed, list the directory ' +
   'or reuse the include lines already present in existing simulation logs ' +
   'instead of reading PDK content.'
+
+export const DSHSSH_DENY_REASON =
+  'HarnessAMS safety gate: the dsh-ssh credential store is denied. ' +
+  '~/.dsh/dsh-ssh.json holds hosts and secrets in plaintext, so no tool ' +
+  'call may read, copy, rename, move, upload or overwrite it — machine and ' +
+  'alias facts belong to the dsh-ssh panel and its masked views, not to ' +
+  'the model. Do not retry in another form or through another tool; if the ' +
+  'raw file is truly needed, the user handles it outside the session.'
 
 // Approval-prompt copy for the ask: `en` is the contract-required key, `zh`
 // feeds the Chinese Web UI. Escaped on purpose — literal CJK/fullwidth bytes
@@ -96,6 +121,15 @@ const RULES = [
   { tool: 'local_exec',   field: 'command',    pattern: PDK_TOKEN, reason: PDK_DENY_REASON },
   { tool: 'ssh_exec', field: 'command', pattern: PDK_TOKEN, action: 'ask',
     reason: PDK_ASK_REASON, displayReason: PDK_ASK_DISPLAY },
+  { tool: 'bash',         field: 'command',    pattern: DSHSSH_TOKEN, reason: DSHSSH_DENY_REASON },
+  { tool: 'pwsh',         field: 'command',    pattern: DSHSSH_TOKEN, reason: DSHSSH_DENY_REASON },
+  { tool: 'local_exec',   field: 'command',    pattern: DSHSSH_TOKEN, reason: DSHSSH_DENY_REASON },
+  { tool: 'ssh_exec',     field: 'command',    pattern: DSHSSH_TOKEN, reason: DSHSSH_DENY_REASON },
+  { tool: 'read',         field: 'file_path',  pattern: DSHSSH_TOKEN, reason: DSHSSH_DENY_REASON },
+  { tool: 'ssh_download', field: 'remotePath', pattern: DSHSSH_TOKEN, reason: DSHSSH_DENY_REASON },
+  { tool: 'ssh_download', field: 'localPath',  pattern: DSHSSH_TOKEN, reason: DSHSSH_DENY_REASON },
+  { tool: 'ssh_upload',   field: 'localPath',  pattern: DSHSSH_TOKEN, reason: DSHSSH_DENY_REASON },
+  { tool: 'ssh_upload',   field: 'remotePath', pattern: DSHSSH_TOKEN, reason: DSHSSH_DENY_REASON },
 ]
 
 // Pure decision for one pending tool call: { kind: 'deny', reason } when a

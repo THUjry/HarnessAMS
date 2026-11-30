@@ -15,7 +15,8 @@
 //     registered tools — pwsh/write are agent-scope and invisible to it — so
 //     host-side commands need a tool of the channel's own. Automation-
 //     internal by a caller gate (a model's direct call is rejected); the
-//     always-on red lines (raw ssh, PDK strings) watch its command; file
+//     always-on red lines (raw ssh, PDK strings, the dsh-ssh.json store)
+//     watch its command; file
 //     writes are out of the automation contract (the agent's own sandboxed
 //     tools or manual work own that).
 // Session anchoring follows the D-003 precedent (exec.agent.id ≡ sessionId,
@@ -134,7 +135,8 @@ export function automationTools(ctx) {
         + 'output caps (exit code, stdout, stderr come back structured). '
         + 'Automation-internal: only a task line can call it — a direct call from a '
         + 'conversation is rejected; use the host\'s own pwsh/write tools there. The always-on '
-        + 'safety gate denies raw ssh and PDK strings in the command. File writes are out of '
+        + 'safety gate denies raw ssh, PDK strings and dsh-ssh.json access in the command. '
+        + 'File writes are out of '
         + 'the automation contract — produce files manually or through the agent\'s own tools.',
       parameters: {
         command: { type: 'string', required: true, description: 'One shell command line (host default shell; runs with the project as working directory)' },

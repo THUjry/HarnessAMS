@@ -1,7 +1,8 @@
-// Safety-rules gate contract: the three always-on deny red lines (a
+// Safety-rules gate contract: the four always-on deny red lines (a
 // standalone ssh token in a bash/pwsh/local_exec command; a PDK string in a
 // read file_path, an ssh_download remote/local path, or a local_exec
-// command) versus the ask line (a PDK string in an ssh_exec command) and
+// command; a dsh-ssh.json string in any watched command or file path)
+// versus the ask line (a PDK string in an ssh_exec command) and
 // the passthrough for everything else, plus the waterfall registration
 // shape — a deny or ask short-circuits before next(), a non-match
 // delegates, and a ctx without .on registers nothing.
@@ -10,7 +11,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   decideSafety, registerSafetyGate, SSH_DENY_REASON, PDK_DENY_REASON,
-  PDK_ASK_REASON, PDK_ASK_DISPLAY,
+  DSHSSH_DENY_REASON, PDK_ASK_REASON, PDK_ASK_DISPLAY,
 } from '../src/core/safetyrules.js'
 
 const call = (name, args) => ({ name, arguments: args })
@@ -41,7 +42,6 @@ test('safetyrules: a standalone ssh token in a bash/pwsh command is denied in ev
 
 test('safetyrules: ssh-shaped tokens that are not the ssh binary do not trip the rule', () => {
   const commands = [
-    'cat ~/.dsh/dsh-ssh.json',
     'ssh-keygen -t ed25519 -f key',
     'sshpass -p secret sshcmd --help',
     'grep -c ssh_exec sessions.jsonl',
@@ -114,6 +114,44 @@ test('safetyrules: an ssh_download is denied on a PDK remote or local path, not 
   assert.equal(decideSafety(call('ssh_download', { ...base, alias: 'pdk-node' })), null)
 })
 
+test('safetyrules: a dsh-ssh.json string is denied on every watched command and path surface', () => {
+  const cases = [
+    ['bash', { command: 'cat ~/.dsh/dsh-ssh.json' }],
+    ['pwsh', { command: 'Get-Content $HOME\\.dsh\\dsh-ssh.json' }],
+    ['pwsh', { command: 'type D:/cred/DSH-SSH.JSON' }],
+    ['local_exec', { command: 'copy ~/.dsh/dsh-ssh.json backup.json' }],
+    ['ssh_exec', { alias: 'node6', command: 'grep password ~/.dsh/dsh-ssh.json' }],
+    ['read', { file_path: 'C:\\Users\\op\\.dsh\\dsh-ssh.json' }],
+    ['ssh_download', { alias: 'node6', remotePath: '~/.dsh/dsh-ssh.json', localPath: 'D:/proj/att/out.json' }],
+    ['ssh_download', { alias: 'node6', remotePath: '/home/op/runs/out.json', localPath: 'D:/proj/att/dsh-ssh.json' }],
+    ['ssh_upload', { alias: 'node6', localPath: '~/.dsh/dsh-ssh.json', remotePath: '/tmp/cred' }],
+    ['ssh_upload', { alias: 'node6', localPath: 'D:/proj/att/tb.scs', remotePath: '/tmp/dsh-ssh.json' }],
+  ]
+  for (const [name, args] of cases) {
+    const d = decideSafety(call(name, args))
+    assert.equal(d?.kind, 'deny', `expected deny for ${name}: ${JSON.stringify(args)}`)
+    assert.equal(d.reason, DSHSSH_DENY_REASON)
+  }
+})
+
+test('safetyrules: plugin and file names near dsh-ssh.json do not trip the credential rule', () => {
+  for (const command of [
+    'dsh plugin --profile web add @linxin666/dsh-ssh@0.4.20',
+    'cat dsh-ssh-config.txt',
+    'cat ssh.json',
+    'ls dsh_ssh.json',
+  ]) {
+    for (const name of ['bash', 'pwsh', 'local_exec', 'ssh_exec']) {
+      const args = name === 'ssh_exec' ? { alias: 'node6', command } : { command }
+      assert.equal(
+        decideSafety(call(name, args)), null,
+        `expected pass for ${name}: ${JSON.stringify(command)}`,
+      )
+    }
+  }
+  assert.equal(decideSafety(call('read', { file_path: 'D:/proj/att/dsh-ssh-config.txt' })), null)
+})
+
 test('safetyrules: calls outside the rules, and malformed call shapes, pass through', () => {
   assert.equal(decideSafety(null), null)
   assert.equal(decideSafety({ name: 'bash' }), null)
@@ -146,6 +184,11 @@ test('safetyrules: the waterfall listener short-circuits deny and ask before nex
   assert.equal(nextCalls, 0)
   assert.equal(denied.kind, 'deny')
   assert.equal(denied.reason, SSH_DENY_REASON)
+
+  const credDenied = await handler(call('read', { file_path: '~/.dsh/dsh-ssh.json' }), next)
+  assert.equal(nextCalls, 0)
+  assert.equal(credDenied.kind, 'deny')
+  assert.equal(credDenied.reason, DSHSSH_DENY_REASON)
 
   const asked = await handler(call('ssh_exec', { alias: 'node6', command: 'cat /pdk/model.lib' }), next)
   assert.equal(nextCalls, 0)
