@@ -10,6 +10,11 @@
 // 2026-11-26: the listing carries each directory's mtime (the picker's age
 // column) and the browser gained a create side — remoteMkdir, fenced to one
 // validated printable-ASCII segment under the currently listed directory.
+// 2026-11-30: an initial listing whose start level cannot be listed (most
+// commonly a remote_root deleted after it was saved) falls back to the
+// machine's $HOME instead of erroring the picker out — the response then
+// carries fallback: true so the UI can say so; an explicit navigation (a
+// clicked directory name) still errors as before.
 import { execRemote, shq, resolveMachine, lookupMachine } from '../channel/remote.js'
 
 const MAX_ENTRIES = 200
@@ -68,6 +73,18 @@ async function aliasFromRegistry(ctx, machineId) {
   return (await lookupMachine(ctx, machineId)).id
 }
 
+// The machine's $HOME over the exec funnel — the no-root bootstrap level and
+// the stale-start-level fallback both resolve here. Throws the attributable
+// error shape the route maps to 502.
+async function remoteHome(ctx, alias, machineId) {
+  const r = await execRemote(ctx, alias, 'echo -n "$HOME"', { timeoutMs: 20_000 })
+  const home = String(r.stdout ?? '').trim()
+  if (!r.ok || !home.startsWith('/')) {
+    throw new Error(`cannot determine the home directory on ${machineId} to start browsing — set settings.remote_root first`)
+  }
+  return home
+}
+
 // Shared dir validation for both halves of the browser: absolute, no "..",
 // bounded length. Returns the normalized path (trailing slashes collapsed;
 // "/" stays "/"). Every message starts with "dir " so the route can map them
@@ -82,16 +99,38 @@ function normalizeRemoteDir(dir) {
   return target.replace(/\/+$/, '') || '/'
 }
 
+// One listing level through the exec funnel; returns { entries, truncated }
+// (name-sorted, capped at MAX_ENTRIES). -L dereferences symlinks so a
+// symlinked DIRECTORY survives the dirs-only filter (the cluster home keeps
+// its real tree behind a symlink — live finding on node1, 2026-11-21; with
+// browse now the only way to set a root, hiding it would block the machine's
+// data tree). `-printf '%P\t%T@'` carries each directory's epoch mtime for
+// the picker's age column. The plain-listing fallback (no mtime — the UI
+// shows a dash) keeps a stray broken symlink from failing the whole request:
+// find -L exits 1 on those just like ls -L exits 2. `! -name '.*'` mirrors
+// ls's default hidden-entry behavior (find would list dot-dirs unasked).
+async function listLevel(ctx, alias, norm) {
+  const r = await execRemote(ctx, alias,
+    `find -L ${shq(norm)} -maxdepth 1 -mindepth 1 -type d ! -name '.*' -printf '%P\\t%T@\\n' 2>/dev/null || ls -1p ${shq(norm)}`, { timeoutMs: 20000 })
+  if (!r.ok) {
+    throw new Error(`remote listing failed for ${norm}: ${r.timedOut ? 'timed out' : (r.stderr || r.text || `exit code ${r.exitCode}`)}`)
+  }
+  const entries = parseListing(r.stdout).sort((a, b) => a.name.localeCompare(b.name))
+  return { entries: entries.slice(0, MAX_ENTRIES), truncated: entries.length > MAX_ENTRIES }
+}
+
 // List one remote directory level. `remoteRoot` (the project's
 // settings.remote_root) is the default listing root; dir must be absolute.
-// Returns { dir, parent, entries, truncated } where each entry is
-// { name, mtime } (mtime = epoch seconds, or null when the plain-ls fallback
-// produced the listing); every failure mode throws with an attributable
-// message (the route maps it to a status code).
+// Returns { dir, parent, entries, truncated } — plus fallback: true when the
+// start level could not be listed and the listing resumed at the machine's
+// $HOME — where each entry is { name, mtime } (mtime = epoch seconds, or
+// null when the plain-ls fallback produced the listing); every failure mode
+// throws with an attributable message (the route maps it to a status code).
 export async function remoteBrowse(ctx, machineId, dir, remoteRoot) {
   const root = typeof remoteRoot === 'string' ? remoteRoot.trim().replace(/\\/g, '/') : ''
   let alias
   let startRoot = ''
+  let home = null // resolved by the no-root bootstrap; the fallback resolves it on demand
   if (root.startsWith('/')) {
     ({ alias } = await resolveMachine(ctx, machineId, root))
     startRoot = root
@@ -99,35 +138,36 @@ export async function remoteBrowse(ctx, machineId, dir, remoteRoot) {
     // no saved root yet: resolve the machine from the registry alone and
     // bootstrap the listing at the remote $HOME
     alias = await aliasFromRegistry(ctx, machineId)
-    const r = await execRemote(ctx, alias, 'echo -n "$HOME"', { timeoutMs: 20_000 })
-    const home = String(r.stdout ?? '').trim()
-    if (!r.ok || !home.startsWith('/')) {
-      throw new Error(`cannot determine the home directory on ${machineId} to start browsing — set settings.remote_root first`)
-    }
+    home = await remoteHome(ctx, alias, machineId)
     startRoot = home
   }
   const raw = String(dir ?? '').trim().replace(/\\/g, '/')
   const norm = normalizeRemoteDir(raw || startRoot)
-  // -L dereferences symlinks so a symlinked DIRECTORY survives the dirs-only
-  // filter (the cluster home keeps its real tree behind a symlink — live
-  // finding on node1, 2026-11-21; with browse now the only way to set a root,
-  // hiding it would block the machine's data tree). `-printf '%P\t%T@'`
-  // carries each directory's epoch mtime for the picker's age column. The
-  // plain-listing fallback (no mtime — the UI shows a dash) keeps a stray
-  // broken symlink from failing the whole request: find -L exits 1 on those
-  // just like ls -L exits 2. `! -name '.*'` mirrors ls's default
-  // hidden-entry behavior (find would list dot-dirs unasked).
-  const r = await execRemote(ctx, alias,
-    `find -L ${shq(norm)} -maxdepth 1 -mindepth 1 -type d ! -name '.*' -printf '%P\\t%T@\\n' 2>/dev/null || ls -1p ${shq(norm)}`, { timeoutMs: 20000 })
-  if (!r.ok) {
-    throw new Error(`remote listing failed for ${norm}: ${r.timedOut ? 'timed out' : (r.stderr || r.text || `exit code ${r.exitCode}`)}`)
+  let target = norm
+  let fallback = false
+  let out
+  try {
+    out = await listLevel(ctx, alias, norm)
+  } catch (e) {
+    // an initial open whose start level is gone (most commonly a deleted
+    // remote_root) resumes at the $HOME instead of erroring the picker out;
+    // an explicit navigation still errors, and so does an unresolvable or
+    // unlistable $HOME (the original listing error then stands)
+    if (raw || home === startRoot) throw e
+    home ??= await remoteHome(ctx, alias, machineId).catch(() => null)
+    if (!home || home === startRoot) throw e
+    try {
+      target = normalizeRemoteDir(home)
+      out = await listLevel(ctx, alias, target)
+      fallback = true
+    } catch { throw e }
   }
-  const entries = parseListing(r.stdout).sort((a, b) => a.name.localeCompare(b.name))
   return {
-    dir: norm,
-    parent: remoteParent(norm),
-    entries: entries.slice(0, MAX_ENTRIES),
-    truncated: entries.length > MAX_ENTRIES,
+    dir: target,
+    parent: remoteParent(target),
+    entries: out.entries,
+    truncated: out.truncated,
+    ...(fallback ? { fallback: true } : {}),
   }
 }
 

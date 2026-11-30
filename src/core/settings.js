@@ -294,6 +294,16 @@ export function resolveWorkspacePathsAt(projectRoot) {
   }
 }
 
+// The trash folder ships with a fresh project (the default tasks address it
+// from minute one). Best-effort by design: an unwritable configured location
+// never blocks the creating write — the first trash operation still creates
+// the folder lazily.
+export async function ensureTrashDir(workspacePath) {
+  try {
+    await fsp.mkdir(resolveWorkspacePathsAt(workspacePath).trash_dir, { recursive: true })
+  } catch { /* unwritable — the lazy creation on first trash stands */ }
+}
+
 // ---- cluster toolchain pins (D-006) -------------------------------------------
 //
 // remote_python / remote_spectre_cmd name the executables the batch channel
@@ -450,6 +460,7 @@ export async function initProjectStorage(workspacePath, { settings } = {}) {
     // pre-write defaults would read as a divergent hand-edit at the next
     // reconcile (D-002).
     await ensureAgentsMdTemplate(workspacePath, { settings: settings ?? cur.config.settings })
+    await ensureTrashDir(workspacePath)
   }
   if (configMissing) {
     await atomicWrite(finalPath, JSON.stringify({ version: 1, workspace: cur.config.workspace, settings: cur.config.settings }, null, 2) + '\n')

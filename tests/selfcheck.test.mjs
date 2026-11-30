@@ -1350,6 +1350,7 @@ test('routes: project-init + global-config + project facts', async () => {
     assert.equal(init.body.fresh, true)
     assert.ok(fs.existsSync(path.join(projectPath, '.harnessams')), 'the store dir lands')
     assert.ok(fs.existsSync(path.join(projectPath, 'AGENTS.md')), 'the template lands')
+    assert.ok(fs.existsSync(path.join(projectPath, '.harnessams', 'trash')), 'the trash folder ships with a fresh project')
     assert.ok(!fs.existsSync(path.join(projectPath, '.harnessams', 'scripts')), 'no project-local scripts copy is staged')
     assert.equal(init.body.healed.length, 0, 'no node memory yet: nothing to prefill')
     // a page-reload init is a quiet idempotent no-op

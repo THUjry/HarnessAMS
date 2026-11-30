@@ -216,6 +216,16 @@ test('client half: single tab — two-entry strip (project overview + this sessi
   assert.ok(src.includes('hams-statuslink'), 'a finished status cell is the click affordance')
   assert.ok(src.includes("'auto.delTitle'"), 'delete confirm dialog copy key')
   assert.ok(src.includes("'auto.modeLocal'"), 'the detail view names the execution channel')
+  // the table's column order: run, status, name, created, updated, then the
+  // pinned prompt / auto-analysis / delete columns — the last three pinned at
+  // 5/5/2 full-width-character content widths (the +16px is the cell's
+  // horizontal padding, so a 5-char header sits on one line)
+  assert.ok(src.indexOf("h('th', null, tr('auto.colStatus'))") < src.indexOf('AUTOMATION_COLS.map'),
+    'the status column sits left of the sortable columns')
+  assert.ok(src.indexOf('statusCell(a)') < src.indexOf('txt(a.name)'), 'the row seats the status cell before the name')
+  assert.ok(src.includes("width: 'calc(5em + 16px)'"), 'the prompt column is pinned at 5 full-width chars')
+  assert.ok((src.match(/calc\(5em \+ 16px\)/g) ?? []).length >= 2, 'the auto-analysis column is pinned at 5 full-width chars too')
+  assert.ok(src.includes("width: 'calc(2em + 16px)'"), 'the delete column is pinned at 2 full-width chars')
   // the self-check panel: the end-action select and the both-buttons funnel —
   // the inject delivery targets whichever session started the run, so a
   // refactored button must keep sharing startRun. The select STAGES the key

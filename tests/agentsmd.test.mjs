@@ -361,21 +361,29 @@ test('agentsmd client: button row order and wiring, new keys bilingual', () => {
     'no deferred read of e.target.value in the report dropdown')
 })
 
-test('agentsmd client: remote browse gains the age column, refresh, new-folder form', () => {
-  // the remote browse listing entries carry mtime (age via fmtAge, absolute
-  // time on hover), the refresh button is a square icon-only button (nonce ->
-  // refetch), and the new-folder form POSTs the mkdir route with a validated
-  // printable-ASCII name
+test('agentsmd client: remote browse gains the sortable table, footer create button, fallback note', () => {
+  // the remote browse listing renders as a table: the entries carry mtime
+  // (age via fmtAge, absolute time on hover), the name/modified headers sort
+  // client-side, the refresh button is a square icon-only button (nonce ->
+  // refetch), the new-folder trigger sits in the footer right of "use current
+  // directory" (the inline form still opens above the table, prefilled and
+  // printable-ASCII-validated, POSTing the mkdir route), and a start level
+  // that fell back to $HOME shows a dim note
   assert.ok(src.includes("API + '/remote-browse/mkdir'"), 'the picker posts the mkdir route')
   assert.ok(src.includes('function IconRefresh') && src.includes('h(IconRefresh)'), 'the square icon button renders the refresh glyph')
   assert.ok(src.includes('hams-iconbtn'), 'the square single-icon button class exists')
   assert.ok(/setNonce\(nonce \+ 1\)/.test(src), 'refresh bumps the nonce into the listing effect')
-  assert.ok(src.includes('(listing.entries ?? []).map'), 'rows render the entries shape (name + mtime)')
+  assert.ok(src.includes('hams-browse-list'), 'the listing table viewport class exists')
+  assert.ok(src.includes('function sortBrowseEntries'), 'the client-side table sort exists')
+  assert.ok(src.includes('sortBrowseEntries(listing.entries, sort)'), 'rows render the entries shape (name + mtime), sorted')
   assert.ok(src.includes('function fmtAge'), 'the age formatter exists')
   assert.ok(src.includes("tr('pset.ageFmt', { d:"), 'the age column formats through the bilingual key')
+  assert.ok(src.indexOf("tr('pset.pickCurrentDir')") < src.indexOf("tr('pset.newFolder')"),
+    'the footer seats the new-folder trigger right of "use current directory"')
   assert.ok(src.includes("setMkName('new_folder')"), 'the new-folder form prefills a default name')
   assert.ok(src.includes('autoFocus: true'), 'the form opens focused')
   assertDictKeys(src, [
     'pset.refresh', 'pset.newFolder', 'pset.newFolderName', 'pset.newFolderOk', 'pset.nameRule', 'pset.ageFmt',
+    'pset.dirName', 'pset.dirMtime', 'pset.fellBack',
   ])
 })

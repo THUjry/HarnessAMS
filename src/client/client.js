@@ -78,7 +78,7 @@ window.__ModuleLoader__.load({
         'guide.s4t': '仿真插件套件',
         'guide.s4': '套件合计 16 个工具：SmartAnaSim 7（spectre_pre_check 网表预检＋snp_guide/读取/提取三件＋gen_vsch_import/export 两件＋post_check 按需数据完整性诊断，sNp 读取/提取经 snp_guide 按需激活；另随包 smart-spectre 配置技能与可直跑的 worker/解析/诊断脚本）＋HarnessAMS 9（batch_submit 三模式提交（内置网表预检）、batch_poll 轮询/取回、gen_sweep_report 报告、register_report 挂载已有报告、safe_trash 回收站（含清空）、harnessams_selfcheck 自检、config_automation/run_automation 自动化任务的增改删与触发、local_exec 本地任务行宿主命令（仅自动化通道内可用））。除 sNp 读取/提取外默认全注册；使用引导仅由 HarnessAMS 提供。',
         'guide.s5t': '日常入口速查',
-        'guide.s5': 'HarnessAMS 侧栏「项目总览」— 两个子页：「项目配置与自检」＝项目设置表＋项目自检为主入口：保存到AGENTS.md（项目配置表一键落盘）/ 一键自检 / 列出本机环境（node/python 版本＋绝对路径）/ 全部检查并保存，工作目录经 dsh-ssh 远程目录浏览选取；「自动化」＝自动化任务列表（config_automation 工具增/改/删、run_automation 为 agent 调试触发面；行内「运行」＝手工触发：远程任务在项目 machine_id 上顺序执行命令 .txt、本地任务逐行调工具不套 ssh 壳（本机命令用 local_exec 工具），运行结果显示在「状态」列、点击状态文字弹出详情；行尾「删除」移除任务条目、命令 .txt 保留在共享库；新项目默认带一条「清空垃圾桶」示例）；「会话」— 当前会话自己的工作区：「仪表盘」报告面板（gen_sweep_report 生成报告即自动登记进本会话，也可浏览添加已有报告；「打开」经系统默认浏览器以本地文件打开——plotly 与数据走本地相对路径可离线渲染；分支会话首见自动复制上一活跃会话的整份配置）、「参数检查」本会话的检查参数编辑（未确认按项目缺省∪内置缺省生效）；交互 shell 用 dsh-ssh 自带的 SSH 终端面板。',
+        'guide.s5': 'HarnessAMS 侧栏「项目总览」— 两个子页：「项目配置与自检」＝项目设置表＋项目自检为主入口：保存到AGENTS.md（项目配置表一键落盘）/ 一键自检 / 列出本机环境（node/python 版本＋绝对路径）/ 全部检查并保存，工作目录经 dsh-ssh 远程目录浏览选取；「自动化」＝自动化任务列表（config_automation 工具增/改/删、run_automation 为 agent 调试触发面；行内「运行」＝手工触发：远程任务在项目 machine_id 上顺序执行命令 .txt、本地任务逐行调工具不套 ssh 壳（本机命令用 local_exec 工具），运行结果显示在「状态」列、点击状态文字弹出详情；行尾「删除」移除任务条目、命令 .txt 保留在共享库；新项目默认带「列出回收站」「清空垃圾桶」两条示例）；「会话」— 当前会话自己的工作区：「仪表盘」报告面板（gen_sweep_report 生成报告即自动登记进本会话，也可浏览添加已有报告；「打开」经系统默认浏览器以本地文件打开——plotly 与数据走本地相对路径可离线渲染；分支会话首见自动复制上一活跃会话的整份配置）、「参数检查」本会话的检查参数编辑（未确认按项目缺省∪内置缺省生效）；交互 shell 用 dsh-ssh 自带的 SSH 终端面板。',
         'chk.running': '检查中…',
         'chk.colItem': '检查项',
         'chk.colResult': '结果',
@@ -159,8 +159,8 @@ window.__ModuleLoader__.load({
         'auto.colPrompt': '进度提示词',
         'auto.copyBtn': '复制',
         'auto.copyHint': '复制描述任务当前状态的提示词（运行中＝进度、失败＝诊断、已结束＝摘要）',
-        'auto.colAuto': '失败后自动分析',
-        'auto.autoHint': '任务失败后自动起新会话分析',
+        'auto.colAuto': '故障后自动新建会话分析',
+        'auto.autoHint': '任务故障后自动新建会话分析',
         'auto.autoSaveFailed': '保存自动分析开关失败：{msg}',
         'auto.copyPrompt': '复制进度提示词',
         'auto.newSession': '起新会话分析',
@@ -242,6 +242,9 @@ window.__ModuleLoader__.load({
         'pset.newFolderOk': '创建',
         'pset.nameRule': '名称仅接受 ASCII 可打印字符：不能含「/」、不能以「.」开头、不超过 64 字符',
         'pset.ageFmt': '{d}天{h}小时前',
+        'pset.dirName': '名称',
+        'pset.dirMtime': '修改时间',
+        'pset.fellBack': '配置的远程根路径不可用，已回到用户主目录',
         'pset.colName': '项目名',
         'pset.colValue': '当前值',
         'pset.colMode': '工作模式',
@@ -371,7 +374,7 @@ window.__ModuleLoader__.load({
         'guide.s4t': 'Simulation plugin suites',
         'guide.s4': 'The suite registers 16 tools in total: SmartAnaSim 7 (spectre_pre_check netlist pre-check, the snp_guide/read/extract trio, the gen_vsch_import/export pair and the on-demand post_check data-integrity diagnostic — the two sNp read/extract tools activate on demand via snp_guide; the package also ships the smart-spectre configuration skill and directly runnable worker/parser/diagnostic scripts) and HarnessAMS 9 (batch_submit with its three schedulers and the built-in netlist pre-check, batch_poll monitoring/retrieval, gen_sweep_report, register_report for mounting an existing report, safe_trash incl. the empty purge-all, the harnessams_selfcheck self-check, the automation trio config_automation/run_automation/local_exec over the shared command library and task store — local_exec being the local channel\'s host-command tool, automation-internal). All except the sNp read/extract pair are registered by default — guidance is provided by HarnessAMS only.',
         'guide.s5t': 'Where things live',
-        'guide.s5': 'HarnessAMS sidebar “Project overview” — two sub-tabs: “Config & self-check” — the project-settings table plus project self-check as the single entry: save to AGENTS.md (one-click project-config table), one-click self-check, list local environment (node/python versions + absolute paths), check all & save; the working directory is picked through the dsh-ssh remote directory browser; and “Automation” — the automation task list (the config_automation tool is the CRUD face, run_automation the agent/debug trigger; the row\'s Run button is the manual trigger — remote tasks execute the referenced .txt sequentially on the project\'s machine_id, local tasks make one tool call per line with no ssh wrapper (host-side commands via the local_exec tool), the run outcome lands in the status column — click the status text for the details dialog; the row\'s trailing Delete removes the entry and keeps the shared .txt files; a fresh project ships one “empty project trash” demo); “Session” — the current session\'s own workspace: “Dashboard”, the report panel (gen_sweep_report registers generated reports into the calling session automatically; existing reports can be browsed in; “Open” launches the report file with the system default browser — plotly and data resolve from relative local paths, offline-capable; a forked session starts from a copy of the previously active session\'s whole config) and “Checks”, the session\'s own check parameters (unconfirmed keys fall back to project defaults ∪ built-in defaults); for an interactive shell use dsh-ssh\'s own SSH terminal panel.',
+        'guide.s5': 'HarnessAMS sidebar “Project overview” — two sub-tabs: “Config & self-check” — the project-settings table plus project self-check as the single entry: save to AGENTS.md (one-click project-config table), one-click self-check, list local environment (node/python versions + absolute paths), check all & save; the working directory is picked through the dsh-ssh remote directory browser; and “Automation” — the automation task list (the config_automation tool is the CRUD face, run_automation the agent/debug trigger; the row\'s Run button is the manual trigger — remote tasks execute the referenced .txt sequentially on the project\'s machine_id, local tasks make one tool call per line with no ssh wrapper (host-side commands via the local_exec tool), the run outcome lands in the status column — click the status text for the details dialog; the row\'s trailing Delete removes the entry and keeps the shared .txt files; a fresh project ships two demos (list project trash / empty project trash)); “Session” — the current session\'s own workspace: “Dashboard”, the report panel (gen_sweep_report registers generated reports into the calling session automatically; existing reports can be browsed in; “Open” launches the report file with the system default browser — plotly and data resolve from relative local paths, offline-capable; a forked session starts from a copy of the previously active session\'s whole config) and “Checks”, the session\'s own check parameters (unconfirmed keys fall back to project defaults ∪ built-in defaults); for an interactive shell use dsh-ssh\'s own SSH terminal panel.',
         'chk.running': 'Running…',
         'chk.colItem': 'Item',
         'chk.colResult': 'Result',
@@ -452,8 +455,8 @@ window.__ModuleLoader__.load({
         'auto.colPrompt': 'Progress prompt',
         'auto.copyBtn': 'Copy',
         'auto.copyHint': 'Copy a prompt describing the task\'s current run state (running = progress, failed = diagnosis, finished = summary)',
-        'auto.colAuto': 'Auto-analyze on failure',
-        'auto.autoHint': 'Spawn a diagnosis session automatically when the task fails',
+        'auto.colAuto': 'Auto session analysis on failure',
+        'auto.autoHint': 'Spawn a new analysis session automatically when the task fails',
         'auto.autoSaveFailed': 'failed to save the auto-analysis flag: {msg}',
         'auto.copyPrompt': 'Copy progress prompt',
         'auto.newSession': 'New session analysis',
@@ -535,6 +538,9 @@ window.__ModuleLoader__.load({
         'pset.newFolderOk': 'Create',
         'pset.nameRule': 'Name accepts printable ASCII only: no "/", no leading ".", at most 64 chars',
         'pset.ageFmt': '{d}d {h}h ago',
+        'pset.dirName': 'Name',
+        'pset.dirMtime': 'Modified',
+        'pset.fellBack': 'The configured remote root is unavailable; back at the user home',
         'pset.colName': 'Item',
         'pset.colValue': 'Value',
         'pset.colMode': 'Mode',
@@ -883,6 +889,13 @@ window.__ModuleLoader__.load({
 .hams-listitem:hover { background: color-mix(in srgb, currentColor 8%, transparent); }
 .hams-listitem .hams-dim { margin-left: auto; }
 .hams-listitem .hams-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* the browse dialog's listing is a table: the shared .hams-list box with a
+   height recalibrated for table rows (one header + ~5.5 data rows at the
+   13px table font), the table margin zeroed, and the name cell's listitem
+   button stripped of its own padding (the td already pads) */
+.hams-list.hams-browse-list { height: calc(6.5 * ((13px + var(--dsh-content-font-delta, 0px)) * 1.4 + 7px)); }
+.hams-browse-list .hams-table { margin: 0; }
+.hams-browse-list .hams-listitem { padding: 0; width: 100%; }
 .hams-headerbtn { display: inline-flex; align-items: center; gap: 4px; }
 /* session tool cards (tool.call.toolview): simulation progress renderers */
 .hams-tc { border: 1px solid color-mix(in srgb, currentColor 18%, transparent); border-radius: 8px;
@@ -1782,9 +1795,11 @@ window.__ModuleLoader__.load({
 
     // Remote working-directory picker (settings table, remote mode): one
     // directory level per fetch (GET /api/remote-browse — ssh_exec by alias
-    // through the execRemote funnel), starting at the machine's remote root.
-    // Clicking a name enters the directory; the per-row "select" button (or the
-    // footer's "use current") writes the ABSOLUTE path into remote_root — the old
+    // through the execRemote funnel), starting at the project's remote root
+    // (or the machine's $HOME before any root is saved — a start level that
+    // cannot be listed falls back there too, with a dim note). Clicking a
+    // name enters the directory; the per-row "select" button (or the footer's
+    // "use current") writes the ABSOLUTE path into remote_root — the old
     // free-typed text input is retired. Mirrors the add-report dialog's shape.
     // 2026-11-26: each row shows the directory's age (mtime → "{d}d {h}h ago",
     // a dash when the plain-ls fallback produced the listing, absolute local
@@ -1792,11 +1807,20 @@ window.__ModuleLoader__.load({
     // button (nonce → refetch, doubles as the retry after an error); and a
     // folder can be created in the listed directory (inline form prefilled
     // with a default name, printable ASCII only — POST /api/remote-browse/mkdir).
+    // 2026-11-30: the listing renders as a table with sortable name /
+    // modified columns (the header click flips the direction), and the
+    // new-folder trigger sits in the footer, right of "use current directory".
+    const BROWSE_COLS = [
+      { id: 'name', labelKey: 'pset.dirName' },
+      { id: 'mtime', labelKey: 'pset.dirMtime', width: 'calc(6em + 16px)' },
+    ]
+
     function RemoteDirBrowse({ sessionId, machineId, rootDir, onCancel, onPick }) {
       const [cwd, setCwd] = useState(null) // null = server default (the machine's remote root)
       const [nonce, setNonce] = useState(0) // refresh: bump to refetch the current level
       const [listing, setListing] = useState(null)
       const [error, setError] = useState(null)
+      const [sort, setSort] = useState({ field: 'name', dir: 'asc' }) // the table's name/mtime order
       const [mkOpen, setMkOpen] = useState(false) // new-folder inline form visible
       const [mkName, setMkName] = useState('')
       const [mkErr, setMkErr] = useState(null)
@@ -1835,6 +1859,7 @@ window.__ModuleLoader__.load({
           setMkErr(String(e.message ?? e)) // a server message (English), e.g. "File exists"
         }).finally(() => { if (aliveRef.current) setMkBusy(false) })
       }
+      const rows = listing && !error ? sortBrowseEntries(listing.entries, sort) : null
       return h('div', { className: 'hams-dialog-backdrop', onClick: (e) => { if (e.target === e.currentTarget) onCancel() } },
         h('div', { className: 'hams-dialog hams-browse-dialog' },
           h('h3', null, tr('pset.browseTitle')),
@@ -1851,8 +1876,9 @@ window.__ModuleLoader__.load({
                 onClick: () => setNonce(nonce + 1) }, h(IconRefresh)))),
           h('div', { className: 'hams-field' },
             h('label', null, tr('pset.browsePickDir')),
+            listing?.fallback && h('div', { className: 'hams-dim', style: { margin: '0 0 4px' } }, tr('pset.fellBack')),
             mkOpen
-              ? h('div', { className: 'hams-row', style: { flexWrap: 'nowrap', margin: '0 0 4px' } },
+              && h('div', { className: 'hams-row', style: { flexWrap: 'nowrap', margin: '0 0 4px' } },
                   h('input', { className: 'hams-input', value: mkName, autoFocus: true,
                     title: tr('pset.newFolderName'), 'aria-label': tr('pset.newFolderName'),
                     style: { flex: 1, minWidth: 0 },
@@ -1861,31 +1887,64 @@ window.__ModuleLoader__.load({
                   h('button', { className: 'hams-btn hams-btn-sm', style: { flexShrink: 0 },
                     disabled: mkBusy, onClick: submitMk }, tr('pset.newFolderOk')),
                   h('button', { className: 'hams-btn hams-btn-sm', style: { flexShrink: 0 },
-                    disabled: mkBusy, onClick: () => { setMkOpen(false); setMkErr(null) } }, tr('common.cancel')))
-              : h('div', { className: 'hams-row', style: { margin: '0 0 4px' } },
-                  h('button', { className: 'hams-btn hams-btn-sm', disabled: !listing,
-                    onClick: () => { setMkOpen(true); setMkName('new_folder'); setMkErr(null) } },
-                    tr('pset.newFolder'))),
+                    disabled: mkBusy, onClick: () => { setMkOpen(false); setMkErr(null) } }, tr('common.cancel'))),
             mkErr && h('div', { className: 'hams-bad' }, txt(mkErr)),
-            h('div', { className: 'hams-list' },
+            h('div', { className: 'hams-list hams-browse-list' },
               error && h('div', { className: 'hams-err' }, error),
               !error && !listing && h('div', { className: 'hams-dim', style: { padding: '8px' } }, tr('common.loading')),
-              listing && !error && h('div', null,
-                (listing.entries ?? []).map((e) => h('div', { key: 'd:' + e.name, className: 'hams-row', style: { flexWrap: 'nowrap', margin: 0 } },
-                  h('button', { className: 'hams-listitem', style: { flex: 1, textAlign: 'left', minWidth: 0 },
-                    onClick: () => setCwd(listing.dir + '/' + e.name) },
-                    h('span', { className: 'hams-name' }, '📁 ' + txt(e.name)),
-                    h('span', { className: 'hams-dim', style: { flexShrink: 0 },
+              rows && h('table', { className: 'hams-table' },
+                h('thead', null, h('tr', null,
+                  BROWSE_COLS.map((c) => h('th', {
+                    key: c.id,
+                    ...(c.width ? { style: { width: c.width } } : {}),
+                    onClick: () => setSort((prev) => (prev.field === c.id
+                      ? { field: c.id, dir: prev.dir === 'asc' ? 'desc' : 'asc' }
+                      : { field: c.id, dir: 'asc' })),
+                    title: tr('auto.sortHint'),
+                  }, tr(c.labelKey) + (sort.field === c.id ? (sort.dir === 'asc' ? ' ↑' : ' ↓') : ''))),
+                  h('th', { style: { width: 'calc(4em + 16px)' } }, ''))),
+                h('tbody', null,
+                  rows.map((e) => h('tr', { key: 'd:' + e.name },
+                    h('td', null,
+                      h('button', { className: 'hams-listitem',
+                        onClick: () => setCwd(listing.dir + '/' + e.name) },
+                        h('span', { className: 'hams-name' }, '📁 ' + txt(e.name)))),
+                    h('td', { className: 'hams-dim',
                       title: e.mtime == null ? undefined : fmtLocalTime(new Date(e.mtime * 1000).toISOString()) },
-                      e.mtime == null ? '—' : fmtAge(e.mtime))),
-                  h('button', { className: 'hams-btn hams-btn-sm', title: tr('pset.pickThisDir'),
-                    onClick: () => onPick(listing.dir + '/' + e.name) }, tr('pset.pickDir')))),
-                listing.truncated && h('div', { className: 'hams-dim', style: { padding: '4px 8px' } }, tr('chk.truncated')),
-                !(listing.entries ?? []).length && h('div', { className: 'hams-dim', style: { padding: '4px 8px' } }, tr('dash.emptyDir'))))),
+                      e.mtime == null ? '—' : fmtAge(e.mtime)),
+                    h('td', null,
+                      h('button', { className: 'hams-btn hams-btn-sm', title: tr('pset.pickThisDir'),
+                        onClick: () => onPick(listing.dir + '/' + e.name) }, tr('pset.pickDir'))))),
+                  listing.truncated && h('tr', null, h('td', { colSpan: 3, className: 'hams-dim' }, tr('chk.truncated'))),
+                  !rows.length && h('tr', null, h('td', { colSpan: 3, className: 'hams-dim' }, tr('dash.emptyDir'))))))),
           h('div', { className: 'hams-row', style: { justifyContent: 'space-between' } },
-            h('button', { className: 'hams-btn hams-btn-sm', disabled: !listing, onClick: () => onPick(listing.dir) },
-              tr('pset.pickCurrentDir')),
+            h('div', { className: 'hams-row', style: { margin: 0 } },
+              h('button', { className: 'hams-btn hams-btn-sm', disabled: !listing, onClick: () => onPick(listing.dir) },
+                tr('pset.pickCurrentDir')),
+              h('button', { className: 'hams-btn hams-btn-sm', disabled: !listing,
+                onClick: () => { setMkOpen(true); setMkName('new_folder'); setMkErr(null) } },
+                tr('pset.newFolder'))),
             h('button', { className: 'hams-btn', onClick: onCancel }, tr('common.cancel')))))
+    }
+
+    // The browse table's sort: name orders by locale, mtime numerically — an
+    // unknown mtime (the plain-ls fallback listing) always sinks to the
+    // bottom; the name is the secondary key either way.
+    function sortBrowseEntries(entries, { field, dir }) {
+      const list = [...(entries ?? [])]
+      const s = dir === 'desc' ? -1 : 1
+      list.sort((a, b) => {
+        if (field === 'mtime') {
+          if (a.mtime == null || b.mtime == null) {
+            if (a.mtime == null && b.mtime == null) return a.name.localeCompare(b.name)
+            return a.mtime == null ? 1 : -1
+          }
+          if (a.mtime !== b.mtime) return (a.mtime - b.mtime) * s
+          return a.name.localeCompare(b.name)
+        }
+        return a.name.localeCompare(b.name) * s
+      })
+      return list
     }
 
     // The browse picker's age column: mtime (epoch seconds) → "{d}d {h}h ago"
@@ -2767,6 +2826,7 @@ window.__ModuleLoader__.load({
         list !== null && h('table', { className: 'hams-table', style: { margin: '0 0 8px' } },
           h('thead', null, h('tr', null,
             h('th', { style: { width: '58px' } }, ''),
+            h('th', null, tr('auto.colStatus')),
             AUTOMATION_COLS.map((c) => h('th', {
               key: c.id,
               onClick: () => setSort((prev) => (prev.field === c.id
@@ -2774,10 +2834,9 @@ window.__ModuleLoader__.load({
                 : { field: c.id, dir: 'asc' })),
               title: tr('auto.sortHint'),
             }, tr(c.labelKey) + (sort.field === c.id ? (sort.dir === 'asc' ? ' ↑' : ' ↓') : ''))),
-            h('th', null, tr('auto.colPrompt')),
-            h('th', null, tr('auto.colAuto')),
-            h('th', null, tr('auto.colStatus')),
-            h('th', { style: { width: '58px' } }, ''))),
+            h('th', { style: { width: 'calc(5em + 16px)' } }, tr('auto.colPrompt')),
+            h('th', { style: { width: 'calc(5em + 16px)' } }, tr('auto.colAuto')),
+            h('th', { style: { width: 'calc(2em + 16px)' } }, ''))),
           h('tbody', null,
             rows.length === 0 && h('tr', null, h('td', { colSpan: 8, className: 'hams-dim' }, tr('auto.empty'))),
             rows.flatMap((a) => {
@@ -2803,6 +2862,7 @@ window.__ModuleLoader__.load({
                         else if (!serverRunning) startRun(a)
                       },
                     }, tr(isRunning ? 'auto.stop' : 'auto.run'))),
+                  h('td', null, statusCell(a)),
                   h('td', null, txt(a.name)),
                   h('td', { className: 'hams-dim', title: fmtLocalTime(a.created_at) }, fmtRelative(a.created_at, now)),
                   h('td', { className: 'hams-dim', title: fmtLocalTime(a.updated_at) }, fmtRelative(a.updated_at, now)),
@@ -2824,7 +2884,6 @@ window.__ModuleLoader__.load({
                       onClick: (e) => e.stopPropagation(),
                       onChange: (e) => { e.stopPropagation(); commitAutoAnalysis(a, e.target.checked) },
                     })),
-                  h('td', null, statusCell(a)),
                   h('td', null,
                     h('button', {
                       className: 'hams-btn hams-btn-sm',

@@ -51,7 +51,7 @@ import fs from 'node:fs'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
 import { parseJsonBom, atomicWrite } from '../lib/io.js'
-import { readSettingsAt } from './settings.js'
+import { readSettingsAt, ensureTrashDir } from './settings.js'
 import { ensureAgentsMdTemplate } from './agentsmd.js'
 import { execRemote, callTool } from '../channel/remote.js'
 import { createDiagnosisSession } from './diagnose.js'
@@ -891,36 +891,58 @@ export async function commandFileMeta(workspacePath, name) {
   }
 }
 
-// ---- the default demo task ---------------------------------------------------------
+// ---- the default demo tasks ---------------------------------------------------------
 
-// The task every project starts with (the automation list is never empty out
-// of the box): one local-mode line calling safe_trash with action=empty —
-// purging every entry of the project's trash. Seeded exactly when
-// automation.json does not exist yet (the project-init moment); deleting the
-// task (the store file then exists) does not resurrect it.
-const DEFAULT_COMMAND_FILE = 'empty-trash.txt'
-const DEFAULT_COMMAND_CONTENT = 'safe_trash {"action":"empty"}'
+// The tasks every project starts with (the automation list is never empty out
+// of the box): two local-mode lines calling safe_trash — listing the project
+// trash (names, original paths, trashed times, sizes), then purging every
+// entry of it. Seeded exactly when automation.json does not exist yet (the
+// project-init moment); deleting a task (the store file then exists) does not
+// resurrect it.
+const DEFAULT_TASKS = [
+  {
+    file: 'list-trash.txt',
+    command: 'safe_trash {"action":"list"}',
+    name: 'List project trash',
+    description: 'Demo task: runs the safe_trash tool with action=list — prints every entry '
+      + 'currently in this project\'s trash directory (name, original path, trashed time, size). '
+      + 'Local mode: each command line is a tool call executed on this host, no ssh wrapper.',
+  },
+  {
+    file: 'empty-trash.txt',
+    command: 'safe_trash {"action":"empty"}',
+    name: 'Empty project trash',
+    description: 'Demo task: runs the safe_trash tool with action=empty — purges every entry in '
+      + 'this project\'s trash directory. Local mode: each command line is a tool call executed '
+      + 'on this host, no ssh wrapper.',
+  },
+]
 
 export async function ensureDefaultAutomation(workspacePath) {
   try {
     await fsp.access(automationPath(workspacePath))
     return { ok: true, created: false }
   } catch { /* absent — seed below */ }
-  const w = await writeCommandFile(workspacePath, DEFAULT_COMMAND_FILE, DEFAULT_COMMAND_CONTENT)
-  if (w.error) return { ok: false, error: w.error }
+  const taken = new Set() // both keys mint in the same second: the second takes the -2 suffix
   const now = new Date().toISOString()
-  const entry = {
-    key: makeAutomationKey('seed', new Set()),
-    name: 'Empty project trash',
-    description: 'Demo task: runs the safe_trash tool with action=empty — purges every entry in '
-      + 'this project\'s trash directory. Local mode: each command line is a tool call executed '
-      + 'on this host, no ssh wrapper.',
-    created_at: now,
-    updated_at: now,
-    created_by_session: 'seed',
-    files: [DEFAULT_COMMAND_FILE],
-    mode: 'local',
+  const entries = []
+  for (const t of DEFAULT_TASKS) {
+    const w = await writeCommandFile(workspacePath, t.file, t.command)
+    if (w.error) return { ok: false, error: w.error }
+    const key = makeAutomationKey('seed', taken)
+    taken.add(key)
+    entries.push({
+      key,
+      name: t.name,
+      description: t.description,
+      created_at: now,
+      updated_at: now,
+      created_by_session: 'seed',
+      files: [t.file],
+      mode: 'local',
+    })
   }
-  await writeStore(workspacePath, [entry])
-  return { ok: true, created: true, key: entry.key }
+  await writeStore(workspacePath, entries)
+  await ensureTrashDir(workspacePath) // the seeding moment is the automation birth: the trash folder ships with it
+  return { ok: true, created: true, key: entries[0].key, keys: entries.map((e) => e.key) }
 }

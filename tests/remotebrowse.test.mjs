@@ -124,6 +124,32 @@ test('remotebrowse: rejects bad dirs and unknown machines; surfaces exec failure
   await assert.rejects(() => remoteBrowse(fail, 'node1', '/nope', '/home/op/sim'), /remote listing failed for \/nope: ls: cannot access \/nope/)
 })
 
+test('remotebrowse: an unlistable start level falls back to $HOME; explicit navigation still errors', async () => {
+  const goneListing = { success: false, exitCode: 2, timedOut: false, stdout: '', stderr: 'ls: cannot access /stale/root', durationMs: 2 }
+  const inputs = []
+  const ctx = makeCtx((args) => {
+    inputs.push(args)
+    if (/echo -n/.test(args.command)) return execOk('/home/u')
+    return /\/stale\/root/.test(args.command) ? goneListing : execOk('home-sub/\n')
+  })
+  // a configured root that has since been deleted: the listing resumes at
+  // the machine's $HOME and says so (the fallback note's data)
+  const r = await remoteBrowse(ctx, 'node1', null, '/stale/root')
+  assert.equal(r.dir, '/home/u')
+  assert.equal(r.fallback, true)
+  assert.equal(r.parent, '/home')
+  assert.deepEqual(r.entries, [{ name: 'home-sub', mtime: null }])
+  assert.equal(inputs.length, 3) // failed root listing, $HOME resolution, home listing
+  // navigating INTO the gone directory explicitly is still an error (no fallback)
+  await assert.rejects(() => remoteBrowse(ctx, 'node1', '/stale/root', '/stale/root'), /remote listing failed for \/stale\/root/)
+  // no root configured: the bootstrap level IS $HOME — failing there is a plain error
+  const noRoot = makeCtx((args) => (/echo -n/.test(args.command) ? execOk('/home/u') : goneListing))
+  await assert.rejects(() => remoteBrowse(noRoot, 'node1', null, null), /remote listing failed for \/home\/u/)
+  // $HOME not resolvable either -> the original listing error stands
+  const noHome = makeCtx((args) => (/echo -n/.test(args.command) ? execOk('not-a-path') : goneListing))
+  await assert.rejects(() => remoteBrowse(noHome, 'node1', null, '/stale/root'), /remote listing failed for \/stale\/root/)
+})
+
 test('remotebrowse: remoteMkdir runs a fenced plain mkdir through the exec funnel', async () => {
   const inputs = []
   const ctx = makeCtx((args) => { inputs.push(args); return execOk('') })

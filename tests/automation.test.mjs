@@ -485,34 +485,43 @@ test('store: oversize command files (>50 lines) warn through add, run and the li
   } finally { await rmrf(dir) }
 })
 
-test('store: fresh projects seed the default local demo task, idempotently', async () => {
+test('store: fresh projects seed the two default local demo tasks, idempotently', async () => {
   const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'hams-auto-'))
   try {
     const first = await ensureDefaultAutomation(dir)
     assert.equal(first.created, true)
-    assert.match(first.key, /^seed-\d{12}$/)
+    assert.equal(first.keys.length, 2)
+    assert.match(first.keys[0], /^seed-\d{12}$/)
+    assert.notEqual(first.keys[0], first.keys[1], 'two keys minted in the same second stay distinct')
     const again = await ensureDefaultAutomation(dir)
     assert.equal(again.created, false, 'an existing store is never re-seeded')
     const { automations, warnings } = await readAutomations(dir)
     assert.deepEqual(warnings, [])
-    assert.equal(automations.length, 1)
+    assert.equal(automations.length, 2)
+    // the seeding write is a fresh .harnessams creation: the trash folder ships with it
+    assert.ok((await fsp.stat(path.join(dir, '.harnessams', 'trash'))).isDirectory())
     const demo = automations[0]
+    const purge = automations[1]
     assert.equal(demo.mode, 'local')
-    assert.equal(demo.name, 'Empty project trash')
-    assert.deepEqual(demo.files, ['empty-trash.txt'])
+    assert.equal(demo.name, 'List project trash')
+    assert.deepEqual(demo.files, ['list-trash.txt'])
+    assert.equal(await fsp.readFile(path.join(commandDirPath(dir), 'list-trash.txt'), 'utf8'),
+      'safe_trash {"action":"list"}')
+    assert.equal(purge.name, 'Empty project trash')
+    assert.deepEqual(purge.files, ['empty-trash.txt'])
     assert.equal(await fsp.readFile(path.join(commandDirPath(dir), 'empty-trash.txt'), 'utf8'),
       'safe_trash {"action":"empty"}')
-    // the demo runs as a local task: one safe_trash call with project injected
+    // the list demo runs as a local task: one safe_trash call with project injected
     const { ctx, calls } = makeToolCtx({
-      safe_trash: () => ({ value: { ok: true, purged: 0, output: 'trash is already empty' } }),
+      safe_trash: () => ({ value: { ok: true, entries: [], output: '[]' } }),
     })
     const r = await runAutomation(ctx, { project: { path: dir }, key: demo.key })
     assert.equal(r.status, 'done')
     assert.equal(calls[0].name, 'safe_trash')
-    assert.equal(calls[0].args.action, 'empty')
+    assert.equal(calls[0].args.action, 'list')
     assert.equal(calls[0].args.project, dir)
-    // deleting the task (the store file then exists) does not resurrect it
-    await deleteAutomation(dir, { key: demo.key })
+    // deleting a task (the store file then exists) does not resurrect the seeds
+    await deleteAutomation(dir, { key: purge.key })
     const third = await ensureDefaultAutomation(dir)
     assert.equal(third.created, false)
   } finally { await rmrf(dir) }

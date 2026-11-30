@@ -16,6 +16,7 @@ import path from 'node:path'
 import fs from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { ensureAgentsMdTemplate } from './agentsmd.js'
+import { ensureTrashDir } from './settings.js'
 import { validateCheckParams } from './checkparams.js'
 import { atomicWrite } from '../lib/io.js'
 
@@ -283,6 +284,7 @@ export async function writeSessionConfig(workspacePath, sessionId, state) {
     // .harnessams creation moment: lay down the AGENTS.md config-table template
     // (empty table + first-fill instruction; idempotent, never throws).
     if (fresh) await ensureAgentsMdTemplate(workspacePath)
+    if (fresh) await ensureTrashDir(workspacePath)
     await atomicWrite(sessionConfigsPath(workspacePath),
       JSON.stringify({ sessions: Object.fromEntries(entries) }, null, 2) + '\n')
   } catch (e) {
