@@ -187,7 +187,7 @@ def s22_series(s22, freq, db_min, db_max, db_step, z0):
         "label": (f"S22*{f_note} (conjugate-match center, "
                   f"Z = {z0 * zc.real:.1f} {z0 * zc.imag:+.1f}j Ohm)"),
         "zre": round(zc.real, 4), "zim": round(zc.imag, 4),
-        "symbol": "cross",
+        "symbol": "cross-thin",
     }
     return series, [marker], hints
 

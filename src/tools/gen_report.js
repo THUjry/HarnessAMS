@@ -22,7 +22,7 @@ import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { resolveDir } from '../channel/py.js'
 import { readJsonBom } from '../lib/io.js'
-import { auxChartSpecs, chartSpecs, curveMids, genReportFromSpec } from '../core/report_render.js'
+import { auxChartSpecs, chartSpecs, curveMids, genReportFromSpec, isMarkerSymbol } from '../core/report_render.js'
 import { exportFigs } from '../core/figs_export.js'
 import { resolveProjectTool } from '../core/project.js'
 import { effectiveSessionId } from '../subagent.js'
@@ -151,10 +151,53 @@ function numArr(v, what) {
   return v
 }
 
+// The fields every marker annotation shares, whatever chart kind carries it:
+// {label?, symbol?, color?, size?}. symbol is validated against the plotly
+// grammar (isMarkerSymbol — report_render.js owns the table) because plotly
+// itself silently renders unknown names as circles: a typo must fail loud
+// here instead. Position fields (x/y vs zre/zim) are the caller's concern.
+function markerCommon(m, what) {
+  if (!m || typeof m !== 'object') throw new Error(`${what} is not an object`)
+  const out = {}
+  if (typeof m.label === 'string' && m.label) out.label = m.label
+  if (m.symbol !== undefined) {
+    if (!isMarkerSymbol(m.symbol)) {
+      throw new Error(`${what}.symbol "${m.symbol}" is not a plotly marker symbol ` +
+        `(base shapes: circle, square, diamond, cross, x, triangle-*, pentagon, hexagon, octagon, ` +
+        `star, hexagram, star-*, diamond-tall/wide, hourglass, bowtie, circle-cross/x, square-cross/x, ` +
+        `diamond-cross/x, cross-thin, x-thin, asterisk, hash, y-*, line-*, arrow-*; ` +
+        `optional -open and/or -dot suffix)`)
+    }
+    out.symbol = m.symbol
+  }
+  if (m.color !== undefined) {
+    if (typeof m.color !== 'string' || !m.color) throw new Error(`${what}.color must be a non-empty string`)
+    out.color = m.color
+  }
+  if (m.size !== undefined) {
+    if (typeof m.size !== 'number' || !Number.isFinite(m.size) || !(m.size > 0)) {
+      throw new Error(`${what}.size must be a positive finite number`)
+    }
+    out.size = m.size
+  }
+  return out
+}
+
+// The finite-number position fields of one marker, checked under the keys
+// the chart kind uses (x/y on curves, zre/zim on smith).
+function markerPos(m, keys, what) {
+  for (const k of keys) {
+    if (typeof m[k] !== 'number' || !Number.isFinite(m[k])) {
+      throw new Error(`${what}.${k} must be a finite number`)
+    }
+  }
+  return keys.reduce((o, k) => (o[k] = m[k], o), {})
+}
+
 // Normalize rounds[at].smith: {title?, z0?, series, markers?} where series is
 // a non-empty array of {index?, label?, zre:[], zim:[], dash?} on the z plane
 // (normalized impedance — the renderer draws scattersmith real/imag pairs)
-// and markers are single z points {label?, zre, zim, symbol?, color?}.
+// and markers are single z points {label?, zre, zim, symbol?, color?, size?}.
 // Validation mirrors the curves style: actionable errors naming the exact
 // spec path. Returns the normalized fragment (a fresh object).
 function normalizeSmith(raw, at) {
@@ -179,18 +222,8 @@ function normalizeSmith(raw, at) {
     }
   })
   const markers = (Array.isArray(raw.markers) ? raw.markers : []).map((m, i) => {
-    if (!m || typeof m !== 'object') throw new Error(`rounds[${at}].smith.markers[${i}] is not an object`)
-    for (const k of ['zre', 'zim']) {
-      if (typeof m[k] !== 'number' || !Number.isFinite(m[k])) {
-        throw new Error(`rounds[${at}].smith.markers[${i}].${k} must be a finite number (a single z point)`)
-      }
-    }
-    return {
-      ...(typeof m.label === 'string' && m.label ? { label: m.label } : {}),
-      zre: m.zre, zim: m.zim,
-      ...(typeof m.symbol === 'string' && m.symbol ? { symbol: m.symbol } : {}),
-      ...(typeof m.color === 'string' && m.color ? { color: m.color } : {}),
-    }
+    const what = `rounds[${at}].smith.markers[${i}]`
+    return { ...markerCommon(m, what), ...markerPos(m, ['zre', 'zim'], what) }
   })
   return {
     ...(typeof raw.title === 'string' && raw.title ? { title: raw.title } : {}),
@@ -206,8 +239,9 @@ function normalizeSmith(raw, at) {
 // {title?, kind?: 'curve'|'smith' (default 'curve'), x_label?, y_label?, z0?,
 //  series, markers?} where a curve series is {label?, x:[], y:[], dash?}
 // (free-form arrays, arbitrary axes) and a smith series is
-// {label?, zre:[], zim:[], dash?} with optional single-point markers
-// {label?, zre, zim, symbol?, color?}. Returns the normalized array.
+// {label?, zre:[], zim:[], dash?}. markers are single-point annotations —
+// {label?, x, y, symbol?, color?, size?} on curve kinds, {label?, zre, zim,
+// symbol?, color?, size?} on smith. Returns the normalized array.
 function normalizeAux(raw, at) {
   if (!Array.isArray(raw) || !raw.length) {
     throw new Error(`rounds[${at}].aux must be a non-empty array of {title?, kind?, series, markers?} (inline or {"$file": ...})`)
@@ -243,19 +277,10 @@ function normalizeAux(raw, at) {
         ...(typeof s.dash === 'string' && s.dash ? { dash: s.dash } : {}),
       }
     })
+    const markerKeys = kind === 'curve' ? ['x', 'y'] : ['zre', 'zim']
     const markers = (Array.isArray(c.markers) ? c.markers : []).map((m, i) => {
-      if (!m || typeof m !== 'object') throw new Error(`rounds[${at}].aux[${ci}].markers[${i}] is not an object`)
-      for (const k of ['zre', 'zim']) {
-        if (typeof m[k] !== 'number' || !Number.isFinite(m[k])) {
-          throw new Error(`rounds[${at}].aux[${ci}].markers[${i}].${k} must be a finite number (a single z point)`)
-        }
-      }
-      return {
-        ...(typeof m.label === 'string' && m.label ? { label: m.label } : {}),
-        zre: m.zre, zim: m.zim,
-        ...(typeof m.symbol === 'string' && m.symbol ? { symbol: m.symbol } : {}),
-        ...(typeof m.color === 'string' && m.color ? { color: m.color } : {}),
-      }
+      const what = `rounds[${at}].aux[${ci}].markers[${i}]`
+      return { ...markerCommon(m, what), ...markerPos(m, markerKeys, what) }
     })
     return {
       ...(typeof c.title === 'string' && c.title ? { title: c.title } : {}),
@@ -310,7 +335,7 @@ function buildRoundData(specRound, projectRoot, at) {
     : resolveRef(specRound.curves, `rounds[${at}].curves`, projectRoot)
   if (curves) {
     if (!curves.x_signal || !Array.isArray(curves.signals) || !Array.isArray(curves.points)) {
-      throw new Error(`rounds[${at}].curves must be {x_signal, signals:[{name, dB?}], points:[{index, label?, x:[], y:{}}]} (inline or {"$file": ...})`)
+      throw new Error(`rounds[${at}].curves must be {x_signal, signals:[{name, dB?}], points:[{index, label?, x:[], y:{}}], markers?:[]} (inline or {"$file": ...})`)
     }
     curves.points = curves.points.map((p, i) => ({
       index: typeof p.index === 'number' ? p.index : i,
@@ -318,6 +343,27 @@ function buildRoundData(specRound, projectRoot, at) {
       x: Array.isArray(p.x) ? p.x : [],
       y: (p.y && typeof p.y === 'object') ? p.y : {},
     }))
+    // curves.markers: annotation points on the round's curve charts.
+    // signal scopes a marker to the chart of that signal name; omitted = it
+    // lands on EVERY curve chart of the round (the shared-x convention makes
+    // a round-wide x position meaningful on all of them at once).
+    if (curves.markers !== undefined && curves.markers !== null) {
+      if (!Array.isArray(curves.markers)) {
+        throw new Error(`rounds[${at}].curves.markers must be an array of {signal?, label?, x, y, symbol?, color?, size?}`)
+      }
+      const signalNames = new Set(curves.signals.map((s) => s && s.name).filter((n) => typeof n === 'string'))
+      curves.markers = curves.markers.map((m, i) => {
+        const what = `rounds[${at}].curves.markers[${i}]`
+        const out = { ...markerCommon(m, what), ...markerPos(m, ['x', 'y'], what) }
+        if (m.signal !== undefined && m.signal !== null) {
+          if (typeof m.signal !== 'string' || !signalNames.has(m.signal)) {
+            throw new Error(`${what}.signal "${m.signal}" does not match any rounds[${at}].curves.signals name`)
+          }
+          out.signal = m.signal
+        }
+        return out
+      })
+    }
   }
   let smith = specRound.smith === undefined ? null
     : resolveRef(specRound.smith, `rounds[${at}].smith`, projectRoot)
@@ -373,16 +419,18 @@ export function genReportTools(ctx) {
         + 'curves?, smith?, aux?, note?}]}; points/curves/smith are inline arrays or {"$file": path} '
         + 'references (big arrays belong in files). points: [{index?, label?, params:{}, metrics:{}, '
         + 'status?}] (scalar metrics render in the table). curves: {x_signal, signals:[{name, dB?}], '
-        + 'points:[{index, label?, x:[], y:{}}]} — every curve chart of a round plots the SAME x_signal. '
-        + 'smith: {title?, z0?, series:[{index?, label?, zre:[], zim:[], dash?}], markers?:[{label?, '
-        + 'zre, zim, symbol?, color?}]} — z plane (z=(1+G)/(1-G), 50 Ohm default), one series = one '
-        + 'design point; worked flow: the smith-chart skill. aux: [{title?, kind?: "curve"|"smith", '
+        + 'points:[{index, label?, x:[], y:{}}], markers?:[{signal?, label?, x, y, symbol?, color?, '
+        + 'size?}]} — every curve chart of a round plots the SAME x_signal; marker signal scopes one '
+        + 'chart (omitted = every chart). smith: {title?, z0?, series:[{index?, '
+        + 'label?, zre:[], zim:[], dash?}], markers?:[{label?, zre, zim, symbol? (plotly name), '
+        + 'color?, size?}]} — z plane (z=(1+G)/(1-G), 50 Ohm default), one series = one design '
+        + 'point; worked flow: the smith-chart skill. aux: [{title?, kind?: "curve"|"smith", '
         + 'x_label?, y_label?, z0?, series, markers?}] — standalone charts below the table, never '
-        + 'cross-linked (curve series {label?, x:[], y:[], dash?}; smith series {label?, zre:[], '
-        + 'zim:[], dash?}). Pitfalls: "out" is a bare .html filename (no directories; same name '
-        + 'overwrites; the data JS lands in SimResults/<name>/); "meta" must be a plain string. '
-        + 'Ctrl/Cmd-click adds to the cross-highlight selection; PNG export into Figs/ only with the '
-        + 'session\'s "Report figures" option. project_dir defaults to the spec\'s parent.',
+        + 'cross-linked (curve series {label?, x:[], y:[], dash?} plus x/y markers; smith series '
+        + '{label?, zre:[], zim:[], dash?}). Pitfalls: "out" is a bare .html filename (no directories; '
+        + 'same name overwrites; the data JS lands in SimResults/<name>/); "meta" must be a plain '
+        + 'string. Ctrl/Cmd-click adds to the cross-highlight selection; PNG export into Figs/ only '
+        + 'with the session\'s "Report figures" option. project_dir defaults to the spec\'s parent.',
       parameters: {
         spec: { type: 'string', required: true, description: 'Report spec JSON path (schema in the description)' },
         project: { type: 'string', description: 'Workspace override (default: calling session)' },

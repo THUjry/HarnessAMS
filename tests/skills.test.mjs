@@ -257,11 +257,11 @@ test('skills: gen_smith_series smoke — a linear-field polar grid yields exact 
     assert.equal(r2.status, 0, `generator failed:\n${r2.stdout}\n${r2.stderr}`)
     const d2 = JSON.parse(fs.readFileSync(out2, 'utf8'))
     assert.equal(d2.smith.series.length, 4)      // 1 ring + 3 contours
-    assert.equal(d2.smith.markers.length, 2)     // star + cross
+    assert.equal(d2.smith.markers.length, 2)     // star + cross-thin
     // z = (1+G)/(1-G) with G = 0.5-0.5j gives z = 1-2j, so the
     // conjugate-match center lands on its conjugate, 1+2j
     const cross = d2.smith.markers[1]
-    assert.equal(cross.symbol, 'cross')
+    assert.equal(cross.symbol, 'cross-thin')
     assert.equal(cross.zre, 1)
     assert.equal(cross.zim, 2)
     assert.match(cross.label, /S22\* @ 94\.0 GHz/)

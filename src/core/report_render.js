@@ -16,10 +16,17 @@
 // manifest is newest-first (natural id order).
 // Smith charts (2026-12-01) join as a SECOND chart kind under the same
 // invariant: one series trace = one design point, plotted on the z plane
-// (normalized impedance) as scattersmith real/imag pairs. Marker traces ride
-// FIRST with indices -1 — annotations, never design points: clicks on them
-// are ignored and they never dim. A round may carry curves and smith
-// together; the shared index space cross-highlights across both chart kinds.
+// (normalized impedance) as scattersmith real/imag pairs. A round may carry
+// curves and smith together; the shared index space cross-highlights across
+// both chart kinds.
+// Marker annotations (2026-12-01) work on EVERY chart kind: smith markers are
+// z-plane points, curve markers are x/y points scoped by an optional signal
+// (omitted = every curve chart of the round). Marker traces ride FIRST with
+// indices -1 — annotations, never design points: clicks on them are ignored,
+// they never dim, and the hit test skips them. The symbol vocabulary is
+// plotly's own grammar (53 base names, optionally -open/-dot) validated
+// fail-loud in gen_report.js — unknown names would otherwise silently render
+// as circles inside plotly.
 // Page sections (2026-12-01): main chart area (linked curve + smith charts;
 // every curve chart of a round plots the SAME x signal — one shared axis by
 // convention, x is per-round not per-chart) → the points table → auxiliary
@@ -95,28 +102,41 @@ export function hslColor(i, n) {
 // standalone ones. Curve charts: one trace per parameter combination, i.e.
 // one design point per curve, x = the curves' shared real signal (every
 // curve chart of the round plots that ONE x — the shared-axis convention).
-// Scalar metrics are table/summary material and never charts. indices maps
-// trace order -> point index and is THE cross-highlight key (labels are
-// display-only).
+// curves.markers are annotation traces riding FIRST at indices -1 — a
+// marker's optional signal scopes it to one chart, omitted lands it on every
+// curve chart of the round. Scalar metrics are table/summary material and
+// never charts. indices maps trace order -> point index and is THE
+// cross-highlight key (labels are display-only).
 export function chartSpecs(rd) {
   const specs = []
   const curves = rd.curves
   if (curves && Array.isArray(curves.points) && curves.points.length) {
+    const roundMarkers = Array.isArray(curves.markers) ? curves.markers : []
     for (let si = 0; si < (curves.signals || []).length; si++) {
       const sk = curves.signals[si]
       const disp = sk.name + (sk.dB ? ' (dB)' : '')
-      const traces = curves.points.map((p, pi) => ({
+      const mk = roundMarkers.filter((m) => !m.signal || m.signal === sk.name)
+      const markerTraces = mk.map((m, i) => {
+        const label = (typeof m.label === 'string' && m.label) || `marker ${i}`
+        return {
+          x: [m.x], y: [m.y], mode: 'markers', name: label,
+          marker: markerAttrs(m), cliponaxis: false,
+          hovertemplate: `${label}<br>${curves.x_signal}: %{x:.4g}<br>${disp}: %{y:.4g}<extra></extra>`,
+        }
+      })
+      const traces = markerTraces.concat(curves.points.map((p, pi) => ({
         x: p.x, y: (p.y && p.y[sk.name]) ? p.y[sk.name] : [],
         mode: 'lines+markers', name: p.label,
         line: { width: 2, color: hslColor(pi, curves.points.length) },
         marker: { size: 7, opacity: 0.3, color: hslColor(pi, curves.points.length), line: { width: 0 } },
         legendgroup: String(p.index), cliponaxis: false, connectgaps: false,
         hovertemplate: `${p.label}<br>${curves.x_signal}: %{x:.4g}<br>${disp}: %{y:.4g}<extra></extra>`,
-      }))
+      })))
       specs.push({
         id: `chart-curve-${si}`, kind: 'curve', title: disp, slug: slugify(sk.name),
         data: traces, layout: chartLayout(disp, curves.x_signal),
-        indices: curves.points.map((p) => p.index),
+        // markers ride first as -1 (annotations, never design points)
+        indices: mk.map(() => -1).concat(curves.points.map((p) => p.index)),
       })
     }
   }
@@ -145,6 +165,51 @@ function chartLayout(ytitle, xtitle) {
   }
 }
 
+// --- marker annotations (shared by every chart kind) --------------------------
+// The plotly marker-symbol grammar, verified against the vendored
+// src/assets/plotly.min.js: 53 base shape names (plotly's own numbering 0-52)
+// each optionally suffixed -open and -dot. gen_report.js validates specs
+// against this table fail-loud — plotly itself silently falls back to a
+// circle for unknown names, so a typo would vanish into a default dot. The
+// resolver here only picks defaults: stroke-only shapes (plotly's noFill
+// family) default to black at a larger size so thin lines stay legible next
+// to curve colors; everything else defaults to the annotation red.
+const MARKER_BASE_SYMBOLS = [
+  'circle', 'square', 'diamond', 'cross', 'x',
+  'triangle-up', 'triangle-down', 'triangle-left', 'triangle-right',
+  'triangle-ne', 'triangle-se', 'triangle-sw', 'triangle-nw',
+  'pentagon', 'hexagon', 'hexagon2', 'octagon',
+  'star', 'hexagram', 'star-triangle-up', 'star-triangle-down',
+  'star-square', 'star-diamond', 'diamond-tall', 'diamond-wide',
+  'hourglass', 'bowtie',
+  'circle-cross', 'circle-x', 'square-cross', 'square-x', 'diamond-cross', 'diamond-x',
+  'cross-thin', 'x-thin', 'asterisk', 'hash',
+  'y-up', 'y-down', 'y-left', 'y-right',
+  'line-ew', 'line-ns', 'line-ne', 'line-nw',
+  'arrow-up', 'arrow-down', 'arrow-left', 'arrow-right',
+  'arrow-bar-up', 'arrow-bar-down', 'arrow-bar-left', 'arrow-bar-right',
+]
+const MARKER_SYMBOL_RE = new RegExp('^(?:' + MARKER_BASE_SYMBOLS.join('|') + ')(?:-open)?(?:-dot)?$')
+const THIN_MARKER_SYMBOLS = new Set(['cross-thin', 'x-thin', 'asterisk', 'hash',
+  'y-up', 'y-down', 'y-left', 'y-right', 'line-ew', 'line-ns', 'line-ne', 'line-nw'])
+
+export function isMarkerSymbol(s) {
+  return typeof s === 'string' && MARKER_SYMBOL_RE.test(s)
+}
+
+// marker.* attributes for one annotation: the normalized spec pre-validated
+// symbol/color/size, so this resolver only fills display defaults.
+function markerAttrs(m) {
+  const symbol = isMarkerSymbol(m.symbol) ? m.symbol : 'circle'
+  const thin = THIN_MARKER_SYMBOLS.has(symbol)
+  return {
+    symbol,
+    size: (typeof m.size === 'number' && m.size > 0) ? m.size : (thin ? 18 : 16),
+    color: m.color || (thin ? '#000000' : '#c0392b'),
+    line: { width: 1, color: '#333333' },
+  }
+}
+
 // --- smith chart specs (the second chart kind) --------------------------------
 // Series live on the z plane (normalized impedance, z = (1+G)/(1-G) at z0) as
 // scattersmith real/imag pairs. Marker traces come FIRST: annotations, never
@@ -154,7 +219,6 @@ function chartLayout(ytitle, xtitle) {
 // the embedded text compact. smithTraces is shared by the MAIN spec (labels
 // resolve through the round's points, cross-linked) and the AUX specs
 // (plain labels, standalone).
-const SMITH_MARKER_SYMBOLS = { star: 'star', cross: 'cross-thin', circle: 'circle', diamond: 'diamond' }
 
 function smithZText(z0, zre, zim) {
   const re = Number(zre) || 0, im = Number(zim) || 0
@@ -165,17 +229,12 @@ function smithZText(z0, zre, zim) {
 
 function smithTraces({ series, markers = [], z0 = 50, labelFor }) {
   const markerTraces = markers.map((m, i) => {
-    const symbol = SMITH_MARKER_SYMBOLS[m.symbol] || 'circle'
     const label = (typeof m.label === 'string' && m.label) || `marker ${i}`
     return {
       type: 'scattersmith', mode: 'markers',
       name: label,
       real: [m.zre], imag: [m.zim],
-      marker: {
-        symbol, size: symbol === 'cross-thin' ? 18 : 16,
-        color: m.color || (symbol === 'cross-thin' ? '#000000' : '#c0392b'),
-        line: { width: 1, color: '#333333' },
-      },
+      marker: markerAttrs(m),
       text: [`${label}<br>${smithZText(z0, m.zre, m.zim)}`],
       hovertemplate: '%{text}<extra></extra>',
     }
@@ -232,8 +291,10 @@ function smithLayout(title) {
 // y_label?, z0?, series, markers?}] — free-form arrays, NO point indices and
 // NO cross-highlight machinery: the plotly legend is their interaction face
 // (toggle traces). A curve aux chart plots arbitrary x/y per series; a smith
-// aux chart reuses smithTraces on the z plane. The specs ride rd.aux_charts
-// (never rd.charts) so the page's linked machinery never picks them up.
+// aux chart reuses smithTraces on the z plane. markers are annotation points
+// (x/y on curve kinds, zre/zim on smith) that join the plotly legend like
+// any trace. The specs ride rd.aux_charts (never rd.charts) so the page's
+// linked machinery never picks them up.
 export function auxChartSpecs(rd) {
   const aux = rd.aux
   if (!Array.isArray(aux) || !aux.length) return []
@@ -244,19 +305,28 @@ const AUX_LEGEND = { orientation: 'v', x: 1.02, xanchor: 'left', yanchor: 'top',
 
 function auxCurveSpec(c, ci) {
   const series = c.series
+  const markers = Array.isArray(c.markers) ? c.markers : []
   const xLabel = (typeof c.x_label === 'string' && c.x_label) || 'x'
   const yLabel = (typeof c.y_label === 'string' && c.y_label) || 'value'
-  const traces = series.map((s, si) => ({
+  const markerTraces = markers.map((m, i) => {
+    const label = (typeof m.label === 'string' && m.label) || `marker ${i}`
+    return {
+      x: [m.x], y: [m.y], mode: 'markers', name: label,
+      marker: markerAttrs(m), cliponaxis: false,
+      hovertemplate: `${label}<br>${xLabel}: %{x:.4g}<br>${yLabel}: %{y:.4g}<extra></extra>`,
+    }
+  })
+  const traces = markerTraces.concat(series.map((s, si) => ({
     x: s.x, y: s.y,
     mode: 'lines+markers', name: (typeof s.label === 'string' && s.label) || `series ${si}`,
     line: { width: 2, color: hslColor(si, series.length), ...(s.dash ? { dash: s.dash } : {}) },
     marker: { size: 7, opacity: 0.3, color: hslColor(si, series.length), line: { width: 0 } },
     hovertemplate: `${(typeof s.label === 'string' && s.label) || `series ${si}`}` +
       `<br>${xLabel}: %{x:.4g}<br>${yLabel}: %{y:.4g}<extra></extra>`,
-  }))
+  })))
   const layout = chartLayout(yLabel, xLabel)
   layout.title.text = (typeof c.title === 'string' && c.title) || `aux chart ${ci}`
-  layout.showlegend = series.length > 1
+  layout.showlegend = series.length > 1 || markers.length > 0
   layout.legend = AUX_LEGEND
   if (layout.showlegend) layout.margin = { ...layout.margin, r: 170 }
   return {
@@ -586,7 +656,7 @@ function addDomClick(el) {
     setTimeout(function () {
       if (clickFired) { clickFired = false; return; }
       const idx = hitTest(el, ev);
-      if (idx !== null && idx !== undefined) { toggle(String(idx), ev.ctrlKey || ev.metaKey); }
+      if (idx !== null && idx !== undefined && Number(idx) >= 0) { toggle(String(idx), ev.ctrlKey || ev.metaKey); }
       else if (SEL.length) { resetAll(); }
     }, 10);
   });
@@ -594,7 +664,9 @@ function addDomClick(el) {
 
 // px -> data inversion against Plotly's effective (_fullLayout) ranges; the
 // nearest sample of any trace within ~25 px wins and maps to its point index.
-// Returns the point index, or null when the click hit nothing plot-like.
+// Annotation traces (indices -1: curve markers) are skipped — they are not
+// click targets. Returns the point index, or null when the click hit nothing
+// plot-like.
 function hitTest(el, ev) {
   const fl = el._fullLayout;
   if (!fl || !fl.xaxis || !fl.yaxis || !el._hamsIndices || !el._hamsIndices.length || !el.data) return null;
@@ -614,6 +686,7 @@ function hitTest(el, ev) {
   let best = null, bestD = 25;
   el.data.forEach(function (tr, ti) {
     if (!Array.isArray(tr.x) || !tr.x.length || tr.visible === false) return;
+    if (!(Number(el._hamsIndices[ti]) >= 0)) return;   // -1 = marker annotations: not click targets
     let bi = 0, bd = Infinity;
     for (let i = 0; i < tr.x.length; i++) {
       if (typeof tr.x[i] !== "number") continue;

@@ -501,6 +501,138 @@ test('gen_sweep_report aux validation — actionable errors for malformed fragme
   }
 })
 
+test('gen_sweep_report curve markers — annotation traces in any count/shape on curve and aux charts', async () => {
+  const { ws, storeDir } = await makeWorkspace()
+  try {
+    await setSessionFigs(storeDir, SID_A, true)
+    const proj = path.join(ws, 'projM')
+    const simres = path.join(proj, 'SimResults')
+    const dataDir = path.join(simres, 'projM_report')
+    await mkdir(simres, { recursive: true })
+    await writeFile(path.join(simres, 'spec.json'), JSON.stringify({
+      project_dir: proj,
+      title: 'marker demo',
+      rounds: [{
+        id: 'MK',
+        points: [
+          { index: 0, params: { SW: 0 }, metrics: { gain: 10 } },
+          { index: 1, params: { SW: 1 }, metrics: { gain: 9 } },
+        ],
+        curves: {
+          x_signal: 'freq (GHz)', signals: [{ name: 's21' }, { name: 's11' }],
+          points: [0, 1].map((k) => ({
+            index: k, label: 'SW=' + k, x: [1, 2, 3],
+            y: { s21: [-1 - k, -2 - k, -3 - k], s11: [-10 - k, -20 - k, -30 - k] },
+          })),
+          markers: [
+            { label: 'peak', x: 2, y: -2, symbol: 'star' },   // no signal: every curve chart
+            { signal: 's21', label: '-3dB', x: 3, y: -3, symbol: 'triangle-up-open', color: '#0055aa', size: 12 },
+            { signal: 's21', label: 'edge', x: 1, y: -1, symbol: 'x-thin' },
+          ],
+        },
+        aux: [
+          { title: 'linearity', x_label: 'pin (dBm)', y_label: 'pout (dBm)',
+            series: [{ label: 'fit', x: [8, 10, 12], y: [11.5, 12, 12.5] }],
+            markers: [{ label: 'op point', x: 10, y: 12, symbol: 'hexagram', size: 20 }] },
+        ],
+      }],
+    }), 'utf8')
+
+    const tool = makeTool(genReportTools(registryCtx(ws)).find((d) => d.name === 'gen_sweep_report'))
+    const res = await tool.execute({ spec: path.join(simres, 'spec.json') }, { agent: { id: SID_A } })
+    assert.equal(res.ok, true)
+
+    const rd = JSON.parse((await readFile(path.join(dataDir, 'MK.js'), 'utf8'))
+      .replace(/^var ROUND_DATA = /, '').replace(/;$/, ''))
+    // the s21 chart carries all three markers (two signal-scoped + one
+    // round-wide); marker traces ride FIRST as annotations at indices -1
+    const c0 = rd.charts[0]
+    assert.equal(c0.data.length, 5)
+    assert.deepEqual(c0.indices, [-1, -1, -1, 0, 1])
+    assert.equal(c0.data[0].mode, 'markers')
+    assert.equal(c0.data[0].name, 'peak')
+    assert.deepEqual(c0.data[0].x, [2])
+    assert.equal(c0.data[0].marker.symbol, 'star')            // annotation defaults: red 16
+    assert.equal(c0.data[0].marker.size, 16)
+    assert.equal(c0.data[0].marker.color, '#c0392b')
+    assert.equal(c0.data[1].marker.symbol, 'triangle-up-open') // suffix grammar passes through
+    assert.equal(c0.data[1].marker.size, 12)
+    assert.equal(c0.data[1].marker.color, '#0055aa')
+    assert.match(c0.data[1].hovertemplate, /-3dB/)
+    assert.equal(c0.data[2].marker.symbol, 'x-thin')           // thin family: black 18
+    assert.equal(c0.data[2].marker.color, '#000000')
+    assert.equal(c0.data[2].marker.size, 18)
+    assert.equal(c0.data[3].mode, 'lines+markers')             // design points follow the markers
+    // the s11 chart sees ONLY the round-wide marker
+    const c1 = rd.charts[1]
+    assert.equal(c1.data.length, 3)
+    assert.deepEqual(c1.indices, [-1, 0, 1])
+    assert.equal(c1.data[0].name, 'peak')
+    // aux curve chart: markers ride first and join the plotly legend
+    const ac = rd.aux_charts[0]
+    assert.equal(ac.data.length, 2)
+    assert.equal(ac.data[0].mode, 'markers')
+    assert.deepEqual(ac.data[0].x, [10])
+    assert.equal(ac.data[0].marker.symbol, 'hexagram')
+    assert.equal(ac.data[0].marker.size, 20)
+    assert.equal(ac.layout.showlegend, true)
+
+    // the page: annotations are not click targets on either interaction path
+    const html = await readFile(res.report_path, 'utf8')
+    assert.ok(html.includes('Number(el._hamsIndices[ti]) >= 0'), 'the hit test skips marker traces')
+    assert.ok(html.includes('Number(idx) >= 0'), 'the DOM click path rejects index -1')
+
+    // PNG export headless-renders every marked chart (2 main + 1 aux)
+    assert.ok(Array.isArray(res.figs) && res.figs.length === 3, `figs: ${JSON.stringify(res.figs)}`)
+    for (const f of res.figs) {
+      const buf = await readFile(f.file)
+      assert.equal(buf.subarray(0, 8).toString('hex'), '89504e470d0a1a0a', f.file)
+      assert.ok(buf.length > 1000, f.file)
+    }
+    assert.ok(res.figs.some((f) => /_s21\.png$/.test(f.file)), 'the s21 chart PNG must export')
+  } finally {
+    await rm(ws, { recursive: true, force: true })
+  }
+})
+
+test('gen_sweep_report marker validation — actionable errors on every chart kind', async () => {
+  const { ws } = await makeWorkspace()
+  try {
+    const proj = path.join(ws, 'projMV')
+    const simres = path.join(proj, 'SimResults')
+    await mkdir(simres, { recursive: true })
+    const tool = makeTool(genReportTools(registryCtx(ws)).find((d) => d.name === 'gen_sweep_report'))
+    const points = [{ index: 0 }]
+    const curvesOf = (markers) => ({
+      x_signal: 'f', signals: [{ name: 's21' }],
+      points: [{ index: 0, x: [1], y: { s21: [1] } }], markers,
+    })
+    const cases = [
+      [{ points, curves: { ...curvesOf([]), markers: { bad: 1 } } }, /curves\.markers must be an array/],
+      [{ points, curves: curvesOf([{ signal: 's99', x: 1, y: 1 }]) }, /markers\[0\]\.signal "s99" does not match any/],
+      [{ points, curves: curvesOf([{ x: 1, y: 'x' }]) }, /markers\[0\]\.y must be a finite number/],
+      [{ points, curves: curvesOf([{ x: 1, y: 1, symbol: 'circel' }]) }, /symbol "circel" is not a plotly marker symbol/],
+      [{ points, curves: curvesOf([{ x: 1, y: 1, size: 0 }]) }, /markers\[0\]\.size must be a positive finite number/],
+      [{ points, curves: curvesOf([{ x: 1, y: 1, color: 5 }]) }, /markers\[0\]\.color must be a non-empty string/],
+      [{ points, smith: { series: [{ zre: [1], zim: [1] }], markers: [{ zre: 1, zim: 1, symbol: 'squar' }] } },
+        /smith\.markers\[0\]\.symbol "squar" is not a plotly marker symbol/],
+      [{ points, aux: [{ series: [{ x: [1], y: [1] }], markers: [{ x: 1, y: 'x' }] }] },
+        /aux\[0\]\.markers\[0\]\.y must be a finite number/],
+    ]
+    for (const [round, re] of cases) {
+      await writeFile(path.join(simres, 'spec.json'), JSON.stringify({
+        project_dir: proj,
+        rounds: [{ id: 'R1', ...round }],
+      }), 'utf8')
+      await assert.rejects(
+        () => tool.execute({ spec: path.join(simres, 'spec.json') }, { agent: { id: SID_A } }),
+        re)
+    }
+  } finally {
+    await rm(ws, { recursive: true, force: true })
+  }
+})
+
 // seedProjectPlotly: the ONLY writer of the project
 // plotly copy — the open-outside-sidebar path calls it right before the OS
 // viewer launches. Copy-if-missing; a size mismatch refreshes from the
