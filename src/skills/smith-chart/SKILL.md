@@ -11,10 +11,17 @@ description: >
 # smith-chart - Smith-chart series for sweep reports
 
 The report tool (gen_sweep_report) only draws; this skill owns the
-computation. The bundled script turns raw sweep results into the smith
+computation. The bundled script turns PROCESSED sweep results into the smith
 fragment a report spec consumes: z-plane series point arrays, markers, and a
 points_hint table (one row per series = one design point) so the report's
 table and legend cross-highlight the Smith chart exactly like curve charts.
+
+Scope boundary: this skill starts FROM the load-pull grid CSV and a
+processed S22 value. Raw simulator output is NOT its job - the `lphb`
+netlist syntax and the lphb-output -> grid-CSV extraction recipe live in
+the SmartAnaSim smart-spectre skill's `spectre-grammar.md` (Port usage /
+load-pull results sections), and the plain-python psfascii parsing helpers
+in its `spectre-cli.md` analysis-scripts section.
 
 ## When to use
 
@@ -31,9 +38,11 @@ table and legend cross-highlight the Smith chart exactly like curve charts.
   must be a REGULAR grid (uniform rho and phi steps, phi covering the full
   circle from 0) because the script's bilinear interpolant assumes it. The
   bundled `example/loadpull_example.csv` shows the exact shape.
-- Optional: a psfascii sp file with s22 for the conjugate-match contours
-  (`--sp`). S-parameters do not depend on the drive level, so one sp file
-  serves every load-pull dataset of the same bias.
+- Optional: the S22 complex value at the reference frequency for the
+  conjugate-match contours (`--s22 "re,im"`, a processed value from the same
+  run's sp analysis, the snp tools, or the extraction step). S-parameters do
+  not depend on the drive level, so one value serves every load-pull dataset
+  of the same bias.
 
 ## Workflow
 
@@ -44,7 +53,7 @@ table and legend cross-highlight the Smith chart exactly like curve charts.
    ```bash
    python <skill_dir>/scripts/gen_smith_series.py \
        --loadpull <lp.csv> --step 0.5 --n 9 \
-       [--sp <sp.sp> --freq 94e9] [--out smith.json]
+       [--s22 "0.12,-0.34" --freq 94e9] [--out smith.json]
    ```
 
 2. Write a report spec whose round carries BOTH `points` and `smith`:
@@ -62,9 +71,10 @@ table and legend cross-highlight the Smith chart exactly like curve charts.
   every 0.5 from the grid max (the top ring sits 0.05 below the peak).
 - `--value-name Pout` / `--unit dBm`: naming for labels and metrics.
 - `--z0 50`: reference impedance (Ohm) behind the Z = z0*z hover values.
-- `--sp FILE --freq Hz --db-min -20 --db-max -10 --db-step 1`: |S22*|
-  conjugate contours in the port's own reference (Zref = z0*z(S22 at freq))
-  mapped onto the z0 plane, plus the conjugate-match center marker.
+- `--s22 "re,im"` (plus `--freq Hz` for the label, `--db-min -20
+  --db-max -10 --db-step 1` for the levels): |S22*| conjugate contours in
+  the port's own reference (Zref = z0*z(S22)) mapped onto the z0 plane,
+  plus the conjugate-match center marker.
 - `--out FILE`: JSON output (default stdout). Structure:
   `{"smith": {"series": [...], "markers": [...]}, "points_hint": [...]}`.
 

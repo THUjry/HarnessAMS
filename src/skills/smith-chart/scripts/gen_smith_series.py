@@ -1,17 +1,22 @@
 #!/usr/bin/env python3
 """gen_smith_series.py -- Smith-chart series data for gen_sweep_report.
 
-gen_sweep_report only draws; this script owns the computation side. It turns
-raw sweep results into the smith fragment of a report spec:
+gen_sweep_report only draws; this script owns the computation side. It
+starts from PROCESSED data -- raw simulator output (the lphb/pss_hb files
+and psfascii sp of a load-pull run) is extracted to the CSV elsewhere (the
+smart-spectre skill's spectre-grammar.md documents the lphb output -> CSV
+recipe); this script never parses raw simulator files:
 
   - load-pull iso-value rings: from a polar grid CSV (header row = rho
     values, first column = phi in degrees, cells = the swept scalar, e.g.
     Pout in dBm). Rings are extracted by per-angle root finding on a
     bilinear interpolant of the regular grid, sorted by centroid angle into
     a closed ring, and deviation-checked against the level.
-  - S22* conjugate contours (optional, --sp): |S22*| circles in the port's
-    own reference impedance (Zref = z0*z(S22 at --freq)) mapped back onto
-    the z0 plane, for the conjugate-match cross-check.
+  - S22* conjugate contours (optional, --s22 "re,im"): |S22*| circles in
+    the port's own reference impedance (Zref = z0*z(S22)) mapped back onto
+    the z0 plane, for the conjugate-match cross-check. The S22 value is an
+    input from the raw-data step (snp tools or the extraction tool), not a
+    file this script reads.
 
 Output JSON: {"smith": {series, markers}, "points_hint": [...], "summary":
 "..."}. Paste smith.series/smith.markers into rounds[i].smith; use each
@@ -21,7 +26,7 @@ the report's table/legend cross-highlight covers the smith chart too).
 Usage:
   python gen_smith_series.py --loadpull <csv> [--levels v1,v2,...]
       [--step 0.5] [--n 9] [--value-name Pout] [--unit dBm] [--z0 50]
-      [--sp <sp.sp>] [--freq 94e9] [--db-min -20] [--db-max -10]
+      [--s22 "re,im"] [--freq Hz] [--db-min -20] [--db-max -10]
       [--db-step 1] [--out smith.json]
 
 The grid CSV must be a REGULAR polar grid (uniform rho and phi steps, phi
@@ -32,10 +37,9 @@ import argparse
 import csv
 import json
 import math
-import re
+import os
 import sys
 
-NODE_RE = re.compile(r'"([^"]+)"\s+\(\s*([-+0-9.eE]+)\s+([-+0-9.eE]+)\s*\)')
 NPHI_SAMP = 720
 # The "max" ring sits just below the peak: at the peak itself the level
 # touches the grid at a single point and the ring degenerates.
@@ -58,33 +62,6 @@ def z_of(gamma):
 
 def gamma_of(z):
     return (z - 1) / (z + 1)
-
-
-def parse_sp(fpath):
-    """Return (freqs[], s22[]) from a psfascii sp file (complex pairs)."""
-    freqs, s22 = [], []
-    cur = None
-    in_value = False
-    with open(fpath, encoding="utf-8", errors="replace") as f:
-        for line in f:
-            s = line.strip()
-            if not s:
-                continue
-            if s == "VALUE":
-                in_value = True
-                continue
-            if not in_value or s == "END":
-                continue
-            m = re.match(r'"freq"\s+([-+0-9.eE]+)', s)
-            if m:
-                cur = {}
-                freqs.append(float(m.group(1)))
-                s22.append(cur)
-                continue
-            m = NODE_RE.match(s)
-            if m and m.group(1) == "s22" and cur is not None:
-                cur["g"] = complex(float(m.group(2)), float(m.group(3)))
-    return freqs, [p["g"] for p in s22]
 
 
 def ring_at(T, rho, phi, V):
@@ -176,14 +153,9 @@ def auto_levels(vmax, step, n):
     return [vmax - PEAK_RING_OFFSET] + [vmax - m * step for m in range(1, n)]
 
 
-def s22_series(sp_path, freq, db_min, db_max, db_step, z0):
-    """|S22*| conjugate contours + center marker (empty when no s22 data)."""
-    freqs, gammas = parse_sp(sp_path)
-    if not freqs:
-        raise SystemExit(f"no s22 data parsed from {sp_path}")
-    i_ref = freqs.index(freq) if freq in freqs else len(freqs) // 2
-    f_used = freqs[i_ref]
-    z_ref = z_of(gammas[i_ref])
+def s22_series(s22, freq, db_min, db_max, db_step, z0):
+    """|S22*| conjugate contours + center marker from a processed S22 value."""
+    z_ref = z_of(s22)
     Zref = z0 * z_ref
     series, hints = [], []
     for db in range(db_min, db_max + 1, db_step):
@@ -210,9 +182,9 @@ def s22_series(sp_path, freq, db_min, db_max, db_step, z0):
                         "g50_max": round(max(g50_mags), 4)},
         })
     zc = z_ref.conjugate()
-    f_disp = f_used / 1e9
+    f_note = f" @ {freq / 1e9:.1f} GHz" if freq else ""
     marker = {
-        "label": (f"S22* @ {f_disp:.1f} GHz (conjugate-match center, "
+        "label": (f"S22*{f_note} (conjugate-match center, "
                   f"Z = {z0 * zc.real:.1f} {z0 * zc.imag:+.1f}j Ohm)"),
         "zre": round(zc.real, 4), "zim": round(zc.imag, 4),
         "symbol": "cross",
@@ -231,10 +203,13 @@ def main():
     ap.add_argument("--value-name", default="Pout", help="swept scalar's name (labels and metrics)")
     ap.add_argument("--unit", default="dBm", help="swept scalar's unit (labels)")
     ap.add_argument("--z0", type=float, default=50.0, help="reference impedance (Ohm)")
-    ap.add_argument("--sp", default=None,
-                    help="optional psfascii sp file for |S22*| conjugate contours")
+    ap.add_argument("--s22", default=None, metavar="RE,IM",
+                    help="S22 complex value (comma pair) at the reference frequency, for "
+                         "|S22*| conjugate contours; an input from the raw-data step (the "
+                         "sp analysis / snp tools) - this script never parses raw simulator "
+                         "output")
     ap.add_argument("--freq", type=float, default=None,
-                    help="reference frequency in Hz for S22 (default: the band's middle point)")
+                    help="reference frequency in Hz for the S22 label (e.g. 94e9)")
     ap.add_argument("--db-min", type=int, default=-20)
     ap.add_argument("--db-max", type=int, default=-10)
     ap.add_argument("--db-step", type=int, default=1)
@@ -255,13 +230,14 @@ def main():
     markers += lp_markers
     hints += lp_hints
 
-    if args.sp:
-        sp_freq = args.freq if args.freq is not None else None
-        if sp_freq is None:
-            freqs, _ = parse_sp(args.sp)
-            sp_freq = freqs[len(freqs) // 2] if freqs else 0.0
+    if args.s22:
+        try:
+            s22_re, s22_im = (float(x) for x in args.s22.split(","))
+        except ValueError:
+            raise SystemExit('--s22 must be a "re,im" comma pair (e.g. "0.5,-0.5")')
         sp_series, sp_markers, sp_hints = s22_series(
-            args.sp, sp_freq, args.db_min, args.db_max, args.db_step, args.z0)
+            complex(s22_re, s22_im), args.freq,
+            args.db_min, args.db_max, args.db_step, args.z0)
         # re-index after concatenation so hints stay 0..n-1
         for h in sp_hints:
             h["index"] = len(hints)
@@ -277,6 +253,8 @@ def main():
     }
     text = json.dumps(out, indent=2)
     if args.out:
+        out_dir = os.path.dirname(os.path.abspath(args.out))
+        os.makedirs(out_dir, exist_ok=True)
         with open(args.out, "w", encoding="utf-8") as f:
             f.write(text + "\n")
         print(f"wrote {args.out}: {out['summary']}", file=sys.stderr)

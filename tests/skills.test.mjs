@@ -79,12 +79,14 @@ test('skills: smith-chart computes the series fragment and assembles the report 
   assert.ok(s && !s.error, s?.error ?? 'smith-chart missing')
   const { description, content } = s.manifest
   assert.match(description, /smith/i)
-  // the computation script, the report tool it feeds, and the assembly
-  // contract (z-plane series, points_hint rows, coexistence with curves)
+  // the computation script, the report tool it feeds, the raw-data scope
+  // boundary (the extraction recipe lives in the SAS grammar page), and the
+  // assembly contract (z-plane series, points_hint rows, curves coexistence)
   for (const needle of [
     'gen_smith_series.py', 'gen_sweep_report', 'points_hint',
     'loadpull_example.csv', 'z = (1 + Gamma)/(1 - Gamma)',
-    '"$file"', 'curves` AND `smith`', '--loadpull', '--sp',
+    '"$file"', 'curves` AND `smith`', '--loadpull', '--s22',
+    'spectre-grammar.md',
     'zre', 'zim', 'dash', 'star', 'cross',
   ]) {
     assert.ok(content.includes(needle), `smith-chart lost "${needle}"`)
@@ -245,6 +247,24 @@ test('skills: gen_smith_series smoke — a linear-field polar grid yields exact 
     // one points_hint row per series, indexed in order
     assert.equal(data.points_hint.length, 3)
     assert.deepEqual(data.points_hint.map((h) => h.index), [0, 1, 2])
+
+    // the S22 leg takes a processed complex value (never a raw file): the
+    // output gains the conjugate contours and the conjugate-match center
+    const out2 = path.join(dir, 'smith_s22.json')
+    const r2 = spawnSync('python', ['-B', gen, '--loadpull', csv,
+      '--levels', '12.9', '--s22', '0.5,-0.5', '--freq', '94e9',
+      '--db-min', '-14', '--db-max', '-12', '--out', out2], { encoding: 'utf8' })
+    assert.equal(r2.status, 0, `generator failed:\n${r2.stdout}\n${r2.stderr}`)
+    const d2 = JSON.parse(fs.readFileSync(out2, 'utf8'))
+    assert.equal(d2.smith.series.length, 4)      // 1 ring + 3 contours
+    assert.equal(d2.smith.markers.length, 2)     // star + cross
+    // z = (1+G)/(1-G) with G = 0.5-0.5j gives z = 1-2j, so the
+    // conjugate-match center lands on its conjugate, 1+2j
+    const cross = d2.smith.markers[1]
+    assert.equal(cross.symbol, 'cross')
+    assert.equal(cross.zre, 1)
+    assert.equal(cross.zim, 2)
+    assert.match(cross.label, /S22\* @ 94\.0 GHz/)
   } finally {
     fs.rmSync(dir, { recursive: true, force: true })
   }
