@@ -213,17 +213,19 @@ test('client half: single tab — two-entry strip (project overview + this sessi
   assert.ok(src.includes("'auto.newSession'"), 'the dialog session button copy key')
   assert.ok(src.includes('function fmtRelative'), 'relative-time formatter for the time columns')
   assert.ok(src.includes('last_run'), 'the list consumes the process-memory run status')
-  assert.ok(src.includes("'auto.detailBtn'"), 'the run-details entry is the expanded row\'s standalone button')
+  assert.ok(src.includes("'auto.detailBtn'"), 'the run-details entry is the Details button beside the status text')
   assert.ok(!src.includes('hams-statuslink'), 'the status text itself carries no click affordance')
   assert.ok(src.includes("'auto.delTitle'"), 'delete confirm dialog copy key')
   assert.ok(src.includes("'auto.modeLocal'"), 'the detail view names the execution channel')
   // the table's column order: run, status, name, created, updated, then the
-  // pinned prompt / auto-analysis / delete columns — the two 5-char columns
-  // pin the CONTENT box at exactly five full-width chars (5em; the cell's
-  // 16px padding sits outside a content-box width), the delete column's
-  // +16px covers its 2-char button chrome
-  assert.ok(src.indexOf("h('th', null, tr('auto.colStatus'))") < src.indexOf('AUTOMATION_COLS.map'),
+  // pinned prompt / auto-analysis / delete columns — status is pinned wide
+  // enough to seat the label plus the Details button on one line; the two
+  // 5-char columns pin the CONTENT box at exactly five full-width chars (5em;
+  // the cell's 16px padding sits outside a content-box width), the delete
+  // column's +16px covers its 2-char button chrome
+  assert.ok(src.indexOf("tr('auto.colStatus'))") < src.indexOf('AUTOMATION_COLS.map'),
     'the status column sits left of the sortable columns')
+  assert.ok(src.includes("width: 'calc(6.5em + 24px)'"), 'the status column seats the label and Details button on one line')
   assert.ok(src.indexOf('statusCell(a)') < src.indexOf('txt(a.name)'), 'the row seats the status cell before the name')
   assert.ok(src.includes("width: '5em'"), 'the prompt column content is pinned at 5 full-width chars')
   assert.ok((src.match(/width: '5em'/g) ?? []).length >= 2, 'the auto-analysis column is pinned at 5 full-width chars too')
