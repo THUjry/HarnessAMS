@@ -20,6 +20,13 @@
 // FIRST with indices -1 — annotations, never design points: clicks on them
 // are ignored and they never dim. A round may carry curves and smith
 // together; the shared index space cross-highlights across both chart kinds.
+// Page sections (2026-12-01): main chart area (linked curve + smith charts;
+// every curve chart of a round plots the SAME x signal — one shared axis by
+// convention, x is per-round not per-chart) → the points table → auxiliary
+// charts (rounds[i].aux, standalone: free-form x/y curves or smith series,
+// never cross-linked, their plotly legend toggles traces). Ctrl-click
+// (Cmd on macOS) adds/removes series from the selection instead of
+// replacing it.
 // (covered by tests/report_inject.test.mjs)
 import fs from 'node:fs'
 import path from 'node:path'
@@ -82,13 +89,14 @@ export function hslColor(i, n) {
 }
 
 // --- chart specs (single source of truth for browser + PNG exporter) --------
-// rd comes from buildRoundData(): {points, metric_names, curves?, note?}.
-// Returns [{id, kind:'curve', title, slug, data, layout, indices}] — CURVE
-// charts only (2026-11-24): one trace per parameter combination, i.e. one
-// design point per curve, x = the curves' real signal. Scalar metrics are
-// table/summary material and never charts (the metric-vs-sweep-index chart
-// type strayed from the verified dashboard format and was removed). indices
-// maps trace order -> point index and is THE cross-highlight key (labels are
+// rd comes from buildRoundData(): {points, metric_names, curves?, smith?,
+// aux?, note?}. chartSpecs returns the MAIN chart specs (the linked area:
+// curve charts + the round's smith chart); auxChartSpecs returns the
+// standalone ones. Curve charts: one trace per parameter combination, i.e.
+// one design point per curve, x = the curves' shared real signal (every
+// curve chart of the round plots that ONE x — the shared-axis convention).
+// Scalar metrics are table/summary material and never charts. indices maps
+// trace order -> point index and is THE cross-highlight key (labels are
 // display-only).
 export function chartSpecs(rd) {
   const specs = []
@@ -137,15 +145,15 @@ function chartLayout(ytitle, xtitle) {
   }
 }
 
-// --- smith chart spec (the second chart kind) --------------------------------
+// --- smith chart specs (the second chart kind) --------------------------------
 // Series live on the z plane (normalized impedance, z = (1+G)/(1-G) at z0) as
-// scattersmith real/imag pairs. Marker traces come FIRST with indices -1:
-// annotations, never design points (clicks ignored, never dimmed). Series
-// keep the curve-chart invariant one trace = one design point keyed by
-// series.index, so the legend grid, table and cross-highlight work across
-// curve charts and the smith chart in the SAME report. Per-point hover text
-// carries the z and Z values; the trace name (the series label) stays in the
-// hover's secondary box, which keeps the embedded text compact.
+// scattersmith real/imag pairs. Marker traces come FIRST: annotations, never
+// design points (in the MAIN chart they carry indices -1 — clicks ignored,
+// never dimmed). Per-point hover text carries the z and Z values; the trace
+// name (the series label) stays in the hover's secondary box, which keeps
+// the embedded text compact. smithTraces is shared by the MAIN spec (labels
+// resolve through the round's points, cross-linked) and the AUX specs
+// (plain labels, standalone).
 const SMITH_MARKER_SYMBOLS = { star: 'star', cross: 'cross-thin', circle: 'circle', diamond: 'diamond' }
 
 function smithZText(z0, zre, zim) {
@@ -155,50 +163,54 @@ function smithZText(z0, zre, zim) {
     `Z = ${(z0 * re).toFixed(1)} ${sign} j${Math.abs(z0 * im).toFixed(1)} Ohm`
 }
 
-function smithChartSpec(rd) {
-  const smith = rd.smith
-  const z0 = typeof smith.z0 === 'number' && smith.z0 > 0 ? smith.z0 : 50
-  const pointLabel = (index) => {
-    const p = (rd.points || []).find((q) => q.index === index)
-    return p && typeof p.label === 'string' ? p.label : null
-  }
-  const markers = Array.isArray(smith.markers) ? smith.markers : []
+function smithTraces({ series, markers = [], z0 = 50, labelFor }) {
   const markerTraces = markers.map((m, i) => {
     const symbol = SMITH_MARKER_SYMBOLS[m.symbol] || 'circle'
+    const label = (typeof m.label === 'string' && m.label) || `marker ${i}`
     return {
       type: 'scattersmith', mode: 'markers',
-      name: (typeof m.label === 'string' && m.label) || `marker ${i}`,
+      name: label,
       real: [m.zre], imag: [m.zim],
       marker: {
         symbol, size: symbol === 'cross-thin' ? 18 : 16,
         color: m.color || (symbol === 'cross-thin' ? '#000000' : '#c0392b'),
         line: { width: 1, color: '#333333' },
       },
-      text: [`${(typeof m.label === 'string' && m.label) || `marker ${i}`}<br>${smithZText(z0, m.zre, m.zim)}`],
+      text: [`${label}<br>${smithZText(z0, m.zre, m.zim)}`],
       hovertemplate: '%{text}<extra></extra>',
     }
   })
-  const series = smith.series
-  const seriesTraces = series.map((s, si) => {
-    const label = (typeof s.label === 'string' && s.label) || pointLabel(s.index) || `series ${si}`
-    return {
-      type: 'scattersmith', mode: 'lines',
-      name: label,
-      real: s.zre, imag: s.zim,
-      line: { width: 2, color: hslColor(si, series.length), ...(s.dash ? { dash: s.dash } : {}) },
-      text: s.zre.map((zre, i) => smithZText(z0, zre, s.zim[i])),
-      hovertemplate: '%{text}',
-    }
-  })
+  const seriesTraces = series.map((s, si) => ({
+    type: 'scattersmith', mode: 'lines',
+    name: (typeof s.label === 'string' && s.label) || labelFor(s, si) || `series ${si}`,
+    real: s.zre, imag: s.zim,
+    line: { width: 2, color: hslColor(si, series.length), ...(s.dash ? { dash: s.dash } : {}) },
+    text: s.zre.map((zre, i) => smithZText(z0, zre, s.zim[i])),
+    hovertemplate: '%{text}',
+  }))
+  return markerTraces.concat(seriesTraces)
+}
+
+function smithChartSpec(rd) {
+  const smith = rd.smith
+  const z0 = typeof smith.z0 === 'number' && smith.z0 > 0 ? smith.z0 : 50
+  const markers = Array.isArray(smith.markers) ? smith.markers : []
+  const pointLabel = (index) => {
+    const p = (rd.points || []).find((q) => q.index === index)
+    return p && typeof p.label === 'string' ? p.label : null
+  }
+  const title = (typeof smith.title === 'string' && smith.title) || 'Smith chart'
   return {
     id: 'chart-smith', kind: 'smith',
-    title: (typeof smith.title === 'string' && smith.title) || 'Smith chart',
-    slug: 'smith-chart',
-    data: markerTraces.concat(seriesTraces),
-    layout: smithLayout((typeof smith.title === 'string' && smith.title) || 'Smith chart'),
+    title, slug: 'smith-chart',
+    data: smithTraces({
+      series: smith.series, markers, z0,
+      labelFor: (s) => pointLabel(s.index),
+    }),
+    layout: smithLayout(title),
     // markers ride first as -1 (annotations, never design points); series map
     // to point indices so curve charts and the smith chart highlight together
-    indices: markers.map(() => -1).concat(series.map((s, si) =>
+    indices: markers.map(() => -1).concat(smith.series.map((s, si) =>
       (typeof s.index === 'number' ? s.index : si))),
   }
 }
@@ -212,6 +224,65 @@ function smithLayout(title) {
     hoverlabel: { font: { size: 15 }, bgcolor: '#fff', bordercolor: '#ccc' },
     paper_bgcolor: '#fcfcfb', plot_bgcolor: '#fcfcfb',
     font: { family: 'system-ui, -apple-system, sans-serif', color: '#0b0b0b' },
+  }
+}
+
+// --- aux chart specs (standalone, rendered BELOW the table) ------------------
+// rounds[i].aux = [{title?, kind?: 'curve'|'smith' (default 'curve'), x_label?,
+// y_label?, z0?, series, markers?}] — free-form arrays, NO point indices and
+// NO cross-highlight machinery: the plotly legend is their interaction face
+// (toggle traces). A curve aux chart plots arbitrary x/y per series; a smith
+// aux chart reuses smithTraces on the z plane. The specs ride rd.aux_charts
+// (never rd.charts) so the page's linked machinery never picks them up.
+export function auxChartSpecs(rd) {
+  const aux = rd.aux
+  if (!Array.isArray(aux) || !aux.length) return []
+  return aux.map((c, ci) => (c.kind === 'smith' ? auxSmithSpec(c, ci) : auxCurveSpec(c, ci)))
+}
+
+const AUX_LEGEND = { orientation: 'v', x: 1.02, xanchor: 'left', yanchor: 'top', font: { size: 12 } }
+
+function auxCurveSpec(c, ci) {
+  const series = c.series
+  const xLabel = (typeof c.x_label === 'string' && c.x_label) || 'x'
+  const yLabel = (typeof c.y_label === 'string' && c.y_label) || 'value'
+  const traces = series.map((s, si) => ({
+    x: s.x, y: s.y,
+    mode: 'lines+markers', name: (typeof s.label === 'string' && s.label) || `series ${si}`,
+    line: { width: 2, color: hslColor(si, series.length), ...(s.dash ? { dash: s.dash } : {}) },
+    marker: { size: 7, opacity: 0.3, color: hslColor(si, series.length), line: { width: 0 } },
+    hovertemplate: `${(typeof s.label === 'string' && s.label) || `series ${si}`}` +
+      `<br>${xLabel}: %{x:.4g}<br>${yLabel}: %{y:.4g}<extra></extra>`,
+  }))
+  const layout = chartLayout(yLabel, xLabel)
+  layout.title.text = (typeof c.title === 'string' && c.title) || `aux chart ${ci}`
+  layout.showlegend = series.length > 1
+  layout.legend = AUX_LEGEND
+  if (layout.showlegend) layout.margin = { ...layout.margin, r: 170 }
+  return {
+    id: `chart-aux-${ci}`, kind: 'curve',
+    title: layout.title.text, slug: slugify(layout.title.text),
+    data: traces, layout,
+  }
+}
+
+function auxSmithSpec(c, ci) {
+  const z0 = typeof c.z0 === 'number' && c.z0 > 0 ? c.z0 : 50
+  const title = (typeof c.title === 'string' && c.title) || `aux smith ${ci}`
+  const layout = smithLayout(title)
+  layout.showlegend = c.series.length > 1 || (Array.isArray(c.markers) && c.markers.length > 0)
+  layout.legend = AUX_LEGEND
+  if (layout.showlegend) layout.margin = { ...layout.margin, r: 170 }
+  return {
+    id: `chart-aux-${ci}`, kind: 'smith',
+    title, slug: slugify(title),
+    data: smithTraces({
+      series: c.series,
+      markers: Array.isArray(c.markers) ? c.markers : [],
+      z0,
+      labelFor: () => null,
+    }),
+    layout,
   }
 }
 
@@ -308,8 +379,8 @@ __CONCLUSIONS__
   <span id="round-info"></span>
 </div>
 <div id="dashboard-area" style="display:none">
-  <p class="hint">Click legend entry / table row (or a curve) → cross-highlight | Click blank area or info bar to deselect</p>
-  <div id="info-bar">Click a legend entry or table row to cross-highlight a parameter combination</div>
+  <p class="hint">Click legend entry / table row (or a curve) → cross-highlight | Ctrl-click adds to / removes from the selection | Click blank area or info bar to deselect</p>
+  <div id="info-bar">Click a legend entry or table row to cross-highlight a parameter combination (Ctrl-click for multiple)</div>
   <div id="legend-grid" class="legend-grid"></div>
   <div class="cards" id="summary-cards"></div>
   <div id="chart-area"></div>
@@ -317,6 +388,11 @@ __CONCLUSIONS__
     <div style="overflow-x:auto"><table class="tbl" id="points-table">
       <thead id="points-head"></thead><tbody id="points-body"></tbody>
     </table></div>
+  </div>
+  <div id="aux-area" style="display:none">
+    <h2 style="font-size:20px;font-weight:600;color:#0b0b0b;margin:0 0 4px 0;">Auxiliary charts</h2>
+    <p class="filter-line" style="margin:0 0 14px 0;">Standalone charts — not cross-linked with the table; legend entries toggle traces</p>
+    <div id="aux-charts"></div>
   </div>
 </div>
 <div id="placeholder" style="padding:60px;text-align:center;color:#aaa;font-size:18px">Select a batch to load data</div>
@@ -328,9 +404,9 @@ const FOOT_JS = String.raw`
 const MANIFEST = { project: "__TITLE__", rounds: [__ROUNDS__] };
 var ROUND_DATA = null;                       // hard rule: var, not const (batch switching re-declares)
 
-var sel = null, clickFired = false, sortCol = null, sortAsc = true;
+var SEL = [], clickFired = false, sortCol = null, sortAsc = true;  // SEL = selected point indices (strings)
 var PTS = [], N = 0, PARAM_KEYS = [], METRIC_KEYS = [];
-var CHART_DIVS = [];                         // every chart div id (curve charts only)
+var CHART_DIVS = [];                         // every MAIN chart div id (linked curve + smith charts)
 var MIDS = null, X_LABEL = "";               // mid-curve samples for the info bar
 
 function num(v, n) {                         // hard rule: robust formatter
@@ -389,12 +465,13 @@ function buildReport(RD) {
   document.getElementById("dashboard-area").style.display = "block";
   document.getElementById("round-info").textContent =
     "Status: " + RD.n_success + " success / " + RD.n_failed + " failed";
-  sortCol = null; sortAsc = true; sel = null;
-  document.getElementById("info-bar").textContent = "Click a legend entry or table row to cross-highlight a parameter combination";
+  sortCol = null; sortAsc = true; SEL = [];
+  document.getElementById("info-bar").textContent = "Click a legend entry or table row to cross-highlight a parameter combination (Ctrl-click for multiple)";
   try { buildLegend(); } catch (e) { console.warn("legend", e); }
   try { buildSummary(RD); } catch (e) { console.warn("summary", e); }   // hard rule: per-section isolation
   try { buildCharts(RD); } catch (e) { console.warn("charts", e); }
   try { buildTable(RD); } catch (e) { console.warn("table", e); }
+  try { buildAux(RD); } catch (e) { console.warn("aux", e); }
 }
 
 // Per-combination legend grid (cascade-report pattern): pure-DOM click
@@ -470,11 +547,32 @@ function buildCharts(RD) {
       clickFired = true;
       if (evt.points && evt.points[0] && div._hamsIndices.length) {
         const idx = div._hamsIndices[evt.points[0].curveNumber];
-        if (typeof idx === "number" && idx >= 0) toggle(String(idx));  // -1 = smith markers: not groups
+        const ctrl = evt.event && (evt.event.ctrlKey || evt.event.metaKey);  // Ctrl adds to the selection
+        if (typeof idx === "number" && idx >= 0) toggle(String(idx), ctrl);  // -1 = smith markers: not groups
       }
     });
     div.on("plotly_deselect", resetAll);
     addDomClick(div);
+  });
+}
+
+// Auxiliary charts render from RD.aux_charts (standalone specs): no
+// _hamsIndices, no click binding, no cross-highlight — their plotly legend
+// toggles traces. They live BELOW the points table in their own section.
+function buildAux(RD) {
+  const area = document.getElementById("aux-charts");
+  const section = document.getElementById("aux-area");
+  area.innerHTML = "";
+  const specs = RD.aux_charts || [];
+  section.style.display = specs.length ? "" : "none";
+  specs.forEach(function (sp) {
+    const box = document.createElement("div");
+    box.className = "chart-box";
+    const div = document.createElement("div");
+    div.id = sp.id;
+    box.appendChild(div);
+    area.appendChild(box);
+    Plotly.newPlot(div, sp.data, sp.layout, { displayModeBar: false });
   });
 }
 
@@ -488,8 +586,8 @@ function addDomClick(el) {
     setTimeout(function () {
       if (clickFired) { clickFired = false; return; }
       const idx = hitTest(el, ev);
-      if (idx !== null && idx !== undefined) { toggle(String(idx)); }
-      else if (sel !== null) { resetAll(); }
+      if (idx !== null && idx !== undefined) { toggle(String(idx), ev.ctrlKey || ev.metaKey); }
+      else if (SEL.length) { resetAll(); }
     }, 10);
   });
 }
@@ -567,12 +665,12 @@ function buildTable(RD) {
     });
     document.getElementById("points-body").innerHTML = t;
     document.querySelectorAll("#points-body tr").forEach(function (tr) {
-      tr.addEventListener("click", function () { toggle(this.dataset.index); });
+      tr.addEventListener("click", function (e) { toggle(this.dataset.index, e.ctrlKey || e.metaKey); });
     });
-    if (sel !== null) {
-      const r = document.querySelector('#points-body tr[data-index="' + sel + '"]');
+    SEL.forEach(function (idx) {
+      const r = document.querySelector('#points-body tr[data-index="' + idx + '"]');
       if (r) r.classList.add("selected");
-    }
+    });
   }
   function sortTable(ci) {
     if (sortCol === ci) sortAsc = !sortAsc; else { sortCol = ci; sortAsc = true; }
@@ -593,17 +691,31 @@ function buildTable(RD) {
   buildRows(PTS);
 }
 
-function toggle(idx) { sel !== null && String(sel) === String(idx) ? resetAll() : highlight(idx); }
+// toggle(idx, ctrl): a plain click replaces the selection with idx (clicking
+// the lone selection clears it); a Ctrl/Cmd-click adds idx to the selection
+// or removes it when already selected. An empty selection is a reset.
+function toggle(idx, ctrl) {
+  idx = String(idx);
+  const i = SEL.indexOf(idx);
+  if (ctrl) {
+    if (i >= 0) SEL.splice(i, 1); else SEL.push(idx);
+  } else {
+    if (i >= 0 && SEL.length === 1) { resetAll(); return; }
+    SEL = [idx];
+  }
+  if (!SEL.length) { resetAll(); return; }
+  highlightSel();
+}
 
-function highlight(idx) {                    // cross-highlight: table row + curve dimming + info bar
+function highlightSel() {                    // cross-highlight: table rows + curve dimming + info bar
   document.querySelectorAll("#points-body .selected").forEach(function (r) { r.classList.remove("selected"); });
-  sel = idx;
-  const p = PTS.find(function (q) { return String(q.index) === String(idx); });
-  const bar = document.getElementById("info-bar");
   document.querySelectorAll("#legend-grid .legend-item").forEach(function (it) {
-    it.classList.toggle("selected", it.dataset.index === String(idx));
+    it.classList.toggle("selected", SEL.indexOf(it.dataset.index) >= 0);
   });
-  if (p) {
+  const bar = document.getElementById("info-bar");
+  const parts = SEL.slice(0, 4).map(function (idx) {
+    const p = PTS.find(function (q) { return String(q.index) === idx; });
+    if (!p) return "";
     let txt = "<b>" + esc(p.label) + "</b>";
     const ms = p.metrics ? Object.keys(p.metrics).map(function (k) { return esc(k) + " = " + fmtVal(p.metrics[k]); }) : [];
     if (MIDS) {                              // mid-curve samples (precomputed server-side)
@@ -614,26 +726,29 @@ function highlight(idx) {                    // cross-highlight: table row + cur
       }
     }
     if (ms.length) txt += " → " + ms.join(" | ");
-    bar.innerHTML = txt;
-  }
+    return txt;
+  }).filter(Boolean);
+  bar.innerHTML = parts.join("<br>") + (SEL.length > 4 ? "<br>+" + (SEL.length - 4) + " more selected" : "");
   CHART_DIVS.forEach(function (id) {         // selected curve width 4 / others 1 @ opacity 0.08;
     const el = document.getElementById(id);  // keyed on trace-order indices, not labels
     if (!el || !el.data) return;
     const w = [], o = [];
     el.data.forEach(function (tr, ti) {
-      const m = el._hamsIndices && String(el._hamsIndices[ti]) === String(idx);
+      const m = el._hamsIndices && SEL.indexOf(String(el._hamsIndices[ti])) >= 0;
       const fixed = el._hamsIndices && Number(el._hamsIndices[ti]) < 0;  // smith markers stay lit
       w.push(m ? 4 : (fixed ? 2 : 1)); o.push(m || fixed ? 1 : 0.08);
     });
     Plotly.restyle(id, { "line.width": w, opacity: o });
   });
-  const row = document.querySelector('#points-body tr[data-index="' + idx + '"]');
-  if (row) row.classList.add("selected");
+  SEL.forEach(function (idx) {
+    const row = document.querySelector('#points-body tr[data-index="' + idx + '"]');
+    if (row) row.classList.add("selected");
+  });
 }
 
 function resetAll() {
-  sel = null;
-  document.getElementById("info-bar").textContent = "Click a legend entry or table row to cross-highlight a parameter combination";
+  SEL = [];
+  document.getElementById("info-bar").textContent = "Click a legend entry or table row to cross-highlight a parameter combination (Ctrl-click for multiple)";
   document.querySelectorAll("#legend-grid .selected").forEach(function (it) { it.classList.remove("selected"); });
   CHART_DIVS.forEach(function (id) {
     if (document.getElementById(id)) Plotly.restyle(id, { "line.width": 2, opacity: 1 });
@@ -645,7 +760,7 @@ document.getElementById("info-bar").onclick = resetAll;
 // native DOM listener ONCE at startup — the container survives batch switches
 document.getElementById("legend-grid").addEventListener("click", function (e) {
   const it = e.target.closest(".legend-item");
-  if (it) toggle(it.dataset.index);
+  if (it) toggle(it.dataset.index, e.ctrlKey || e.metaKey);
 });
 
 populateSelect();

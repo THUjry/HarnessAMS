@@ -56,11 +56,13 @@ async function makePlotlyPage(plotlyFile) {
   return { Plotly: dom.window.Plotly, document: dom.window.document }
 }
 
-// rounds: [{ id, charts: [{ id, title, slug, data, layout }] }]. Writes
-// <figsDir>/<round id>_<slug>.png per chart. Never throws: returns
-// { figs: [{round, chart, file}], error? }.
+// rounds: [{ id, charts: [...], aux_charts: [...] }] (both spec arrays carry
+// { id, title, slug, data, layout }). Writes <figsDir>/<round id>_<slug>.png
+// per chart — the MAIN charts and the standalone auxiliary charts alike.
+// Never throws: returns { figs: [{round, chart, file}], error? }.
 export async function exportFigs({ rounds, plotlyFile, figsDir }) {
-  const charts = rounds.flatMap((r) => (r.charts || []).map((c) => ({ round: r, chart: c })))
+  const charts = rounds.flatMap((r) =>
+    (r.charts || []).concat(r.aux_charts || []).map((c) => ({ round: r, chart: c })))
     .filter((x) => x.chart && Array.isArray(x.chart.data))
   if (!charts.length) return { figs: [], error: 'no chart specs to export' }
   if (!plotlyFile || !fs.existsSync(plotlyFile)) {

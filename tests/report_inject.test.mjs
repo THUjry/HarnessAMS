@@ -377,6 +377,130 @@ test('gen_sweep_report smith validation — actionable errors for malformed frag
   }
 })
 
+test('gen_sweep_report aux charts — standalone specs below the table; the ctrl multi-select machinery', async () => {
+  const { ws, storeDir } = await makeWorkspace()
+  try {
+    await setSessionFigs(storeDir, SID_A, true)
+    const proj = path.join(ws, 'projA')
+    const simres = path.join(proj, 'SimResults')
+    const dataDir = path.join(simres, 'projA_report')
+    await mkdir(simres, { recursive: true })
+    await writeFile(path.join(simres, 'spec.json'), JSON.stringify({
+      project_dir: proj,
+      title: 'three sections',
+      rounds: [{
+        id: 'R3',
+        points: [
+          { index: 0, params: { SW: 0 }, metrics: { pout: 12.0 } },
+          { index: 1, params: { SW: 1 }, metrics: { pout: 11.0 } },
+        ],
+        curves: {
+          x_signal: 'freq (GHz)', signals: [{ name: 'pout' }],
+          points: [0, 1].map((k) => ({ index: k, label: 'SW=' + k, x: [1, 2, 3], y: { pout: [12 - k, 12.1 - k, 12.2 - k] } })),
+        },
+        aux: [
+          { title: 'derived pout vs pin', x_label: 'pin (dBm)', y_label: 'pout (dBm)',
+            series: [
+              { label: 'fit', x: [8, 10, 12], y: [11.5, 12.0, 12.5], dash: 'dot' },
+              { label: 'meas', x: [8, 10, 12], y: [11.4, 11.9, 12.4] },
+            ] },
+          { title: 'S22 contours', kind: 'smith', z0: 50,
+            series: [{ label: '|G|=0.3', zre: [1.2, 1.1], zim: [0.1, 0.2] }],
+            markers: [{ label: 'center', zre: 1.1, zim: 0.15, symbol: 'cross' }] },
+        ],
+      }],
+    }), 'utf8')
+
+    const tool = makeTool(genReportTools(registryCtx(ws)).find((d) => d.name === 'gen_sweep_report'))
+    const res = await tool.execute({ spec: path.join(simres, 'spec.json') }, { agent: { id: SID_A } })
+    assert.equal(res.ok, true)
+
+    const rd = JSON.parse((await readFile(path.join(dataDir, 'R3.js'), 'utf8'))
+      .replace(/^var ROUND_DATA = /, '').replace(/;$/, ''))
+    // the MAIN area stays linked-only (the curve chart); aux specs ride their
+    // own array and the raw fragments are dropped (specs embed the arrays)
+    assert.equal(rd.charts.length, 1)
+    assert.equal(rd.charts[0].kind, 'curve')
+    assert.equal(rd.aux_charts.length, 2)
+    assert.equal(rd.aux, undefined)
+    // aux curve spec: free-form x/y series, its own labels, legend on
+    const ac = rd.aux_charts[0]
+    assert.equal(ac.kind, 'curve')
+    assert.equal(ac.id, 'chart-aux-0')
+    assert.equal(ac.data[0].x[2], 12)
+    assert.equal(ac.data[0].line.dash, 'dot')
+    assert.equal(ac.layout.showlegend, true)
+    assert.equal(ac.layout.xaxis.title.text, 'pin (dBm)')
+    // aux smith spec: scattersmith traces (marker first), no indices key
+    const as = rd.aux_charts[1]
+    assert.equal(as.kind, 'smith')
+    assert.equal(as.data[0].mode, 'markers')
+    assert.equal(as.data[1].type, 'scattersmith')
+    assert.equal(as.data[1].real.length, 2)
+    assert.equal(as.data[1].imag[0], 0.1)
+    assert.equal(as.indices, undefined)
+    assert.equal(as.layout.showlegend, true)
+
+    // the page: a third section below the table, the standalone builder, and
+    // the ctrl multi-select machinery on every interaction path
+    const html = await readFile(res.report_path, 'utf8')
+    assert.ok(html.includes('id="aux-area"') && html.includes('id="aux-charts"'), 'the aux section exists')
+    assert.ok(html.includes('Auxiliary charts'), 'the aux section heading exists')
+    assert.ok(html.includes('function buildAux'), 'the standalone aux builder exists')
+    assert.ok(!html.includes('function highlight(idx)'), 'the single-selection highlight is gone')
+    assert.ok(html.includes('var SEL = []'), 'the selection is a set')
+    for (const needle of [
+      'toggle(idx, ctrl)',
+      'toggle(String(idx), ev.ctrlKey || ev.metaKey)',
+      'toggle(this.dataset.index, e.ctrlKey || e.metaKey)',
+      'toggle(it.dataset.index, e.ctrlKey || e.metaKey)',
+      'evt.event.ctrlKey || evt.event.metaKey',
+      'SEL.indexOf',
+      'more selected',
+    ]) {
+      assert.ok(html.includes(needle), `multi-select lost "${needle}"`)
+    }
+
+    // PNG export covers the aux charts too (main curve + curve aux + smith aux)
+    assert.ok(Array.isArray(res.figs) && res.figs.length === 3, `figs: ${JSON.stringify(res.figs)}`)
+    for (const f of res.figs) {
+      const buf = await readFile(f.file)
+      assert.equal(buf.subarray(0, 8).toString('hex'), '89504e470d0a1a0a', f.file)
+    }
+    assert.ok(res.figs.some((f) => /_derived-pout-vs-pin\.png$/.test(f.file)), 'the aux curve PNG')
+    assert.ok(res.figs.some((f) => /_s22-contours\.png$/.test(f.file)), 'the aux smith PNG')
+  } finally {
+    await rm(ws, { recursive: true, force: true })
+  }
+})
+
+test('gen_sweep_report aux validation — actionable errors for malformed fragments', async () => {
+  const { ws } = await makeWorkspace()
+  try {
+    const proj = path.join(ws, 'projW')
+    const simres = path.join(proj, 'SimResults')
+    await mkdir(simres, { recursive: true })
+    const tool = makeTool(genReportTools(registryCtx(ws)).find((d) => d.name === 'gen_sweep_report'))
+    const cases = [
+      [[{ series: [{ x: [1], y: [1, 2] }] }], /aux\[0\]\.series\[0\]\.x\/y must have equal lengths \(1 vs 2\)/],
+      [[{ series: [{ x: 'x', y: [1] }] }], /aux\[0\]\.series\[0\]\.x must be a non-empty numeric array/],
+      [[{ kind: 'smith', series: [{ zre: [1], zim: [1, 2] }] }], /zre\/zim must have equal lengths \(1 vs 2\)/],
+      [[{ kind: 'smith', series: [{ zre: [1], zim: [1] }], markers: [{ zre: 'x', zim: 1 }] }], /aux\[0\]\.markers\[0\]\.zre must be a finite number/],
+    ]
+    for (const [aux, re] of cases) {
+      await writeFile(path.join(simres, 'spec.json'), JSON.stringify({
+        project_dir: proj,
+        rounds: [{ id: 'R1', points: [{ index: 0 }], aux }],
+      }), 'utf8')
+      await assert.rejects(
+        () => tool.execute({ spec: path.join(simres, 'spec.json') }, { agent: { id: SID_A } }),
+        re)
+    }
+  } finally {
+    await rm(ws, { recursive: true, force: true })
+  }
+})
+
 // seedProjectPlotly: the ONLY writer of the project
 // plotly copy — the open-outside-sidebar path calls it right before the OS
 // viewer launches. Copy-if-missing; a size mismatch refreshes from the

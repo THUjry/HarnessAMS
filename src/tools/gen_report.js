@@ -22,7 +22,7 @@ import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { resolveDir } from '../channel/py.js'
 import { readJsonBom } from '../lib/io.js'
-import { chartSpecs, curveMids, genReportFromSpec } from '../core/report_render.js'
+import { auxChartSpecs, chartSpecs, curveMids, genReportFromSpec } from '../core/report_render.js'
 import { exportFigs } from '../core/figs_export.js'
 import { resolveProjectTool } from '../core/project.js'
 import { effectiveSessionId } from '../subagent.js'
@@ -142,6 +142,15 @@ function labelOfPoint(p) {
   return String(p ? p.index : '-')
 }
 
+// A non-empty all-finite-numeric array, or an actionable error naming the
+// exact spec path (shared by the smith/aux normalizers below).
+function numArr(v, what) {
+  if (!Array.isArray(v) || !v.length || !v.every((x) => typeof x === 'number' && Number.isFinite(x))) {
+    throw new Error(`${what} must be a non-empty numeric array`)
+  }
+  return v
+}
+
 // Normalize rounds[at].smith: {title?, z0?, series, markers?} where series is
 // a non-empty array of {index?, label?, zre:[], zim:[], dash?} on the z plane
 // (normalized impedance — the renderer draws scattersmith real/imag pairs)
@@ -153,13 +162,7 @@ function normalizeSmith(raw, at) {
     throw new Error(`rounds[${at}].smith must be {title?, z0?, series, markers?} (inline or {"$file": ...})`)
   }
   if (!Array.isArray(raw.series) || !raw.series.length) {
-    throw new Error(`rounds[${at}].smith.series must be a non-empty array of {index?, label?, zre:[], zim:[], dash?}`)
-  }
-  const numArr = (v, what) => {
-    if (!Array.isArray(v) || !v.length || !v.every((x) => typeof x === 'number' && Number.isFinite(x))) {
-      throw new Error(`${what} must be a non-empty numeric array`)
-    }
-    return v
+    throw new Error(`rounds[${at}].smith.series must be a non-empty array of {index?, label?, zre:[], zim[], dash?}`)
   }
   const series = raw.series.map((s, i) => {
     if (!s || typeof s !== 'object') throw new Error(`rounds[${at}].smith.series[${i}] is not an object`)
@@ -195,6 +198,79 @@ function normalizeSmith(raw, at) {
     series,
     ...(markers.length ? { markers } : {}),
   }
+}
+
+// Normalize rounds[at].aux: an array of STANDALONE chart fragments rendered
+// BELOW the points table — never cross-linked (no point indices, no
+// highlighting; their plotly legend toggles traces). Each fragment:
+// {title?, kind?: 'curve'|'smith' (default 'curve'), x_label?, y_label?, z0?,
+//  series, markers?} where a curve series is {label?, x:[], y:[], dash?}
+// (free-form arrays, arbitrary axes) and a smith series is
+// {label?, zre:[], zim:[], dash?} with optional single-point markers
+// {label?, zre, zim, symbol?, color?}. Returns the normalized array.
+function normalizeAux(raw, at) {
+  if (!Array.isArray(raw) || !raw.length) {
+    throw new Error(`rounds[${at}].aux must be a non-empty array of {title?, kind?, series, markers?} (inline or {"$file": ...})`)
+  }
+  return raw.map((c, ci) => {
+    if (!c || typeof c !== 'object') throw new Error(`rounds[${at}].aux[${ci}] is not an object`)
+    const kind = c.kind === 'smith' ? 'smith' : 'curve'
+    if (!Array.isArray(c.series) || !c.series.length) {
+      throw new Error(`rounds[${at}].aux[${ci}].series must be a non-empty array`)
+    }
+    const series = c.series.map((s, i) => {
+      if (!s || typeof s !== 'object') throw new Error(`rounds[${at}].aux[${ci}].series[${i}] is not an object`)
+      if (kind === 'curve') {
+        const x = numArr(s.x, `rounds[${at}].aux[${ci}].series[${i}].x`)
+        const y = numArr(s.y, `rounds[${at}].aux[${ci}].series[${i}].y`)
+        if (x.length !== y.length) {
+          throw new Error(`rounds[${at}].aux[${ci}].series[${i}].x/y must have equal lengths (${x.length} vs ${y.length})`)
+        }
+        return {
+          ...(typeof s.label === 'string' && s.label ? { label: s.label } : {}),
+          x, y,
+          ...(typeof s.dash === 'string' && s.dash ? { dash: s.dash } : {}),
+        }
+      }
+      const zre = numArr(s.zre, `rounds[${at}].aux[${ci}].series[${i}].zre`)
+      const zim = numArr(s.zim, `rounds[${at}].aux[${ci}].series[${i}].zim`)
+      if (zre.length !== zim.length) {
+        throw new Error(`rounds[${at}].aux[${ci}].series[${i}].zre/zim must have equal lengths (${zre.length} vs ${zim.length})`)
+      }
+      return {
+        ...(typeof s.label === 'string' && s.label ? { label: s.label } : {}),
+        zre, zim,
+        ...(typeof s.dash === 'string' && s.dash ? { dash: s.dash } : {}),
+      }
+    })
+    const markers = (Array.isArray(c.markers) ? c.markers : []).map((m, i) => {
+      if (!m || typeof m !== 'object') throw new Error(`rounds[${at}].aux[${ci}].markers[${i}] is not an object`)
+      for (const k of ['zre', 'zim']) {
+        if (typeof m[k] !== 'number' || !Number.isFinite(m[k])) {
+          throw new Error(`rounds[${at}].aux[${ci}].markers[${i}].${k} must be a finite number (a single z point)`)
+        }
+      }
+      return {
+        ...(typeof m.label === 'string' && m.label ? { label: m.label } : {}),
+        zre: m.zre, zim: m.zim,
+        ...(typeof m.symbol === 'string' && m.symbol ? { symbol: m.symbol } : {}),
+        ...(typeof m.color === 'string' && m.color ? { color: m.color } : {}),
+      }
+    })
+    return {
+      ...(typeof c.title === 'string' && c.title ? { title: c.title } : {}),
+      kind,
+      ...(kind === 'curve'
+        ? (typeof c.x_label === 'string' && c.x_label ? { x_label: c.x_label } : {})
+        : {}),
+      ...(kind === 'curve'
+        ? (typeof c.y_label === 'string' && c.y_label ? { y_label: c.y_label } : {})
+        : {}),
+      ...(kind === 'smith' && typeof c.z0 === 'number' && c.z0 > 0 ? { z0: c.z0 } : {}),
+      series,
+      ...(markers.length ? { markers } : {}),
+    }
+  })
 }
 
 // Normalize + derive everything the renderer needs from one spec round.
@@ -246,6 +322,9 @@ function buildRoundData(specRound, projectRoot, at) {
   let smith = specRound.smith === undefined ? null
     : resolveRef(specRound.smith, `rounds[${at}].smith`, projectRoot)
   if (smith) smith = normalizeSmith(smith, at)
+  let aux = specRound.aux === undefined ? null
+    : resolveRef(specRound.aux, `rounds[${at}].aux`, projectRoot)
+  if (aux) aux = normalizeAux(aux, at)
   const rd = {
     round: id,
     title: typeof specRound.title === 'string' && specRound.title ? specRound.title : id,
@@ -259,14 +338,18 @@ function buildRoundData(specRound, projectRoot, at) {
     points,
     ...(curves ? { curves } : {}),
     ...(smith ? { smith } : {}),
+    ...(aux ? { aux } : {}),
     ...(typeof specRound.note === 'string' && specRound.note ? { note: specRound.note } : {}),
     ...(curves ? { curve_mids: curveMids({ curves }) || undefined, curve_x_label: curves.x_signal } : {}),
   }
   if (rd.curve_mids === undefined) delete rd.curve_mids
   rd.charts = chartSpecs(rd)
-  // the smith chart spec embeds the series arrays — drop the raw fragment so
-  // the data JS does not carry them twice (FOOT_JS reads charts, never smith)
+  rd.aux_charts = auxChartSpecs(rd)
+  // the smith/aux chart specs embed the series arrays — drop the raw
+  // fragments so the data JS does not carry them twice (FOOT_JS reads
+  // charts/aux_charts, never smith/aux)
   if (rd.smith) delete rd.smith
+  if (rd.aux) delete rd.aux
   return rd
 }
 
@@ -295,6 +378,9 @@ export function genReportTools(ctx) {
         + 'dash?}], markers?:[{label?, zre, zim, symbol?, color?}]} (z plane = normalized impedance, z=(1+G)/(1-G); '
         + 'big zre/zim arrays belong in a $file too) — a 50-Ohm Smith chart where one series trace = one design '
         + 'point, cross-highlighting with the table like curves, markers (star/cross) plotting as fixed symbols. '
+        + 'rounds may also carry aux: [{title?, kind?: "curve"|"smith", x_label?, y_label?, z0?, series, markers?}] — '
+        + 'STANDALONE charts rendered BELOW the table, never cross-linked (a plotly legend toggles their traces; '
+        + 'a curve series is free-form {label?, x:[], y:[], dash?}, a smith series {label?, zre:[], zim:[], dash?}). '
         + 'Pitfalls: "out" is the LITERAL report filename — bare, ends with .html, no directories '
         + '(write "MyReport.html", not "MyReport"; the report lands at <design>/<out>, its data JS in '
         + 'SimResults/<out minus .html>/); "meta" must be a plain string (any other type is silently dropped). '
@@ -306,7 +392,10 @@ export function genReportTools(ctx) {
         + 'as a text card (paragraphs, **bold**, `code`, "- " lists). Chart kinds: curve charts (one trace per '
         + 'parameter combination) and the optional per-round Smith chart — a round may carry curves AND smith '
         + 'together in one report — scalar metrics render in the table, not as charts; the in-report batch '
-        + 'dropdown lists rounds newest-first; charts and table cross-highlight. Registration into the calling '
+        + 'dropdown lists rounds newest-first; charts and table cross-highlight, and Ctrl/Cmd-click on a curve, '
+        + 'legend entry or table row ADDS it to the selection. Page sections run main chart area (linked; every '
+        + 'curve chart of a round plots the SAME x signal — one shared x axis, keep each round on a single '
+        + 'x_signal) -> the points table -> auxiliary charts (standalone). Registration into the calling '
         + 'session\'s dashboard is on by default — pass register: false to render without registering and '
         + 'attach the file later with register_report (which also takes HTML this tool did not generate).',
       parameters: {
