@@ -213,19 +213,21 @@ test('client half: single tab — two-entry strip (project overview + this sessi
   assert.ok(src.includes("'auto.newSession'"), 'the dialog session button copy key')
   assert.ok(src.includes('function fmtRelative'), 'relative-time formatter for the time columns')
   assert.ok(src.includes('last_run'), 'the list consumes the process-memory run status')
-  assert.ok(src.includes('hams-statuslink'), 'a finished status cell is the click affordance')
+  assert.ok(src.includes("'auto.detailBtn'"), 'the run-details entry is the expanded row\'s standalone button')
+  assert.ok(!src.includes('hams-statuslink'), 'the status text itself carries no click affordance')
   assert.ok(src.includes("'auto.delTitle'"), 'delete confirm dialog copy key')
   assert.ok(src.includes("'auto.modeLocal'"), 'the detail view names the execution channel')
   // the table's column order: run, status, name, created, updated, then the
-  // pinned prompt / auto-analysis / delete columns — the last three pinned at
-  // 5/5/2 full-width-character content widths (the +16px is the cell's
-  // horizontal padding, so a 5-char header sits on one line)
+  // pinned prompt / auto-analysis / delete columns — the two 5-char columns
+  // pin the CONTENT box at exactly five full-width chars (5em; the cell's
+  // 16px padding sits outside a content-box width), the delete column's
+  // +16px covers its 2-char button chrome
   assert.ok(src.indexOf("h('th', null, tr('auto.colStatus'))") < src.indexOf('AUTOMATION_COLS.map'),
     'the status column sits left of the sortable columns')
   assert.ok(src.indexOf('statusCell(a)') < src.indexOf('txt(a.name)'), 'the row seats the status cell before the name')
-  assert.ok(src.includes("width: 'calc(5em + 16px)'"), 'the prompt column is pinned at 5 full-width chars')
-  assert.ok((src.match(/calc\(5em \+ 16px\)/g) ?? []).length >= 2, 'the auto-analysis column is pinned at 5 full-width chars too')
-  assert.ok(src.includes("width: 'calc(2em + 16px)'"), 'the delete column is pinned at 2 full-width chars')
+  assert.ok(src.includes("width: '5em'"), 'the prompt column content is pinned at 5 full-width chars')
+  assert.ok((src.match(/width: '5em'/g) ?? []).length >= 2, 'the auto-analysis column is pinned at 5 full-width chars too')
+  assert.ok(src.includes("width: 'calc(2em + 16px)'"), 'the delete column fits its 2-char button plus chrome')
   // the self-check panel: the end-action select and the both-buttons funnel —
   // the inject delivery targets whichever session started the run, so a
   // refactored button must keep sharing startRun. The select STAGES the key
@@ -241,6 +243,8 @@ test('client half: single tab — two-entry strip (project overview + this sessi
   assert.ok(src.includes("'selfchk.copyPrompt'"), 'the copy button copy key')
   assert.ok(src.includes('setCheckAllRunId'), 'the check-all auto-save is gated on the run id this click started')
   assert.ok(src.includes('setCheckAllPending(true); void startRun()'), 'check-all-and-save rides the same startRun funnel as one-click self-check')
+  assert.ok(src.includes('machineDefaultDone'), 'a still-unset machine_id stages the first dsh-ssh host as the default')
+  assert.ok(src.includes("'pset.machineUnselected'"), 'an unselected remote node shows the red not-selected mark in the status cell')
   // The check sub-view keeps its contract (per-session)
   assert.ok(/id: 'check', labelKey: 'tasks\.viewCheck'/.test(src), 'TASK_VIEWS must carry the check view')
   assert.ok(src.includes("API + '/session-config"), 'check sub-view reads through the session-config API')

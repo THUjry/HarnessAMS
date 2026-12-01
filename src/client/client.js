@@ -78,7 +78,7 @@ window.__ModuleLoader__.load({
         'guide.s4t': '仿真插件套件',
         'guide.s4': '套件合计 16 个工具：SmartAnaSim 7（spectre_pre_check 网表预检＋snp_guide/读取/提取三件＋gen_vsch_import/export 两件＋post_check 按需数据完整性诊断，sNp 读取/提取经 snp_guide 按需激活；另随包 smart-spectre 配置技能与可直跑的 worker/解析/诊断脚本）＋HarnessAMS 9（batch_submit 三模式提交（内置网表预检）、batch_poll 轮询/取回、gen_sweep_report 报告、register_report 挂载已有报告、safe_trash 回收站（含清空）、harnessams_selfcheck 自检、config_automation/run_automation 自动化任务的增改删与触发、local_exec 本地任务行宿主命令（仅自动化通道内可用））。除 sNp 读取/提取外默认全注册；使用引导仅由 HarnessAMS 提供。',
         'guide.s5t': '日常入口速查',
-        'guide.s5': 'HarnessAMS 侧栏「项目总览」— 两个子页：「项目配置与自检」＝项目设置表＋项目自检为主入口：保存到AGENTS.md（项目配置表一键落盘）/ 一键自检 / 列出本机环境（node/python 版本＋绝对路径）/ 全部检查并保存，工作目录经 dsh-ssh 远程目录浏览选取；「自动化」＝自动化任务列表（config_automation 工具增/改/删、run_automation 为 agent 调试触发面；行内「运行」＝手工触发：远程任务在项目 machine_id 上顺序执行命令 .txt、本地任务逐行调工具不套 ssh 壳（本机命令用 local_exec 工具），运行结果显示在「状态」列、点击状态文字弹出详情；行尾「删除」移除任务条目、命令 .txt 保留在共享库；新项目默认带「列出回收站」「清空垃圾桶」两条示例）；「会话」— 当前会话自己的工作区：「仪表盘」报告面板（gen_sweep_report 生成报告即自动登记进本会话，也可浏览添加已有报告；「打开」经系统默认浏览器以本地文件打开——plotly 与数据走本地相对路径可离线渲染；分支会话首见自动复制上一活跃会话的整份配置）、「参数检查」本会话的检查参数编辑（未确认按项目缺省∪内置缺省生效）；交互 shell 用 dsh-ssh 自带的 SSH 终端面板。',
+        'guide.s5': 'HarnessAMS 侧栏「项目总览」— 两个子页：「项目配置与自检」＝项目设置表＋项目自检为主入口：保存到AGENTS.md（项目配置表一键落盘）/ 一键自检 / 列出本机环境（node/python 版本＋绝对路径）/ 全部检查并保存，工作目录经 dsh-ssh 远程目录浏览选取；「自动化」＝自动化任务列表（config_automation 工具增/改/删、run_automation 为 agent 调试触发面；行内「运行」＝手工触发：远程任务在项目 machine_id 上顺序执行命令 .txt、本地任务逐行调工具不套 ssh 壳（本机命令用 local_exec 工具），运行结果显示在「状态」列、展开行的「详情」按钮弹出运行详情；行尾「删除」移除任务条目、命令 .txt 保留在共享库；新项目默认带「列出回收站」「清空垃圾桶」两条示例）；「会话」— 当前会话自己的工作区：「仪表盘」报告面板（gen_sweep_report 生成报告即自动登记进本会话，也可浏览添加已有报告；「打开」经系统默认浏览器以本地文件打开——plotly 与数据走本地相对路径可离线渲染；分支会话首见自动复制上一活跃会话的整份配置）、「参数检查」本会话的检查参数编辑（未确认按项目缺省∪内置缺省生效）；交互 shell 用 dsh-ssh 自带的 SSH 终端面板。',
         'chk.running': '检查中…',
         'chk.colItem': '检查项',
         'chk.colResult': '结果',
@@ -148,7 +148,7 @@ window.__ModuleLoader__.load({
         'auto.stDone': '成功',
         'auto.stFailed': '失败',
         'auto.stAborted': '中止',
-        'auto.stHint': '点击查看运行详情',
+        'auto.detailBtn': '详情',
         'auto.stRunningExt': '其他触发方运行中（如模型 run_automation），结束后可再次运行',
         'auto.relNow': '刚刚',
         'auto.relMin': '{n} 分钟前',
@@ -278,6 +278,8 @@ window.__ModuleLoader__.load({
         'pset.comp.python': 'python',
         'pset.comp.js': 'js（node）',
         'pset.noMachine': '（选择机器）',
+        'pset.machineUnselected': '未选择',
+        'pset.rootUnset': '未设置',
         'pset.saveFailed': '保存失败：{msg}',
         'selfchk.desc': '按当前设置全链路验证机器、连接、环境、权限与计算（RC 理想元件 3×3；仿真器 none 用随包 golden 数据免仿真；核验为逐点误差 ≤1%）',
         'selfchk.run': '一键自检',
@@ -374,7 +376,7 @@ window.__ModuleLoader__.load({
         'guide.s4t': 'Simulation plugin suites',
         'guide.s4': 'The suite registers 16 tools in total: SmartAnaSim 7 (spectre_pre_check netlist pre-check, the snp_guide/read/extract trio, the gen_vsch_import/export pair and the on-demand post_check data-integrity diagnostic — the two sNp read/extract tools activate on demand via snp_guide; the package also ships the smart-spectre configuration skill and directly runnable worker/parser/diagnostic scripts) and HarnessAMS 9 (batch_submit with its three schedulers and the built-in netlist pre-check, batch_poll monitoring/retrieval, gen_sweep_report, register_report for mounting an existing report, safe_trash incl. the empty purge-all, the harnessams_selfcheck self-check, the automation trio config_automation/run_automation/local_exec over the shared command library and task store — local_exec being the local channel\'s host-command tool, automation-internal). All except the sNp read/extract pair are registered by default — guidance is provided by HarnessAMS only.',
         'guide.s5t': 'Where things live',
-        'guide.s5': 'HarnessAMS sidebar “Project overview” — two sub-tabs: “Config & self-check” — the project-settings table plus project self-check as the single entry: save to AGENTS.md (one-click project-config table), one-click self-check, list local environment (node/python versions + absolute paths), check all & save; the working directory is picked through the dsh-ssh remote directory browser; and “Automation” — the automation task list (the config_automation tool is the CRUD face, run_automation the agent/debug trigger; the row\'s Run button is the manual trigger — remote tasks execute the referenced .txt sequentially on the project\'s machine_id, local tasks make one tool call per line with no ssh wrapper (host-side commands via the local_exec tool), the run outcome lands in the status column — click the status text for the details dialog; the row\'s trailing Delete removes the entry and keeps the shared .txt files; a fresh project ships two demos (list project trash / empty project trash)); “Session” — the current session\'s own workspace: “Dashboard”, the report panel (gen_sweep_report registers generated reports into the calling session automatically; existing reports can be browsed in; “Open” launches the report file with the system default browser — plotly and data resolve from relative local paths, offline-capable; a forked session starts from a copy of the previously active session\'s whole config) and “Checks”, the session\'s own check parameters (unconfirmed keys fall back to project defaults ∪ built-in defaults); for an interactive shell use dsh-ssh\'s own SSH terminal panel.',
+        'guide.s5': 'HarnessAMS sidebar “Project overview” — two sub-tabs: “Config & self-check” — the project-settings table plus project self-check as the single entry: save to AGENTS.md (one-click project-config table), one-click self-check, list local environment (node/python versions + absolute paths), check all & save; the working directory is picked through the dsh-ssh remote directory browser; and “Automation” — the automation task list (the config_automation tool is the CRUD face, run_automation the agent/debug trigger; the row\'s Run button is the manual trigger — remote tasks execute the referenced .txt sequentially on the project\'s machine_id, local tasks make one tool call per line with no ssh wrapper (host-side commands via the local_exec tool), the run outcome lands in the status column — the expanded row\'s Details button opens the run details dialog; the row\'s trailing Delete removes the entry and keeps the shared .txt files; a fresh project ships two demos (list project trash / empty project trash)); “Session” — the current session\'s own workspace: “Dashboard”, the report panel (gen_sweep_report registers generated reports into the calling session automatically; existing reports can be browsed in; “Open” launches the report file with the system default browser — plotly and data resolve from relative local paths, offline-capable; a forked session starts from a copy of the previously active session\'s whole config) and “Checks”, the session\'s own check parameters (unconfirmed keys fall back to project defaults ∪ built-in defaults); for an interactive shell use dsh-ssh\'s own SSH terminal panel.',
         'chk.running': 'Running…',
         'chk.colItem': 'Item',
         'chk.colResult': 'Result',
@@ -444,7 +446,7 @@ window.__ModuleLoader__.load({
         'auto.stDone': 'succeeded',
         'auto.stFailed': 'failed',
         'auto.stAborted': 'aborted',
-        'auto.stHint': 'Click for run details',
+        'auto.detailBtn': 'Details',
         'auto.stRunningExt': 'Running from another trigger (e.g. the model\'s run_automation); run again after it settles',
         'auto.relNow': 'just now',
         'auto.relMin': '{n} min ago',
@@ -574,6 +576,8 @@ window.__ModuleLoader__.load({
         'pset.comp.python': 'python',
         'pset.comp.js': 'js (node)',
         'pset.noMachine': '(pick a machine)',
+        'pset.machineUnselected': 'not selected',
+        'pset.rootUnset': 'not set',
         'pset.saveFailed': 'save failed: {msg}',
         'selfchk.desc': 'Walks the full pipeline under the current settings to verify machine, connection, environment, permissions and compute (ideal RC 3×3; simulator "none" replays bundled golden data without simulation; pointwise tolerance 1%).',
         'selfchk.run': 'Run self-check',
@@ -789,10 +793,6 @@ window.__ModuleLoader__.load({
 /* the automation status column's in-flight tone: an activity blue distinct
    from warn (amber) and bad (red); light-dark pair like the three above */
 .hams-run { color: light-dark(#0969da, #4493f8); }
-/* a finished status cell's clickable text: pointer + underline on hover, so
-   the click affordance reads without button chrome */
-.hams-statuslink { cursor: pointer; }
-.hams-statuslink:hover { text-decoration: underline; }
 .hams-faint { opacity: .6; }
 .hams-btn { padding: 3px 12px; font-size: calc(13px + var(--dsh-content-font-delta, 0px)); border-radius: 6px; cursor: pointer;
   border: 1px solid color-mix(in srgb, currentColor 25%, transparent);
@@ -2101,6 +2101,12 @@ window.__ModuleLoader__.load({
           c.options.map(([v, k]) => h('option', { key: v, value: v }, tr(k))))
       }
       const resultCell = (c) => {
+        // An unselected remote node beats every other cell state (dirty
+        // included): nothing on this row is runnable until a host is picked,
+        // and the red mark says so.
+        if (c.kind === 'machine' && !draft.machine_id) {
+          return h('td', { key: c.id, className: 'hams-bad' }, tr('pset.machineUnselected'))
+        }
         const rowDirty = !!settings
           && JSON.stringify(draft[c.id] ?? null) !== JSON.stringify(settings[c.id] ?? null)
         const agg = selfcheckColumnResult(run, c.column)
@@ -2218,6 +2224,18 @@ window.__ModuleLoader__.load({
       const [stopping, setStopping] = useState(false) // a stop request is in flight / awaiting the status flip
       const [promptNote, setPromptNote] = useState(null) // {ok, text} — the copy-progress-prompt button's transient note
       const machines = info?.machines ?? []
+      // Remote-node default (2026-12-01 user ask): once the machine row is
+      // established (remote mode) and the dsh-ssh list is known, a still-unset
+      // machine_id stages the list's first host as the default — one shot per
+      // mount, so a deliberately cleared row keeps its red "not selected".
+      const machineDefaultDone = useRef(false)
+      useEffect(() => {
+        if (machineDefaultDone.current || !draft || !machines.length) return
+        if (draft.run_mode !== 'remote') return
+        machineDefaultDone.current = true
+        if (draft.machine_id) return
+        setDraft((prev) => (prev && !prev.machine_id ? { ...prev, machine_id: machines[0].id } : prev))
+      }, [draft, machines])
       // Last server settings this panel saw: the adoption baseline — a draft
       // key still equal to it was never user-edited, so it follows the server
       const lastServerRef = useRef(projectPath && selfcheckMemory.path === projectPath ? selfcheckMemory.settings : null)
@@ -2485,9 +2503,9 @@ window.__ModuleLoader__.load({
           h('div', { className: 'hams-row', style: { flexWrap: 'nowrap' } },
             h('b', { style: { flexShrink: 0 } }, tr('pset.rootLabel')),
             remote
-              ? h('span', { className: 'hams-dim', title: draft.remote_root || '',
+              ? h('span', { className: draft.remote_root ? 'hams-dim' : 'hams-bad', title: draft.remote_root || '',
                   style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } },
-                txt(draft.remote_root || '—'))
+                txt(draft.remote_root || tr('pset.rootUnset')))
               : h('span', { className: 'hams-dim' }, 'local · ' + tr('pset.dirLocalHint')),
             remote && h('button', { className: 'hams-btn hams-btn-sm', style: { flexShrink: 0 },
               disabled: !machine, title: tr('pset.browseTitle'),
@@ -2761,25 +2779,18 @@ window.__ModuleLoader__.load({
           })
       }
 
-      // One status cell: icon + label per the task's memory status; every
-      // state with a record (running included, 2026-11-29) is a click target
-      // for the detail dialog — only the never-ran empty mark is plain text.
+      // One status cell: icon + label per the task's memory status — plain
+      // text; the run-details entry is the expanded row's standalone button.
       const statusCell = (a) => {
         const st = running[a.key] || a.last_run?.status === 'running'
           ? 'running'
           : (a.last_run?.status ?? null)
-        if (st === 'running') return h('span', {
-          className: 'hams-run hams-statuslink',
-          title: tr('auto.stHint'),
-          onClick: (e) => { e.stopPropagation(); openResult(a) },
-        }, AUTO_STATUS_ICONS.running + ' ' + tr('auto.stRunning'))
+        if (st === 'running') return h('span', { className: 'hams-run' },
+          AUTO_STATUS_ICONS.running + ' ' + tr('auto.stRunning'))
         if (st === 'done' || st === 'failed' || st === 'aborted') {
           const cls = st === 'done' ? 'hams-good' : st === 'aborted' ? 'hams-warn' : 'hams-bad'
-          return h('span', {
-            className: cls + ' hams-statuslink',
-            title: tr('auto.stHint'),
-            onClick: (e) => { e.stopPropagation(); openResult(a) },
-          }, AUTO_STATUS_ICONS[st] + ' ' + tr(st === 'done' ? 'auto.stDone' : st === 'aborted' ? 'auto.stAborted' : 'auto.stFailed'))
+          return h('span', { className: cls },
+            AUTO_STATUS_ICONS[st] + ' ' + tr(st === 'done' ? 'auto.stDone' : st === 'aborted' ? 'auto.stAborted' : 'auto.stFailed'))
         }
         if (st != null) return h('span', { className: 'hams-dim' }, String(st))
         return h('span', { className: 'hams-dim' }, '○ ' + tr('auto.stEmpty'))
@@ -2834,8 +2845,11 @@ window.__ModuleLoader__.load({
                 : { field: c.id, dir: 'asc' })),
               title: tr('auto.sortHint'),
             }, tr(c.labelKey) + (sort.field === c.id ? (sort.dir === 'asc' ? ' ↑' : ' ↓') : ''))),
-            h('th', { style: { width: 'calc(5em + 16px)' } }, tr('auto.colPrompt')),
-            h('th', { style: { width: 'calc(5em + 16px)' } }, tr('auto.colAuto')),
+            // 5em pins the CONTENT box at exactly five full-width chars (the
+            // cell's 16px padding sits outside a content-box width — a +16px
+            // here would let a sixth char onto every header line)
+            h('th', { style: { width: '5em' } }, tr('auto.colPrompt')),
+            h('th', { style: { width: '5em' } }, tr('auto.colAuto')),
             h('th', { style: { width: 'calc(2em + 16px)' } }, ''))),
           h('tbody', null,
             rows.length === 0 && h('tr', null, h('td', { colSpan: 8, className: 'hams-dim' }, tr('auto.empty'))),
@@ -2896,6 +2910,15 @@ window.__ModuleLoader__.load({
                     }, tr('auto.delete')))),
                 expanded === a.key && h('tr', { key: a.key + ':detail' },
                   h('td', { colSpan: 8 },
+                    // the run-details entry (2026-12-01: moved off the status
+                    // text): a standalone button on the detail row, disabled
+                    // until the entry has a run record
+                    h('div', { style: { margin: '0 0 4px' } },
+                      h('button', {
+                        className: 'hams-btn hams-btn-sm',
+                        disabled: !(running[a.key] || a.last_run),
+                        onClick: () => openResult(a),
+                      }, tr('auto.detailBtn'))),
                     h('div', { className: 'hams-dim' }, txt(a.description || tr('auto.noDesc'))),
                     h('div', { className: 'hams-dim', style: { margin: '4px 0 0' } },
                       tr(a.mode === 'local' ? 'auto.modeLocal' : 'auto.modeRemote')),
