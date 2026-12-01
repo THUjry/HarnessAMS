@@ -7,11 +7,14 @@ and psfascii sp of a load-pull run) is extracted to the CSV elsewhere (the
 smart-spectre skill's spectre-grammar.md documents the lphb output -> CSV
 recipe); this script never parses raw simulator files:
 
-  - load-pull iso-value rings: from a polar grid CSV (header row = rho
+  - load-pull iso-value contours: from a polar grid CSV (header row = rho
     values, first column = phi in degrees, cells = the swept scalar, e.g.
-    Pout in dBm). Rings are extracted by per-angle root finding on a
-    bilinear interpolant of the regular grid, sorted by centroid angle into
-    a closed ring, and deviation-checked against the level.
+    Pout in dBm). Contours are marching-squares polylines on the (rho, phi)
+    cells mapped onto the Gamma plane. A grid whose phi columns tile the
+    full circle yields CLOSED rings; a PARTIAL grid (any contiguous phi
+    sector, e.g. one quadrant) yields OPEN arcs that stop at the sector
+    boundary -- nothing wraps around and nothing auto-closes, so a partial
+    sweep draws exactly the sector it measured.
   - S22* conjugate contours (optional, --s22 "re,im"): |S22*| circles in
     the port's own reference impedance (Zref = z0*z(S22)) mapped back onto
     the z0 plane, for the conjugate-match cross-check. The S22 value is an
@@ -29,9 +32,10 @@ Usage:
       [--s22 "re,im"] [--freq Hz] [--db-min -20] [--db-max -10]
       [--db-step 1] [--out smith.json]
 
-The grid CSV must be a REGULAR polar grid (uniform rho and phi steps, phi
-covering the full circle from 0) -- the interpolant assumes it. Levels must
-lie inside the grid's value range or the ring simply comes back empty.
+The grid CSV must be a REGULAR polar grid (uniform rho and phi steps); the
+phi columns may cover the full circle OR any contiguous sector (a partial
+grid's rings are open arcs ending at the sector boundary). Levels must lie
+inside the grid's value range or the contour simply comes back empty.
 """
 import argparse
 import csv
@@ -40,7 +44,9 @@ import math
 import os
 import sys
 
-NPHI_SAMP = 720
+# Grid-topology tolerance: the phi columns count as tiling the full circle
+# when one more uniform step closes the gap back to the first column.
+WRAP_TOL = 1e-9
 # The "max" ring sits just below the peak: at the peak itself the level
 # touches the grid at a single point and the ring degenerates.
 PEAK_RING_OFFSET = 0.05
@@ -53,6 +59,8 @@ def parse_loadpull_csv(csv_path):
     rho = [float(x) for x in rows[0][1:]]
     phi = [float(r[0]) for r in rows[1:]]
     V = [[float(v) for v in r[1:]] for r in rows[1:]]
+    if len(rho) < 2 or len(phi) < 2:
+        raise SystemExit(f"{csv_path}: need at least 2 rho and 2 phi values")
     return rho, phi, V
 
 
@@ -64,77 +72,125 @@ def gamma_of(z):
     return (z - 1) / (z + 1)
 
 
-def ring_at(T, rho, phi, V):
-    """One closed iso-value ring as a sorted [(rho, phi_deg), ...] list."""
+def wrap_columns(phi, V):
+    """Topological wrap for FULL-circle grids only: an exclusive layout
+    (0..330) gains one wrap column so the last cell connects back to the
+    first and contours close; an inclusive layout (0..360, last column =
+    first ray) is already connected and passes through. A partial sector
+    (any contiguous phi range short of the full circle) gains nothing --
+    its contours stay OPEN arcs ending at the sector boundary."""
+    dP = phi[1] - phi[0]
+    if abs(phi[-1] - (phi[0] + 360.0)) < WRAP_TOL:
+        return phi, V
+    if abs(phi[-1] + dP - (phi[0] + 360.0)) < WRAP_TOL:
+        return phi + [phi[0] + 360.0], V + [V[0]]
+    return phi, V
+
+
+def gamma_xy(r, pv):
+    a = math.radians(pv)
+    return (r * math.cos(a), r * math.sin(a))
+
+
+def marching_segments(rho, phi, V, T):
+    """Iso-level segments via marching squares on the (rho, phi) cells: each
+    cell's four corners (Gamma-plane coordinates) are checked for level
+    crossings on their edges, linearly interpolated on the crossing edge.
+    Adjacent cells share edges and interpolate on the same corner pair, so
+    segment endpoints coincide exactly and chain losslessly."""
+    segs = []
     nphi, nrho = len(phi), len(rho)
-    dR, dP = rho[1] - rho[0], phi[1] - phi[0]
-
-    def bilin(rv, pv):
-        pv %= 360.0
-        i = max(0, min(int((pv - phi[0]) / dP), nphi - 2))
-        j = max(0, min(int((rv - rho[0]) / dR), nrho - 2))
-        fx = (rv - rho[j]) / dR
-        fy = (pv - phi[i]) / dP
-        return ((1 - fy) * ((1 - fx) * V[i][j] + fx * V[i][j + 1]) +
-                fy * ((1 - fx) * V[i + 1][j] + fx * V[i + 1][j + 1]))
-
-    pts = []
-    for k in range(NPHI_SAMP):
-        pv = 360.0 * k / NPHI_SAMP
-        vals = [bilin(rv, pv) for rv in rho]
-        for jn in range(nrho - 1):
-            v1, v2 = vals[jn], vals[jn + 1]
-            if (v1 - T) * (v2 - T) <= 0 and v1 != v2:
-                t = (T - v1) / (v2 - v1)
-                if 0 <= t <= 1:
-                    pts.append((rho[jn] + t * dR, pv))
-    if not pts:
-        return None
-    gx = [r * math.cos(math.radians(pv)) for r, pv in pts]
-    gy = [r * math.sin(math.radians(pv)) for r, pv in pts]
-    cx, cy = sum(gx) / len(gx), sum(gy) / len(gy)
-
-    def ang(pt):
-        r, pv = pt
-        return math.atan2(r * math.sin(math.radians(pv)) - cy,
-                          r * math.cos(math.radians(pv)) - cx)
-
-    pts_sorted = sorted(pts, key=ang)
-    pts_sorted.append(pts_sorted[0])  # close the ring
-    dev = max(abs(bilin(r, pv) - T) for r, pv in pts_sorted)
-    return pts_sorted, dev
+    for i in range(nphi - 1):
+        for j in range(nrho - 1):
+            corners = ((j, i), (j + 1, i), (j + 1, i + 1), (j, i + 1))
+            vals = [V[ci][cj] for cj, ci in corners]
+            pts = []
+            for k in range(4):
+                (cj, ci), (dj, di) = corners[k], corners[(k + 1) % 4]
+                va, vb = vals[k], vals[(k + 1) % 4]
+                if (va - T) * (vb - T) < 0.0:
+                    t = (T - va) / (vb - va)
+                    x1, y1 = gamma_xy(rho[cj], phi[ci])
+                    x2, y2 = gamma_xy(rho[dj], phi[di])
+                    pts.append((x1 + t * (x2 - x1), y1 + t * (y2 - y1)))
+            for k in range(0, len(pts) - 1, 2):
+                segs.append((pts[k], pts[k + 1]))
+    return segs
 
 
-def loadpull_series(csv_path, levels, value_name, unit, z0):
-    """Rings + peak marker + points_hint rows for one load-pull CSV."""
-    rho, phi, V = parse_loadpull_csv(csv_path)
-    nphi, nrho = len(phi), len(rho)
-    vmax = max(V[i][j] for i in range(nphi) for j in range(nrho))
-    ipk, jpk = max((V[i][j], i, j) for i in range(nphi) for j in range(nrho))[1:]
+def chain_segments(segs, tol=1e-9):
+    """Join segments sharing endpoints into polylines. A contour that loops
+    fully ends with its first point repeated (closed); a partial-grid arc
+    simply runs out of segments (open)."""
+
+    def near(p, q):
+        return math.hypot(p[0] - q[0], p[1] - q[1]) < tol
+
+    pool = list(segs)
+    lines = []
+    while pool:
+        a, b = pool.pop()
+        line = [a, b]
+        grown = True
+        while grown:
+            grown = False
+            for idx, (c, d) in enumerate(pool):
+                if near(line[-1], c):
+                    line.append(d)
+                elif near(line[-1], d):
+                    line.append(c)
+                elif near(line[0], c):
+                    line.insert(0, d)
+                elif near(line[0], d):
+                    line.insert(0, c)
+                else:
+                    continue
+                pool.pop(idx)
+                grown = True
+                break
+        lines.append(line)
+    return lines
+
+
+def contour_polylines(rho, phi, V, T):
+    """All polylines of one iso level (longest first). One level may yield
+    several disconnected arcs on a partial grid."""
+    polys = [p for p in chain_segments(marching_segments(rho, phi, V, T))
+             if len(p) >= 2]
+    polys.sort(key=len, reverse=True)
+    return polys
+
+
+def polyline_closed(p):
+    return len(p) >= 3 and math.hypot(p[0][0] - p[-1][0], p[0][1] - p[-1][1]) < 1e-9
+
+
+def loadpull_series(rho, phi, V, levels, value_name, unit, z0):
+    """Contour series + peak marker + points_hint rows for one grid."""
+    vmax = max(V[i][j] for i in range(len(phi)) for j in range(len(rho)))
+    ipk, jpk = max((V[i][j], i, j) for i in range(len(phi)) for j in range(len(rho)))[1:]
+    wphi, wV = wrap_columns(phi, V)
     series, hints = [], []
-    for m, T in enumerate(levels):
-        res = ring_at(T, rho, phi, V)
-        if res is None:
+    for T in levels:
+        polys = contour_polylines(rho, wphi, wV, T)
+        if not polys:
             continue
-        pts, dev = res
-        if dev > 0.1:
-            print(f"warning: ring {value_name} = {T:.3f} {unit} deviates {dev:.4f} "
-                  f"(grid too coarse?)", file=sys.stderr)
-        zre, zim = [], []
-        for r, pv in pts:
-            g = complex(r * math.cos(math.radians(pv)),
-                        r * math.sin(math.radians(pv)))
-            z = z_of(g)
-            zre.append(round(z.real, 4))
-            zim.append(round(z.imag, 4))
-        label = (f"{value_name} = {T:.2f} {unit}")
-        series.append({"label": label, "zre": zre, "zim": zim})
-        hints.append({
-            "index": len(hints),
-            "label": label,
-            "params": {"level": round(T, 4)},
-            "metrics": {"ring_dev": round(dev, 4)},
-        })
+        for arc, poly in enumerate(polys):
+            label = f"{value_name} = {T:.2f} {unit}"
+            if len(polys) > 1:
+                label += f" #{arc + 1}"
+            zre, zim = [], []
+            for (x, y) in poly:
+                z = z_of(complex(x, y))
+                zre.append(round(z.real, 4))
+                zim.append(round(z.imag, 4))
+            series.append({"label": label, "zre": zre, "zim": zim})
+            hints.append({
+                "index": len(hints),
+                "label": label,
+                "params": {"level": round(T, 4)},
+                "metrics": {"pts": len(poly), "closed": 1 if polyline_closed(poly) else 0},
+            })
     gpk = complex(rho[jpk] * math.cos(math.radians(phi[ipk])),
                   rho[jpk] * math.sin(math.radians(phi[ipk])))
     zpk = z_of(gpk)
@@ -195,7 +251,8 @@ def s22_series(s22, freq, db_min, db_max, db_step, z0):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--loadpull", required=True,
-                    help="polar grid CSV: header = rho values, first column = phi (deg), cells = value")
+                    help="polar grid CSV: header = rho values, first column = phi (deg), cells = value "
+                         "(full circle or any contiguous phi sector)")
     ap.add_argument("--levels", default=None,
                     help="comma-separated ring levels (default: --n rings every --step from the max)")
     ap.add_argument("--step", type=float, default=0.5, help="ring spacing for auto levels")
@@ -225,7 +282,7 @@ def main():
 
     series, markers, hints = [], [], []
     lp_series, lp_markers, lp_hints, lp_max = loadpull_series(
-        args.loadpull, levels, args.value_name, args.unit, args.z0)
+        rho, phi, V, levels, args.value_name, args.unit, args.z0)
     series += lp_series
     markers += lp_markers
     hints += lp_hints

@@ -270,6 +270,85 @@ test('skills: gen_smith_series smoke — a linear-field polar grid yields exact 
   }
 })
 
+test('skills: gen_smith_series partial grid — a phi sector yields OPEN arcs, full-circle layouts close', () => {
+  const gen = path.join(import.meta.dirname, '..', 'src', 'skills',
+    'smith-chart', 'scripts', 'gen_smith_series.py')
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hams-smithsec-'))
+  try {
+    // V = 19 - 20*rho (linear in rho): a level maps to the exact circle
+    // rho = 0.45 + (10 - V)/20 regardless of phi coverage
+    const rho = [0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8]
+    const gridCsv = (phis) => {
+      const rows = ['phi,' + rho.join(',')]
+      for (const p of phis) rows.push(p + ',' + rho.map((r) => (19 - 20 * r).toFixed(2)).join(','))
+      return rows.join('\n') + '\n'
+    }
+    const run = (csv, out) => spawnSync('python', ['-B', gen, '--loadpull', csv,
+      '--levels', '12.9,10.9,8.9', '--out', out], { encoding: 'utf8' })
+    const gammaOf = (zre, zim) => {
+      const numRe = zre - 1, numIm = zim, denRe = zre + 1, denIm = zim
+      const den = denRe * denRe + denIm * denIm
+      return [(numRe * denRe + numIm * denIm) / den, (numIm * denRe - numRe * denIm) / den]
+    }
+    const expectRho = [0.305, 0.405, 0.505]
+
+    // a 2nd-quadrant sector: contours are OPEN arcs that stop exactly at the
+    // sector boundary rays (90 and 180 deg) -- no wrap-around, no auto-close,
+    // no error
+    const secCsv = path.join(dir, 'sector.csv')
+    fs.writeFileSync(secCsv, gridCsv([90, 105, 120, 135, 150, 165, 180]))
+    const secOut = path.join(dir, 'sector.json')
+    const r1 = run(secCsv, secOut)
+    assert.equal(r1.status, 0, `sector run failed:\n${r1.stdout}\n${r1.stderr}`)
+    const sec = JSON.parse(fs.readFileSync(secOut, 'utf8'))
+    assert.equal(sec.smith.series.length, 3)
+    sec.smith.series.forEach((s, i) => {
+      const open = s.zre[0] !== s.zre[s.zre.length - 1] || s.zim[0] !== s.zim[s.zim.length - 1]
+      assert.ok(open, 'a sector arc must NOT auto-close')
+      const devs = s.zre.map((zre, k) => {
+        const [gRe, gIm] = gammaOf(zre, s.zim[k])
+        return Math.abs(Math.hypot(gRe, gIm) - expectRho[i])
+      })
+      assert.ok(Math.max(...devs) < 1e-3, `arc ${i} deviates from rho ${expectRho[i]}`)
+      const ang = (k) => {
+        const [gRe, gIm] = gammaOf(s.zre[k], s.zim[k])
+        return Math.atan2(gIm, gRe) * 180 / Math.PI
+      }
+      // the arc ends on the sector boundary rays (the 4-decimal z rounding
+      // wobbles the angle slightly)
+      for (const a of [ang(0), ang(s.zre.length - 1)]) {
+        assert.ok(Math.min(Math.abs(a - 90), Math.abs(a - 180)) < 0.01,
+          `arc end must sit on a boundary ray, got ${a}`)
+      }
+    })
+    assert.deepEqual(sec.points_hint.map((h) => h.metrics.closed), [0, 0, 0])
+    assert.equal(sec.smith.markers[0].symbol, 'star')
+
+    // full-circle layouts still close: exclusive (30..360, wrap column added)
+    // and inclusive (0..360, last column = first ray)
+    for (const [name, phis] of [['excl', [30, 60, 90, 120, 150, 180, 210, 240, 270, 300, 330, 360]],
+      ['incl', [0, 30, 60, 90, 120, 150, 180, 210, 240, 270, 300, 330, 360]]]) {
+      const csv = path.join(dir, name + '.csv')
+      fs.writeFileSync(csv, gridCsv(phis))
+      const out = path.join(dir, name + '.json')
+      const r = run(csv, out)
+      assert.equal(r.status, 0, `${name} run failed:\n${r.stdout}\n${r.stderr}`)
+      const d = JSON.parse(fs.readFileSync(out, 'utf8'))
+      d.smith.series.forEach((s, i) => {
+        assert.equal(s.zre[0], s.zre[s.zre.length - 1], `${name} ring must close`)
+        const devs = s.zre.map((zre, k) => {
+          const [gRe, gIm] = gammaOf(zre, s.zim[k])
+          return Math.abs(Math.hypot(gRe, gIm) - expectRho[i])
+        })
+        assert.ok(Math.max(...devs) < 1e-3, `${name} ring ${i} deviates`)
+      })
+      assert.deepEqual(d.points_hint.map((h) => h.metrics.closed), [1, 1, 1])
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test('skills: gen_cascade_report smoke — synthetic 2-bit cascade in both input modes', () => {
   const gen = path.join(import.meta.dirname, '..', 'src', 'skills',
     'dca-cascade-analysis', 'scripts', 'gen_cascade_report.py')
