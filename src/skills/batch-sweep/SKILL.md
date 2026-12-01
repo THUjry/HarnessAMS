@@ -29,7 +29,11 @@ All three schedulers submit the SAME run directory + worker; they differ in wher
 | Mode | Selection | in-cluster | out-of-cluster |
 |---|---|---|---|
 | local | `batch_submit(scheduler="local")` | this host, background — poll with `batch_poll` | unavailable (rejected) |
-| ssh | `batch_submit(scheduler="ssh")` | another node over ssh, foreground (600 s cap) — small batches only | the ssh node, foreground (600 s cap) — small batches only |
+| ssh | `batch_submit(scheduler="ssh")` | another node over ssh: staging is a local copy, only the detached launch crosses ssh | the ssh node itself, detached launch (a second hop goes through the dsh-ssh proxy config) |
+
+The ssh mode launches the worker as a DETACHED background process: the guarded block (`flock` + replay markers + worker + done marker) runs as one `nohup sh -c` with stdout/stderr in the run directory's `ssh_worker.log`, so it survives the ssh channel closing; the submit waits ~20 s for the worker's own `.worker_started` marker before returning `running`. There is NO per-run ssh deadline — the exec budget is launch-scale and the worker's own global budget is the only run deadline. Pressing the session stop settles the submit call at once but deliberately leaves the launched worker running: re-verify with the ABORT recipe in Monitor below, then re-submit (markers + flock make it idempotent; `overwrite: true` clears stale replay markers for a rerun).
+
+**One sweep layer per simulation.** Every spectre simulation carries exactly ONE sweep layer — never nest sweep layers inside one deck. A multi-dimensional study decomposes into several single-layer runs merged in data (e.g. a 2-D port-impedance sweep plus one `sweeppss` per point).
 | lsf | `batch_submit(scheduler="lsf")` — default | bsub on this host, bjobs polled locally | the cluster's queue through the ssh node |
 
 `remote_root`, `machine_id` and the toolchain pins resolve from the project config when omitted — the normal case. The pins are the project's absolute paths on the cluster side: `remote_python` (the interpreter that runs the worker) and `remote_spectre_cmd` (the spectre executable the bundled worker drives); a green self-check measures and pins them automatically, and the `cluster-setup` skill is the verification/override face when the automation cannot decide. Pass `machine_id` (a configured dsh-ssh host, any of them works as the target) only to spread a sweep across nodes; pass `remote_root` only as a one-off override.
@@ -44,11 +48,47 @@ Local and remote run directories follow `<base>/Sim<N>_<YYYYMMDD>_batch<M>/`. `b
 
 1. **Prepare** — create the run directory with `template*.scs` + `sweep_config.json` (the authoring rules live in the `smart-spectre` / dca-cell-design skills — load them). Projects that prefer scripted assembly may keep a `gen_*.py` and run it directly — the optional legacy path (see smart-spectre).
 2. **Submit** — `batch_submit {run_dir, worker: "spectre/spectre_sweep_worker.py", worker_args: ["--config", "sweep_config.json", "--max-parallel", "8"], scheduler: "local"|"ssh"|"lsf", lsf_node?: "node2"}`. Out-of-cluster submits upload the run directory plus the whole worker scripts tree over ssh; in-cluster the staging is a local copy on the shared filesystem. Both write `.batch_job.json` in the local run directory (local submits write the same file after spawning the worker on this host). `sim_scripts_dir` set to an existing directory replaces the worker scripts root (custom or test worker tree). `overwrite: true` replaces a batch that already ran in the target directory (stale replay markers are cleared first — without it a finished dir short-circuits to its old result).
-3. **Monitor** — `batch_poll {run_dir, wait_sec}`: bjobs state plus the batch's own progress; `wait_sec` (≤600) holds the call and re-polls ~every 5 s until the batch settles. For `scheduler="local"` the frame comes from the run directory itself and knows whether the worker is still alive: one that died reads `failed` with its stderr tail in `errlog_tail` — fix the cause and resubmit, do not keep polling. **Timing trap:** judge completion by the per-point meta count (the poll's `completed` counts exactly those), not by the progress file alone — it may lag or be mid-write right after the run ends. The result carries a per-point digest (`points[]`: index / status / params) and, on a terminal state, auto-fetches the light result files into the run directory. Raw psf/sp data stays remote by design.
+3. **Monitor** — `batch_poll {run_dir, wait_sec}`: bjobs state plus the batch's own progress; `wait_sec` (≤600) holds the call and re-polls ~every 5 s until the batch settles. For `scheduler="local"` the frame comes from the run directory itself and knows whether the worker is still alive: one that died reads `failed` with its stderr tail in `errlog_tail` — fix the cause and resubmit, do not keep polling. **Timing trap:** judge completion by the per-point meta count (the poll's `completed` counts exactly those), not by the progress file alone — it may lag or be mid-write right after the run ends. The result carries a per-point digest (`points[]`: index / status / params) and, on a terminal state, auto-fetches the light result files into the run directory. Raw psf/sp data stays remote by design. Between `batch_poll` calls step the wait back 10 s -> 20 s -> 40 s (never blind-sleep past a poll); the completed count gives an ETA (elapsed / completed * total), and the session card refreshes itself every 5 s while the call is in flight. After an abort or an uncertain stop, re-verify ON the remote side before deciding: `ssh_exec` to check which markers exist (`sweep_progress.json` still updating, `.worker_started` present, `.hams_ssh_done` present), tail `errlog.txt`, then resubmit (`overwrite: true` reruns a finished dir) or keep waiting.
 4. **Analyze — REMOTE by default** — run the parsing/metrics ON the host that holds the data and pull back only compact results (the put/exec/get triple) into `<project>/SimResults/`: `ssh_exec` the staged analyzers (or your own self-contained script) over the remote batch dir, then `ssh_download` the compact JSON. For local runs (or a debug copy) the same parser runs directly with python — the smart-spectre skill documents the CLI. For S-parameter matrix CSV dumps and passive-device extraction call `snp_guide` first, then `snp_read` / `snp_extract`.
 5. **Report** — `gen_sweep_report {spec: <path>}` is a pure renderer: YOU process the data (dB conversion, multi-batch aggregation) and write a small spec JSON into `<project>/SimResults/`, then call it — the report lands at `<project>/<out>` and registers into the calling session's dashboard. Pass `register: false` to render without attaching; `register_report {report_path: <file>}` then attaches any local HTML (external pages included) into the calling session's dashboard.
 
 Local runs replace steps 2–3 with `scheduler="local"` + one `batch_poll {run_dir, wait_sec: 600}`; steps 4–5 are identical (analyze locally — the run directory already holds everything — then the same spec flow).
+
+## The report spec, worked
+
+`gen_sweep_report` draws only; you compute. A spec is `{project_dir?, title?, conclusions?, out?, meta?, rounds:[...]}` — `out` is a bare `.html` filename (the data JS lands in `SimResults/<name>/`), `meta` is a plain string, `conclusions` renders above the rounds. Each round: `{id, title?, points, curves?, smith?, aux?, note?}`; points/curves/smith/aux may be inline or one `{"$file": "SimResults/curves.json"}` reference resolved against the project root (big arrays belong in files). A round showing every fragment:
+
+```json
+{
+  "id": "Sim0_20261201_batch1",
+  "title": "IV curves across Vgs bias",
+  "points": [
+    {"index": 0, "label": "Vgs = 0.9 V", "params": {"vgs": 0.9}, "metrics": {"gm_max": 5.1e-4}},
+    {"index": 1, "label": "Vgs = 1.0 V", "params": {"vgs": 1.0}, "metrics": {"gm_max": 9.9e-4}}
+  ],
+  "curves": {
+    "x_signal": "vds",
+    "signals": [{"name": "id"}, {"name": "gm"}],
+    "points": [
+      {"index": 0, "x": [0.0, 0.6, 1.2], "y": {"id": [2e-5, 4.1e-4, 4.8e-4], "gm": [1e-4, 5.1e-4, 2.2e-4]}},
+      {"index": 1, "x": [0.0, 0.6, 1.2], "y": {"id": [3e-5, 8.2e-4, 9.9e-4], "gm": [1.5e-4, 9.9e-4, 3.1e-4]}}
+    ],
+    "markers": [{"label": "peak gm @ Vgs=1.0", "signal": "gm", "x": 0.6, "y": 9.9e-4, "symbol": "star"}]
+  },
+  "smith": {
+    "title": "S22* conjugate match (50 Ohm)",
+    "series": [{"index": 0, "label": "Vgs = 1.0 V", "zre": [0.12, 0.4], "zim": [-0.34, 0.2], "dash": "dot"}],
+    "markers": [{"label": "conjugate center", "zre": 0.14, "zim": 0.54, "symbol": "star", "color": "red", "size": 14}]
+  },
+  "aux": [
+    {"title": "gm_max trend (standalone)", "kind": "curve", "x_label": "Vgs (V)", "y_label": "gm_max (S)",
+     "series": [{"label": "gm_max", "x": [0.9, 1.0], "y": [5.1e-4, 9.9e-4]}]},
+    {"title": "load rings", "kind": "smith", "series": [{"label": "Pout = 12.4 dBm", "zre": [0.17, 0.45], "zim": [0.45, 0.17], "dash": "dot"}]}
+  ]
+}
+```
+
+Contract notes: every curve chart of a round plots the SAME `x_signal` — `curves.points` is one `{index, x:[], y:{signal:[]}}` entry per design point, keyed into the table by `index`; a `signals` entry may set `dB: true` for a dB-scaled trace. `smith` series are z-plane arrays (`z = (1+G)/(1-G)`, 50 Ohm default), one series = one design point, markers single z points; the smith-chart skill computes that fragment. `aux` fragments are STANDALONE charts below the points table, never cross-linked (curve kind: free x/y plus x/y markers; smith kind: z-plane series plus z markers). Marker `symbol` takes any plotly symbol name plus the `-open`/`-dot` suffixes (unknown names are rejected up front); a marker `signal` scopes one curve chart (omitted = every chart of the round). Ctrl/Cmd-click multi-selects rows/charts for the cross-highlight. Write the spec into `<project>/SimResults/` and call `gen_sweep_report {spec: ...}`; PNG export rides the session's Report figures option.
 
 ## LSF / cluster gotchas
 

@@ -35,9 +35,11 @@ chapter), and the plain-python psfascii parsing helpers in its
 
 - A load-pull polar grid CSV: header row = rho values (|Gamma|), first
   column = phi in degrees, cells = the swept scalar (e.g. Pout in dBm). It
-  must be a REGULAR grid (uniform rho and phi steps, phi covering the full
-  circle from 0) because the script's bilinear interpolant assumes it. The
-  bundled `example/loadpull_example.csv` shows the exact shape.
+  must be a REGULAR grid (uniform rho and phi steps, no missing rows or
+  columns); the phi axis may cover the full circle from 0 or any contiguous
+  sector - sector grids yield open arcs ending at the sector boundary,
+  full-circle grids close naturally. The bundled
+  `example/loadpull_example.csv` shows the exact shape.
 - Optional: the S22 complex value at the reference frequency for the
   conjugate-match contours (`--s22 "re,im"`, a processed value from the same
   run's sp analysis, the snp tools, or the extraction step). S-parameters do
@@ -87,7 +89,7 @@ A smith round of the spec looks like:
   "id": "LP_pin10", "title": "Load-pull pin=10 dBm",
   "points": [
     {"index": 0, "label": "Pout = 12.45 dBm",
-     "params": {"level": 12.45}, "metrics": {"ring_dev": 0.0001}}
+     "params": {"level": 12.45}, "metrics": {"pts": 13, "closed": 1}}
   ],
   "smith": {
     "title": "Load-pull contours (50 Ohm)",
@@ -106,8 +108,10 @@ A smith round of the spec looks like:
 - One series = one design point: `series.index` keys into the points table,
   so clicking a table row or legend entry highlights that ring exactly like
   a curve trace. Copy the `points_hint` rows as the `points` array.
-- Markers are annotations (star/cross symbols): they never dim and clicks
-  on them are ignored.
+- Markers are annotations (any plotly symbol name: circle, square,
+  diamond, triangle-*, star, hexagram, asterisk, cross, and the
+  `-open`/`-dot` suffixed variants): they never dim and clicks on them
+  are ignored.
 - A round may carry `curves` AND `smith` together: the report draws the
   curve charts and the Smith chart in the same HTML with one shared
   cross-highlight (e.g. curves = S-parameter sweeps per bias point, smith =
@@ -121,7 +125,8 @@ A smith round of the spec looks like:
   z0 = 50 Ohm by default. The script rounds z to 4 decimals.
 - The Smith chart plots the z plane (scattersmith real/imag pairs);
   constant-Gamma circles map to circles and arcs through that
-  transformation, which is why the rings stay closed curves.
+  transformation. A full-circle grid's rings close naturally; a sector
+  grid's rings are open arcs that end at the sector boundary rays.
 
 ## Pitfalls
 
@@ -129,9 +134,8 @@ A smith round of the spec looks like:
   yields no ring and the script skips it.
 - The peak ring sits 0.05 below the grid max on purpose: a ring exactly at
   the max degenerates to a single grid point.
-- Ring deviation is checked against 0.1 (in the swept scalar's unit); a
-  stderr warning means the grid is too coarse for that level.
-- The CSV must be a regular full-circle polar grid; missing phi rows break
-  the interpolant's wrap-around silently.
+- The CSV must be a complete rectangular grid (every rho x phi cell
+  present); the phi axis may cover the full circle or any contiguous
+  sector.
 - Script labels and JSON output are pure ASCII by design (the repo content
   rule); keep custom labels ASCII too.
