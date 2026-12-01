@@ -368,40 +368,25 @@ export function genReportTools(ctx) {
     {
       name: 'gen_sweep_report',
       description: 'Render the sweep-result HTML report from a model-written spec JSON and register it into the '
-        + 'CALLING session\'s HarnessAMS dashboard. This tool ONLY draws: raw-data processing (psf parsing, metric '
-        + 'extraction, dB conversion, batch aggregation) is yours — run it remotely by default and pull back only '
-        + 'compact results. Spec: {project_dir?, title?, conclusions?, out?, meta?, rounds:[{id, title?, points, '
-        + 'curves?, note?}]}; points/curves are inline arrays or {"$file": path} references resolved against the '
-        + 'output root (write big curve arrays to files, keep the spec small); each point is {index?, label?, '
-        + 'params:{}, metrics:{}, status?}; curves is {x_signal, signals:[{name, dB?}], points:[{index, label?, '
-        + 'x:[], y:{}}]}; rounds may also carry smith: {title?, z0?, series:[{index?, label?, zre:[], zim:[], '
-        + 'dash?}], markers?:[{label?, zre, zim, symbol?, color?}]} (z plane = normalized impedance, z=(1+G)/(1-G); '
-        + 'big zre/zim arrays belong in a $file too) — a 50-Ohm Smith chart where one series trace = one design '
-        + 'point, cross-highlighting with the table like curves, markers (star/cross) plotting as fixed symbols. '
-        + 'rounds may also carry aux: [{title?, kind?: "curve"|"smith", x_label?, y_label?, z0?, series, markers?}] — '
-        + 'STANDALONE charts rendered BELOW the table, never cross-linked (a plotly legend toggles their traces; '
-        + 'a curve series is free-form {label?, x:[], y:[], dash?}, a smith series {label?, zre:[], zim:[], dash?}). '
-        + 'Pitfalls: "out" is the LITERAL report filename — bare, ends with .html, no directories '
-        + '(write "MyReport.html", not "MyReport"; the report lands at <design>/<out>, its data JS in '
-        + 'SimResults/<out minus .html>/); "meta" must be a plain string (any other type is silently dropped). '
-        + 'project_dir defaults to the spec location\'s parent when the spec sits in '
-        + '<project>/SimResults/. Outputs: report at <project>/<out>, its data JS in SimResults/<report name>/ '
-        + '(reports are isolated — give every distinct report its own "out" name; the same name overwrites); '
-        + 'chart PNGs into Figs/ ONLY when the calling session\'s "Report figures" option is on (HarnessAMS session '
-        + 'panel, default off — disk; headless render, skipped with a visible reason when unavailable); conclusions rendered '
-        + 'as a text card (paragraphs, **bold**, `code`, "- " lists). Chart kinds: curve charts (one trace per '
-        + 'parameter combination) and the optional per-round Smith chart — a round may carry curves AND smith '
-        + 'together in one report — scalar metrics render in the table, not as charts; the in-report batch '
-        + 'dropdown lists rounds newest-first; charts and table cross-highlight, and Ctrl/Cmd-click on a curve, '
-        + 'legend entry or table row ADDS it to the selection. Page sections run main chart area (linked; every '
-        + 'curve chart of a round plots the SAME x signal — one shared x axis, keep each round on a single '
-        + 'x_signal) -> the points table -> auxiliary charts (standalone). Registration into the calling '
-        + 'session\'s dashboard is on by default — pass register: false to render without registering and '
-        + 'attach the file later with register_report (which also takes HTML this tool did not generate).',
+        + 'CALLING session\'s dashboard. This tool ONLY draws — you process the raw data and pass compact '
+        + 'results. Spec: {project_dir?, title?, conclusions?, out?, meta?, rounds:[{id, title?, points, '
+        + 'curves?, smith?, aux?, note?}]}; points/curves/smith are inline arrays or {"$file": path} '
+        + 'references (big arrays belong in files). points: [{index?, label?, params:{}, metrics:{}, '
+        + 'status?}] (scalar metrics render in the table). curves: {x_signal, signals:[{name, dB?}], '
+        + 'points:[{index, label?, x:[], y:{}}]} — every curve chart of a round plots the SAME x_signal. '
+        + 'smith: {title?, z0?, series:[{index?, label?, zre:[], zim:[], dash?}], markers?:[{label?, '
+        + 'zre, zim, symbol?, color?}]} — z plane (z=(1+G)/(1-G), 50 Ohm default), one series = one '
+        + 'design point; worked flow: the smith-chart skill. aux: [{title?, kind?: "curve"|"smith", '
+        + 'x_label?, y_label?, z0?, series, markers?}] — standalone charts below the table, never '
+        + 'cross-linked (curve series {label?, x:[], y:[], dash?}; smith series {label?, zre:[], '
+        + 'zim:[], dash?}). Pitfalls: "out" is a bare .html filename (no directories; same name '
+        + 'overwrites; the data JS lands in SimResults/<name>/); "meta" must be a plain string. '
+        + 'Ctrl/Cmd-click adds to the cross-highlight selection; PNG export into Figs/ only with the '
+        + 'session\'s "Report figures" option. project_dir defaults to the spec\'s parent.',
       parameters: {
-        spec: { type: 'string', required: true, description: 'Path to the report spec JSON (see description for the schema)' },
-        project: { type: 'string', description: 'Optional explicit workspace path (default: the calling session\'s workspace)' },
-        register: { type: 'boolean', description: 'Set false to render WITHOUT registering into the calling session\'s dashboard (attach it later with register_report, e.g. from a different session context)' },
+        spec: { type: 'string', required: true, description: 'Report spec JSON path (schema in the description)' },
+        project: { type: 'string', description: 'Workspace override (default: calling session)' },
+        register: { type: 'boolean', description: 'Render without registering (attach later via register_report)' },
       },
       async execute(args, exec) {
         const specFile = resolveDir(args.spec)
@@ -529,21 +514,18 @@ export function genReportTools(ctx) {
     {
       name: 'register_report',
       description: 'Register an EXISTING local HTML report file into the CALLING session\'s HarnessAMS '
-        + 'dashboard. Use it for reports gen_sweep_report did NOT generate (hand-written or third-party '
-        + 'HTML), or to attach a report later after generating it with register: false. Everything else '
-        + 'is filled from the caller: the session entry key (a delegated subagent resolves to its '
-        + 'topmost user-visible ancestor, src/subagent.js D-003), the store location (the calling '
-        + 'session\'s project, or an explicit project argument), and any missing entry fields (id, '
-        + 'added_at, and the display name defaulting to the file\'s basename — pass name to override). '
-        + 'Pitfalls: report_path must name an existing regular file ending in .html/.htm (absolute, or '
-        + 'relative to the current working directory); registering the same path twice reuses the '
-        + 'entry (idempotent); a session holds at most 32 reports; files not produced by '
-        + 'gen_sweep_report get no plotly routing — their <script src> tags load exactly what they '
-        + 'name (offline viewing needs a self-contained file or its own local script copy).',
+        + 'dashboard — for reports gen_sweep_report did NOT generate (hand-written or third-party HTML), '
+        + 'or to attach a report later after register: false. Entry fields resolve from the caller: the '
+        + 'session key (a delegated subagent resolves to its topmost user-visible ancestor), the store '
+        + 'location (the calling session\'s project, or an explicit project argument), and the display '
+        + 'name (defaults to the file\'s basename). Pitfalls: report_path must be an existing .html/.htm '
+        + 'file (absolute or cwd-relative); registering the same path twice reuses the entry; a session '
+        + 'holds at most 32 reports; foreign files get no plotly routing — their own <script src> tags '
+        + 'must work offline.',
       parameters: {
-        report_path: { type: 'string', required: true, description: 'Path to the report HTML file (absolute, or relative to the current working directory)' },
-        name: { type: 'string', description: 'Optional display name in the dashboard list (default: the file\'s basename)' },
-        project: { type: 'string', description: 'Optional explicit workspace path (default: the calling session\'s workspace)' },
+        report_path: { type: 'string', required: true, description: 'Existing report HTML file (absolute or cwd-relative)' },
+        name: { type: 'string', description: 'Display name override (default: the basename)' },
+        project: { type: 'string', description: 'Workspace path override (default: the calling session)' },
       },
       async execute(args, exec) {
         if (typeof args.report_path !== 'string' || !args.report_path.trim()) {

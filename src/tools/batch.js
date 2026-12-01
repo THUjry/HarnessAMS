@@ -294,71 +294,34 @@ export function batchTools(ctx) {
   return [
     {
       name: 'batch_submit',
-      description: 'Submit a batch through the suite\'s worker scripts. ONE unified contract across the three '
-        + 'schedulers (working-environment semantics still apply — read the cluster_env row of the project\'s '
-        + 'AGENTS.md config block): every submit is a QUICK LAUNCH — it stages the run directory plus the worker '
-        + 'scripts tree, starts the worker, verifies startup, writes .batch_job.json in the run directory, and '
-        + 'returns a non-terminal state (running/submitted/queued, or completed when a done-marker replay '
-        + 'short-circuits); ALL monitoring and light-result retrieval go through batch_poll. Only the launch '
-        + 'internals differ. scheduler="local": the worker spawns on THIS host detached (in-cluster only; an '
-        + 'out-of-cluster host cannot run it). scheduler="lsf" (default): the worker runs under bsub — '
-        + 'in-cluster bsub runs right on this host and the run directory stages as a local copy on the shared '
-        + 'filesystem; out-of-cluster the directory and the scripts tree (the workspace sim_scripts_dir) upload '
-        + 'to a dsh-ssh host and bsub runs there. scheduler="ssh": the guarded worker launches DETACHED on the '
-        + 'target host (nohup — it survives the ssh channel closing; stdout/stderr land in ssh_worker.log in the '
-        + 'run dir; startup is verified against the worker\'s own .worker_started marker; out-of-cluster: the '
-        + 'ssh node itself, a second hop goes through the dsh-ssh proxy config; in-cluster: any other node — '
-        + 'files never cross ssh). There is no per-run ssh deadline: the worker\'s own global budget is the only '
-        + 'run-level deadline. The worker path is scripts-root-relative (e.g. '
-        + '"spectre/spectre_sweep_worker.py") or absolute on the target; worker_args are passed through. '
-        + 'Rejects a scan whose total point count (from sweep_config.json) exceeds the calling session\'s Max '
-        + 'points per scan field (default 100) — split the grid into multiple batches instead. ABORT BEHAVIOR: '
-        + 'the session stop settles this call immediately, but an ALREADY LAUNCHED worker is deliberately left '
-        + 'running (orphaned by design — replay markers + flock make re-submits idempotent), so an aborted '
-        + 'submit means the remote state is UNCERTAIN: re-verify before re-submitting (batch_poll once a job '
-        + 'file exists, or ssh_exec the run dir for sweep_progress.json / .worker_started / .hams_ssh_done). '
-        + 'The project config resolves from the calling session\'s workspace '
-        + 'with the AGENTS.md yaml block overlaid (D-002: hand-edits of that block take effect immediately at '
-        + 'this read; an invalid row keeps the stored value and warns in the result).',
+      description: 'Submit a batch: stages the run dir + worker scripts, starts the worker, verifies startup, '
+        + 'writes .batch_job.json, returns a non-terminal state; ALL monitoring and light-result retrieval go '
+        + 'through batch_poll. Scheduler semantics and the whole sweep workflow: the batch-sweep skill. '
+        + 'Idempotent against replays (flock + markers; overwrite waives). Grid shaping: exactly ONE sweep '
+        + 'level per spectre run — no single-point-per-run splitting, no multi-level sweeps in one deck '
+        + '(extra dimensions iterate as batch points); scans above the session\'s Max points '
+        + 'per scan (default 100) are rejected — split into batches. ABORT: a launched worker keeps running '
+        + 'by design; an aborted submit leaves the remote state UNCERTAIN — re-verify before re-submitting.',
       parameters: {
-        run_dir: { type: 'string', required: true, description: 'Local run directory (holds template and sweep_config.json) — by convention inside the design folder, e.g. <project>/<design>/run1' },
-        remote_dir: { type: 'string', description: 'Remote batch directory: absolute, or relative to remote_root. '
-          + 'Omit to auto-generate the next Sim<N>_<YYYYMMDD>_batch<M> directory under <remote_root>/RawResults '
-          + '(the D-004 raw-simulation-data convention; mirror the same name locally under <design>/RawResults). '
-          + 'Unused for scheduler="local"' },
-        remote_root: { type: 'string', description: 'Absolute run root that fences remote_dir — a shared-filesystem '
-          + 'path in-cluster, the ssh host\'s path out-of-cluster. Omit to use the project\'s configured remote_root '
-          + '(mirrored in the AGENTS.md config block); explicit values are for one-off overrides' },
-        worker: { type: 'string', required: true, description: 'Worker script relative to the scripts root (e.g. spectre/spectre_sweep_worker.py) or an absolute remote path' },
-        worker_args: { type: 'array', items: { type: 'string' }, description: 'Arguments passed to the worker (e.g. --config sweep_config.json --max-parallel 8). '
-          + 'The project\'s remote_spectre_cmd pin is appended as --spectre-cmd for the bundled spectre worker unless these already name one' },
-        machine_id: { type: 'string', description: 'dsh-ssh host alias to run on — omit to use the project\'s '
-          + 'configured machine (the normal case; pass one only to spread a sweep across nodes, together with '
-          + 'repeated submits). Unused by in-cluster lsf (bsub runs on this host)' },
-        remote_python: { type: 'string', description: 'Interpreter that runs the worker on the target. Omit it: the project\'s remote_python pin '
-          + 'applies (the AGENTS.md yaml row; null = bare python3). An explicit value must be an ABSOLUTE path — bare names are rejected, '
-          + 'they resolve to whichever tool python comes first on PATH (the cluster-setup skill harvests and verifies real paths)' },
-        remote_scripts_dir: { type: 'string', description: 'Remote scripts root (default: <remote_root>/.harnessams/scripts)' },
-        sim_scripts_dir: { type: 'string', description: 'Worker scripts root: an existing directory IS the root (override); any other value is ignored — '
-          + 'the session project\'s workspace.sim_scripts_dir applies (D-002: resolved from the calling session, not from run_dir)' },
-        files: { type: 'array', items: { type: 'string' }, description: 'Run-dir files to upload (default: top-level regular files)' },
-        queue: { type: 'string', description: 'LSF queue (default normal)' },
+        run_dir: { type: 'string', required: true, description: 'Local run dir (template + sweep_config.json)' },
+        remote_dir: { type: 'string', description: 'Remote batch dir (auto-named under remote_root/RawResults when omitted)' },
+        remote_root: { type: 'string', description: 'Fence for remote_dir (default: project value)' },
+        worker: { type: 'string', required: true, description: 'Worker script (scripts-relative or absolute)' },
+        worker_args: { type: 'array', items: { type: 'string' }, description: 'Worker args (spectre-cmd pin appended unless present)' },
+        machine_id: { type: 'string', description: 'dsh-ssh alias (default: project machine)' },
+        remote_python: { type: 'string', description: 'Interpreter, ABSOLUTE path only (default: project pin)' },
+        remote_scripts_dir: { type: 'string', description: 'Default <remote_root>/.harnessams/scripts' },
+        sim_scripts_dir: { type: 'string' },
+        files: { type: 'array', items: { type: 'string' } },
+        queue: { type: 'string' },
         scheduler: { type: 'string', enum: ['lsf', 'ssh', 'local'],
-          description: 'local runs the worker on THIS host in the background (in-cluster only); lsf (default) '
-            + 'submits through bsub (locally in-cluster, on the target host out-of-cluster); ssh launches the '
-            + 'worker detached on the target host (nohup, no LSF) and returns after startup verification — '
-            + 'monitor with batch_poll exactly like the other schedulers' },
-        lsf_node: { type: 'string', description: 'LSF only: pin the job to a host or host list — bsub -m "<lsf_node>" '
-          + '(e.g. node2, or "node2 node3" to spread). Combine with repeated submits to run one sweep on several nodes' },
-        job_name: { type: 'string', description: 'bsub -J name (default hams-<run dir name>)' },
-        sync_scripts: { type: 'boolean', description: 'Upload scripts/ to the remote scripts root (default true; pass false after a successful sync)' },
-        overwrite: { type: 'boolean', description: 'Allow submitting into a remote directory that already has point_meta.json files. '
-          + 'Stale replay markers (.hams_submitted / .hams_ssh_done) are cleared first, so a batch that already ran here actually re-runs '
-          + '(without this, a completed ssh/LSF dir short-circuits to its old result)' },
-        no_pre_check: { type: 'boolean', description: 'Skip the built-in spectre netlist pre-check (the SmartAnaSim spectre_pre_check '
-          + 'tool that runs automatically before anything is staged). Pass true ONLY after reviewing a failed pre-check report — the '
-          + 'waiver exists for consciously accepted netlist quirks, not for unexamined errors' },
-        project: { type: 'string', description: 'Optional explicit workspace path (default: the calling session\'s workspace)' },
+          description: 'lsf (default) = bsub; ssh = detached nohup, no per-run deadline; local = this host, in-cluster' },
+        lsf_node: { type: 'string', description: 'bsub -m host pin (repeat submits spread nodes)' },
+        job_name: { type: 'string' },
+        sync_scripts: { type: 'boolean' },
+        overwrite: { type: 'boolean', description: 'Re-run into a dir with existing results' },
+        no_pre_check: { type: 'boolean', description: 'Skip the built-in pre-check (only after a reviewed failure)' },
+        project: { type: 'string', description: 'Workspace override (default: calling session)' },
       },
       async execute(args, exec) {
         const runDir = resolveDir(args.run_dir)
@@ -709,41 +672,22 @@ export function batchTools(ctx) {
     },
     {
       name: 'batch_poll',
-      description: 'Poll a batch submitted by batch_submit: bjobs state plus the batch\'s own progress '
-        + '(point_meta.json count, sweep_progress.json summary, errlog tail) and a per-point digest (index/name/'
-        + 'status/params). On a terminal state it auto-fetches the light result files (sweep_progress.json, '
-        + 'errlog.txt) straight into the run directory — no includes, no archive; raw psf/sp data stays on the '
-        + 'executing side by design. The machine, directory and '
-        + 'job id default to <run_dir>/.batch_job.json. A local submission (scheduler="local") is polled from the '
-        + 'run directory\'s own files, no ssh involved — a worker that died reads as failed and carries its stderr '
-        + 'tail. An in-cluster LSF submission polls locally (bjobs on this host); everything else polls over ssh. '
-        + 'Pass wait_sec for a bounded blocking wait — the in-flight call is the '
-        + 'window where the session progress card live-updates. Polling discipline (D-002, moved here from the '
-        + 'AGENTS.md workflow table): poll, never blind-sleep — re-check after each bounded wait, back off '
-        + '10 s -> 20 s -> 40 s with the ETA computed from completed over total; while a progress card is up, '
-        + 'refresh it at least every 5 s. ABORT BEHAVIOR: polling is read-only, so the session stop settles a '
-        + 'blocking poll at once with no side effects — but if the SUBMIT that created the batch was aborted, '
-        + 'no job file may exist (the "no job record" error) and the remote state is UNCERTAIN: verify it '
-        + 'directly with ssh_exec (cat sweep_progress.json / .worker_started / .hams_ssh_done, tail errlog.txt) '
-        + 'before drawing conclusions. Analysis recipe after a terminal state (raw data stays where it '
-        + 'executed): in-cluster run the parsers on the host that holds the data (shared filesystem) with the '
-        + 'interpreter named by the remote_python row of the project\'s AGENTS.md yaml (null = the bare default '
-        + 'the self-check verified — python for the in-cluster local chain, python3 otherwise) — '
-        + '<workspace_root>/.harnessams/scripts/spectre/spectre_psf_parse.py --work-dir <run dir> --format csv, '
-        + 'the snp tools for S-parameters; out-of-cluster go remote-first — the parsers are already staged under '
-        + '<remote_root>/.harnessams/scripts, ssh_exec them with the same interpreter rule (never bare python, '
-        + 'it is 2.x on many hosts) and ssh_download only the compact JSON into <design>/SimResults/.',
+      description: 'Poll a batch: bjobs state plus the batch\'s own progress (point counts, sweep_progress.json '
+        + 'summary, errlog tail) and a per-point digest; a terminal state auto-fetches the light result '
+        + 'files (sweep_progress.json, errlog.txt) into the run directory — raw psf/sp data stays on the '
+        + 'executing side by design. Machine, dir and job id default to <run_dir>/.batch_job.json. Poll, '
+        + 'never blind-sleep: re-check after each bounded wait (wait_sec), back off 10 s -> 20 s -> 40 s. '
+        + 'An aborted SUBMIT may leave no job file — the remote state is UNCERTAIN, verify with ssh_exec '
+        + 'before concluding. Analysis recipe: the batch-sweep skill.',
       parameters: {
-        run_dir: { type: 'string', required: true, description: 'Local run directory holding .batch_job.json' },
-        machine_id: { type: 'string', description: 'Override the dsh-ssh host alias from the job file' },
-        remote_root: { type: 'string', description: 'Override the fencing remote root (default: the job file\'s remote_root)' },
-        remote_dir: { type: 'string', description: 'Override the remote batch directory' },
-        job_id: { type: 'string', description: 'Override the job id' },
-        scheduler: { type: 'string', enum: ['lsf', 'ssh', 'local'], description: 'lsf (default) checks bjobs; ssh relies on the batch progress files; local reads the run directory itself' },
-        wait_sec: { type: 'integer', description: 'Bounded blocking wait: re-poll (~5 s apart) until a terminal state '
-          + '(completed/failed/partial) or this many seconds elapse (capped at 600), then return the last payload. '
-          + 'Default 0 = single snapshot, the original contract' },
-        project: { type: 'string', description: 'Optional explicit workspace path (default: the calling session\'s workspace)' },
+        run_dir: { type: 'string', required: true, description: 'Local run dir holding .batch_job.json' },
+        machine_id: { type: 'string', description: 'Host alias override' },
+        remote_root: { type: 'string', description: 'Remote root override' },
+        remote_dir: { type: 'string', description: 'Remote dir override' },
+        job_id: { type: 'string', description: 'Job id override' },
+        scheduler: { type: 'string', enum: ['lsf', 'ssh', 'local'], description: 'lsf (default) = bjobs; ssh = progress files; local = run dir files' },
+        wait_sec: { type: 'integer', description: 'Blocking wait seconds, re-poll ~5 s apart (cap 600); 0 = snapshot' },
+        project: { type: 'string', description: 'Workspace override (default: calling session)' },
       },
       async execute(args, exec) {
         const runDir = resolveDir(args.run_dir)

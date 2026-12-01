@@ -44,39 +44,31 @@ export function automationTools(ctx) {
   return [
     {
       name: 'config_automation',
-      description: 'Manage the CURRENT DSH workspace\'s automation tasks (the list the sidebar\'s '
-        + '"Project overview -> Automation" sub-tab shows). '
-        + 'Actions: "add" registers a new automation and returns its generated key (the task\'s '
-        + 'permanent address); "update" changes a task by key (only the fields you pass: name, '
-        + 'description, commands); "delete" removes the task entry by key — its command files are '
-        + 'KEPT (shared library). '
-        + 'Commands are ordered references into the SHARED library of plain .txt files stored '
-        + 'flat under <workspace>/.harnessams/automation/ — one file may back several tasks, '
-        + 'content is stored verbatim. mode picks the channel: remote (default) runs the files '
-        + 'as shell scripts on the project\'s machine_id, local runs each line as a tool call '
-        + '"toolName {json-args}" on this host. '
-        + 'auto_analysis (boolean, default off) opts a task in for automatic failure analysis: '
-        + 'a FAILED run spawns a diagnosis session by itself. '
-        + 'This tool never RUNS anything — runs are manual (the sidebar run button) or through '
-        + 'run_automation. Purpose, workflow and the execution contract: the bundled automation '
-        + 'skill.',
+      description: 'Manage the CURRENT DSH workspace\'s automation tasks (the sidebar list) by key: '
+        + '"add" registers a new task and returns its generated key; "update" changes fields by key; '
+        + '"delete" removes the entry but KEEPS its command files (shared library). commands are '
+        + 'ordered references into the SHARED library of plain .txt files flat under '
+        + '<workspace>/.harnessams/automation/ — {file, content} writes the file (one file may back '
+        + 'several tasks), content-absent = pure reference. This tool never RUNS anything — runs '
+        + 'are the sidebar Run button or run_automation. Workflow and execution contract: the '
+        + 'bundled automation skill.',
       parameters: {
         action: { type: 'string', required: true, enum: ['add', 'update', 'delete'],
-          description: 'add=register a new automation | update=change one by key | delete=remove the task entry by key' },
-        key: { type: 'string', description: 'Automation key (action=update/delete; the add result returns it)' },
-        name: { type: 'string', description: 'Task name shown in the list (required for add, optional rename on update)' },
-        description: { type: 'string', description: 'Free-form task description shown in the row\'s detail view' },
+          description: 'add | update | delete (by key)' },
+        key: { type: 'string', description: 'Task key (add result or sidebar list)' },
+        name: { type: 'string' },
+        description: { type: 'string' },
         commands: { type: 'array',
           items: { type: 'object', properties: {
-            file: { type: 'string', required: true, description: 'The command file name (one printable-ASCII .txt segment under .harnessams/automation/)' },
-            content: { type: 'string', description: 'The command text (verbatim storage); omit to reference an existing shared file' },
+            file: { type: 'string', required: true, description: 'Shared .txt file name' },
+            content: { type: 'string', description: 'Text (omit = reference existing)' },
           } },
-          description: 'Ordered command list ({ file, content? } items — the run order; content present creates/overwrites the file, absent = reuse an existing one)' },
+          description: 'Ordered {file, content?} items' },
         mode: { type: 'string', enum: ['remote', 'local'],
-          description: 'Execution channel: remote (default) = the files are shell scripts run sequentially via ssh on the project\'s machine_id; local = each non-comment line is a tool call "toolName {json-args}" executed on this host without ssh (host-side commands: local_exec)' },
+          description: 'remote (default) = ssh scripts on machine_id | local = one tool call per line' },
         auto_analysis: { type: 'boolean',
-          description: 'Opt the task into automatic failure analysis: a FAILED run spawns a diagnosis session by itself (default off; update keeps the stored value when omitted)' },
-        project: { type: 'string', description: 'Optional explicit workspace path (default: the calling session\'s workspace)' },
+          description: 'Failed runs spawn a diagnosis session (default off)' },
+        project: { type: 'string', description: 'Workspace override (default: calling session)' },
       },
       async execute(args, exec) {
         const sessionId = effectiveSessionId(ctx, exec?.agent) ?? 'noagent'

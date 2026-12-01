@@ -130,38 +130,26 @@ export function selfcheckTools(ctx) {
   return [{
     name: 'harnessams_selfcheck',
     description: 'Project self-check and configuration for the CURRENT DSH workspace. '
-      + 'Actions: "run" starts the end-to-end project self-check under the current settings '
-      + '(returns run_id; poll with "status"); "status" fetches one run (steps/summary); '
-      + '"stop" cancels a running self-check (bkills its LSF jobs best-effort, finalizes as '
-      + 'cancelled with evidence kept); "env" lists the local environment facts read-only '
-      + '(node + python, including the numpy tri-state); "save_agentsmd" rewrites the AGENTS.md '
-      + 'config block from the current settings. '
-      + 'Passing "settings" (a full object or a partial one — a partial payload is merged over the stored settings) '
-      + 'writes the project config settings section BEFORE the action runs — that is the single config write face '
-      + '(cluster_env/run_mode/machine_id/remote_root/selfcheck_remote_dir/selfcheck_end_action/scheduler/simulator/compute_script_local/'
-      + 'compute_script_remote/remote_python/remote_spectre_cmd, plus the MEASURED python facts '
-      + 'local_python_version/local_python_path/local_python_numpy/remote_python_numpy — the numpy fields are '
-      + 'yes/no/fallback tri-states (fallback = the staged numfallback asset works), null until a green self-check '
-      + 'measures them; remote mode requires an absolute remote_root and machine_id unless in-cluster LSF is the only '
-      + 'remote channel; scheduler is lsf/ssh; compute_script_* selects the compute LANGUAGE (python/js), never an '
-      + 'interpreter path; remote_python and remote_spectre_cmd are the cluster toolchain pins — absolute paths, a '
-      + 'bare name is refused, harvest and verify with the cluster-setup skill, never guess a path). '
-      + 'selfcheck_end_action routes a failed run\'s diagnosis prompt: "inject" delivers it into the session that '
-      + 'started the run (any launch button or this tool call), "session" (default) spawns a fresh diagnosis session. '
-      + 'A GREEN self-check pins the measured toolchain paths automatically, remembers them per node plugin-globally '
-      + '(a fresh project on a known machine prefills), and measures the python facts. '
-      + 'Edits made directly in the AGENTS.md yaml block are AUTHORITATIVE: every settings write (and the batch tools '
-      + 'at read time) adopts them after string validation — an invalid value is refused with a warning (agent calls) '
-      + 'or blocks the save with an error (UI calls); null/absent rows never clear a stored value (explicit clears go '
-      + 'through this settings argument).',
+      + 'Actions: "run" starts the end-to-end self-check (returns run_id — poll with "status"); '
+      + '"status" fetches one run; "stop" cancels a running self-check (bkills LSF, finalizes '
+      + 'cancelled); "env" lists local environment facts read-only; "save_agentsmd" rewrites the '
+      + 'AGENTS.md config block. settings (full or partial, merged) is written BEFORE the action — '
+      + 'the single config write face. Keys: cluster_env, run_mode, machine_id, remote_root, '
+      + 'scheduler (lsf/ssh), simulator, selfcheck_remote_dir, selfcheck_end_action (inject | '
+      + 'session, default session), compute_script_local/remote (compute language, python/js), '
+      + 'remote_python/remote_spectre_cmd (ABSOLUTE-path toolchain pins — bare names refused, '
+      + 'harvest via the cluster-setup skill), measured python-fact rows (null until a green run). '
+      + 'Remote mode requires absolute remote_root + machine_id unless in-cluster LSF. AGENTS.md '
+      + 'yaml edits are AUTHORITATIVE at read and write: invalid rows are refused (warning on '
+      + 'agent calls, error blocks UI saves); null rows never clear a stored value.',
     parameters: {
       action: { type: 'string', required: true, enum: ['run', 'status', 'stop', 'env', 'save_agentsmd'],
-        description: 'run=start a self-check (background, returns run_id) | status=fetch one run | stop=cancel a running self-check | env=local environment listing | save_agentsmd=sync the AGENTS.md config table' },
+        description: 'run | status | stop | env | save_agentsmd' },
       settings: { type: 'object',
-        description: 'Optional settings object (full, or partial — a partial one is merged over the stored settings), validated and written to the project config before the action executes (agent-controlled configuration)' },
-      run_id: { type: 'string', description: 'Run id for action=status (the run_id returned by action=run)' },
-      lang: { type: 'string', enum: ['zh', 'en'], description: 'Answer language for the diagnosis sessions spawned by a run (default en)' },
-      project: { type: 'string', description: 'Optional explicit workspace path (default: the calling session\'s workspace)' },
+        description: 'Settings payload (partial merges), written before the action' },
+      run_id: { type: 'string', description: 'Run id for action=status' },
+      lang: { type: 'string', enum: ['zh', 'en'], description: 'Diagnosis session language' },
+      project: { type: 'string', description: 'Workspace override (default: calling session)' },
     },
     async execute(args, exec) {
       // D-002 anchoring with the subagent policy (src/subagent.js): a
