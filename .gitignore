@@ -3,3 +3,5 @@ dist/
 *.tgz
 __pycache__/
 *.pyc
+# Runtime products workspace (sim runs), not tracked
+/harnessams-workspace/
