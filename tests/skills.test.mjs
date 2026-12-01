@@ -13,8 +13,8 @@ import { bundledSkills, readSkillManifest, registerSkills } from '../src/skills.
 test('skills: the packaged skills register with catalog metadata and a directory resourceBase', () => {
   const reg = []
   const names = registerSkills({ skills: { register: (s) => reg.push(s) } })
-  assert.deepEqual(names, ['automation', 'batch-sweep', 'cluster-setup', 'dca-cascade-analysis', 'dca-cell-design'])
-  assert.equal(reg.length, 5)
+  assert.deepEqual(names, ['automation', 'batch-sweep', 'cluster-setup', 'dca-cascade-analysis', 'dca-cell-design', 'smith-chart'])
+  assert.equal(reg.length, 6)
   for (const s of reg) {
     assert.match(s.name, /^[a-z0-9]+(?:-[a-z0-9]+)*$/) // the kebab-case grammar
     assert.ok(s.description.length > 20 && s.description.length <= 500,
@@ -74,6 +74,24 @@ test('skills: cluster-setup is harvest, verify, pin: read-only, through ssh_exec
   assert.ok(/^[\x00-\x7F]*$/.test(content), 'ASCII-only skill body')
 })
 
+test('skills: smith-chart computes the series fragment and assembles the report spec', () => {
+  const s = bundledSkills().find((x) => x.name === 'smith-chart')
+  assert.ok(s && !s.error, s?.error ?? 'smith-chart missing')
+  const { description, content } = s.manifest
+  assert.match(description, /smith/i)
+  // the computation script, the report tool it feeds, and the assembly
+  // contract (z-plane series, points_hint rows, coexistence with curves)
+  for (const needle of [
+    'gen_smith_series.py', 'gen_sweep_report', 'points_hint',
+    'loadpull_example.csv', 'z = (1 + Gamma)/(1 - Gamma)',
+    '"$file"', 'curves` AND `smith`', '--loadpull', '--sp',
+    'zre', 'zim', 'dash', 'star', 'cross',
+  ]) {
+    assert.ok(content.includes(needle), `smith-chart lost "${needle}"`)
+  }
+  assert.ok(/^[\x00-\x7F]*$/.test(content), 'ASCII-only skill body')
+})
+
 test('skills: the resources referenced by each skill body all exist', () => {
   const byName = Object.fromEntries(bundledSkills().map((s) => [s.name, s]))
   const cell = byName['dca-cell-design']
@@ -101,6 +119,11 @@ test('skills: the resources referenced by each skill body all exist', () => {
     'example/Analysis/data/Round1.js', 'example/Analysis/Cascade4bit_report.html',
   ]) {
     assert.ok(fs.existsSync(path.join(cascade.dir, rel)), `missing resource ${rel}`)
+  }
+  const smith = byName['smith-chart']
+  assert.ok(smith && !smith.error, smith?.error ?? 'smith-chart missing')
+  for (const rel of ['scripts/gen_smith_series.py', 'example/loadpull_example.csv']) {
+    assert.ok(fs.existsSync(path.join(smith.dir, rel)), `missing resource ${rel}`)
   }
 })
 
@@ -174,6 +197,54 @@ test('skills: folded (>) frontmatter descriptions join into one line', () => {
     const m = readSkillManifest(path.join(dir, 'folded', 'SKILL.md'))
     assert.equal(m.description, 'Multi line description text')
     assert.equal(m.content, '# body\n')
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('skills: gen_smith_series smoke — a linear-field polar grid yields exact rho circles', () => {
+  const gen = path.join(import.meta.dirname, '..', 'src', 'skills',
+    'smith-chart', 'scripts', 'gen_smith_series.py')
+  const csv = path.join(import.meta.dirname, '..', 'src', 'skills',
+    'smith-chart', 'example', 'loadpull_example.csv')
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hams-smithgen-'))
+  try {
+    const out = path.join(dir, 'smith.json')
+    // levels sit BETWEEN grid rho values, so every level crosses each ray
+    // exactly once (a level on a grid value would double-cross)
+    const r = spawnSync('python', ['-B', gen, '--loadpull', csv,
+      '--levels', '12.9,10.9,8.9', '--out', out], { encoding: 'utf8' })
+    assert.equal(r.status, 0, `generator failed:\n${r.stdout}\n${r.stderr}`)
+    const data = JSON.parse(fs.readFileSync(out, 'utf8'))
+    // the grid's value depends on rho only (V = 10 - 20*(rho - 0.45)), so a
+    // level V maps to the exact circle rho = 0.45 + (10 - V)/20
+    const expectRho = [0.305, 0.405, 0.505]
+    assert.equal(data.smith.series.length, 3)
+    // dependency-free Gamma = (z-1)/(z+1) with z = zre + j*zim
+    const gammaOf = (zre, zim) => {
+      const numRe = zre - 1, numIm = zim
+      const denRe = zre + 1, denIm = zim
+      const den = denRe * denRe + denIm * denIm
+      return [(numRe * denRe + numIm * denIm) / den, (numIm * denRe - numRe * denIm) / den]
+    }
+    data.smith.series.forEach((s, i) => {
+      assert.equal(s.zre.length, s.zim.length)
+      assert.equal(s.zre[0], s.zre[s.zre.length - 1], 'the ring must close')
+      const devs = s.zre.map((zre, k) => {
+        const [gRe, gIm] = gammaOf(zre, s.zim[k])
+        return Math.abs(Math.hypot(gRe, gIm) - expectRho[i])
+      })
+      assert.ok(Math.max(...devs) < 1e-3, `ring ${i} deviates from rho ${expectRho[i]}`)
+    })
+    // the peak marker rides as a star at the grid's max (rho 0.2; the peak
+    // row is a tie across phi, so only |Gamma| is fixed)
+    const m = data.smith.markers[0]
+    assert.equal(m.symbol, 'star')
+    const [mgRe, mgIm] = gammaOf(m.zre, m.zim)
+    assert.ok(Math.abs(Math.hypot(mgRe, mgIm) - 0.2) < 1e-3, 'peak marker at rho 0.2')
+    // one points_hint row per series, indexed in order
+    assert.equal(data.points_hint.length, 3)
+    assert.deepEqual(data.points_hint.map((h) => h.index), [0, 1, 2])
   } finally {
     fs.rmSync(dir, { recursive: true, force: true })
   }
