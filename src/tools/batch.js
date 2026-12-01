@@ -14,6 +14,12 @@
 // worker choice, and the worker tree comes from the workspace
 // sim_scripts_dir (see ../batch.js).
 //
+// Scheduler consistency gate: a MODEL call's remote scheduler (ssh/lsf) must
+// equal the project's settings.scheduler — the mismatched channel does not
+// run in the configured environment. The gate is model-facing only (the
+// pipeline's call id, not the hams-sim- internal funnel — the self-check's
+// deliberate LSF->ssh fallback rides it).
+//
 // Abort contract (D-004): every remote/local channel call here carries the
 // turn's exec.signal (the session stop button), so an aborted call settles
 // at once — but an ALREADY LAUNCHED worker is deliberately left alone
@@ -354,6 +360,20 @@ export function batchTools(ctx) {
               + " or raise the session's Max points per scan field")
           }
         }
+        const scheduler = args.scheduler === 'ssh' ? 'ssh' : args.scheduler === 'local' ? 'local' : 'lsf'
+        // Scheduler consistency (2026-12-01 user rule): a MODEL call's remote
+        // scheduler must equal the project's settings.scheduler — a mismatched
+        // channel does not run in the configured environment (the project
+        // picked lsf, a scheduler=ssh call strands the worker). Model-facing
+        // only: the internal funnel's hams-sim- call ids (the self-check's
+        // deliberate LSF->ssh fallback) and call-id-less embeds skip the gate
+        // — the same caller split local_exec established.
+        const modelCall = typeof exec?.callId === 'string' && !exec.callId.startsWith('hams-sim-')
+        if (scheduler !== 'local' && modelCall && scheduler !== settings.scheduler) {
+          throw new Error(`scheduler "${scheduler}" does not match the project's scheduler setting "${settings.scheduler}" — `
+            + `submit with scheduler="${settings.scheduler}", or change the project's scheduler row `
+            + '(the settings table, or the harnessams_selfcheck settings argument)')
+        }
         // Netlist pre-check (D-005): the SmartAnaSim spectre_pre_check tool
         // validates the hand-written run directory before anything is staged —
         // the check families and the check-param chain live there (pure JS, so
@@ -380,7 +400,6 @@ export function batchTools(ctx) {
             preCheckWarnings.push(...(Array.isArray(pre.value?.warnings) ? pre.value.warnings.map(String) : []))
           }
         }
-        const scheduler = args.scheduler === 'ssh' ? 'ssh' : args.scheduler === 'local' ? 'local' : 'lsf'
         // Channel matrix (D-001): the project's cluster_env picks the semantics.
         // Out-of-cluster every remote operation crosses dsh-ssh; in-cluster
         // bsub runs on THIS host (the official ctx.shell seam) and "transfers"

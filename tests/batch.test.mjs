@@ -834,6 +834,53 @@ test('batch_submit scheduler=ssh launches the worker detached on the target host
   }
 })
 
+test('a model call whose scheduler mismatches the project setting is rejected up front', async () => {
+  // the project fixture says lsf; a pipeline call id (not the internal
+  // funnel's hams-sim- prefix) asking for scheduler=ssh fails BEFORE anything
+  // is staged or uploaded — and the omitted scheduler defaults to lsf, so an
+  // ssh-configured project catches the silent default through the same gate
+  const run = makeRunDir()
+  try {
+    const ctx = makeCtx()
+    await assert.rejects(tool(ctx, 'batch_submit').execute({
+      run_dir: run, remote_dir: 'fore', remote_root: '/home/op/sim',
+      worker: 'spectre/spectre_sweep_worker.py', scheduler: 'ssh',
+    }, { callId: 'toolu-sched-mismatch', agent: { id: 'sess-sched' } }),
+      /scheduler "ssh" does not match the project's scheduler setting "lsf"/)
+    assert.equal(ctx.calls.length, 0, 'no ssh call left the mock')
+
+    const sshRoot = makeAnchoredProject('out-of-cluster', { scheduler: 'ssh' })
+    const ctx2 = makeCtx({ project: sshRoot })
+    await assert.rejects(tool(ctx2, 'batch_submit').execute({
+      run_dir: run, remote_dir: 'fore', remote_root: '/home/op/sim',
+      worker: 'spectre/spectre_sweep_worker.py', project: sshRoot,
+    }, { callId: 'toolu-sched-omit', agent: { id: 'sess-sched2' } }),
+      /scheduler "lsf" does not match the project's scheduler setting "ssh"/)
+  } finally {
+    restoreEnv()
+  }
+})
+
+test('the scheduler gate exempts the internal funnel (hams-sim- call ids) and call-id-less embeds', async () => {
+  // the self-check's LSF->ssh fallback shape: an hams-sim- call id asking for
+  // a scheduler the project did NOT configure passes the gate (the deliberate
+  // fallback is the point); an embed-shaped exec without a call id passes too
+  try {
+    for (const exec of [{ callId: 'hams-sim-fallback', agent: { id: 'sess-fb' } }, {}]) {
+      const ctx = makeCtx()
+      const res = await tool(ctx, 'batch_submit').execute({
+        run_dir: makeRunDir(), remote_dir: 'fore', machine_id: 'node1',
+        remote_root: '/home/op/sim',
+        worker: 'spectre/spectre_sweep_worker.py', scheduler: 'ssh',
+      }, exec)
+      assert.equal(res.ok, true, JSON.stringify(res))
+      assert.equal(res.scheduler, 'ssh')
+    }
+  } finally {
+    restoreEnv()
+  }
+})
+
 test('scheduler=local: detached worker + local poll, zero ssh (in-cluster project)', async () => {
   // out-of-cluster (a bare temp run dir, no .harnessams walk-up hit) rejects
   // scheduler=local up front — the host cannot run the worker
