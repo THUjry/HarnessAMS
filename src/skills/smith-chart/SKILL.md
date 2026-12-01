@@ -19,9 +19,9 @@ table and legend cross-highlight the Smith chart exactly like curve charts.
 Scope boundary: this skill starts FROM the load-pull grid CSV and a
 processed S22 value. Raw simulator output is NOT its job - the `lphb`
 netlist syntax and the lphb-output -> grid-CSV extraction recipe live in
-the SmartAnaSim smart-spectre skill's `spectre-grammar.md` (Port usage /
-load-pull results sections), and the plain-python psfascii parsing helpers
-in its `spectre-cli.md` analysis-scripts section.
+the SmartAnaSim smart-spectre skill's `spectre-cli.md` (the `Load pull`
+chapter), and the plain-python psfascii parsing helpers in its
+`spectre-cli.md` analysis-scripts section.
 
 ## When to use
 

@@ -80,13 +80,13 @@ test('skills: smith-chart computes the series fragment and assembles the report 
   const { description, content } = s.manifest
   assert.match(description, /smith/i)
   // the computation script, the report tool it feeds, the raw-data scope
-  // boundary (the extraction recipe lives in the SAS grammar page), and the
+  // boundary (the extraction recipe lives in the SAS cli page), and the
   // assembly contract (z-plane series, points_hint rows, curves coexistence)
   for (const needle of [
     'gen_smith_series.py', 'gen_sweep_report', 'points_hint',
     'loadpull_example.csv', 'z = (1 + Gamma)/(1 - Gamma)',
     '"$file"', 'curves` AND `smith`', '--loadpull', '--s22',
-    'spectre-grammar.md',
+    'spectre-cli.md',
     'zre', 'zim', 'dash', 'star', 'cross',
   ]) {
     assert.ok(content.includes(needle), `smith-chart lost "${needle}"`)
