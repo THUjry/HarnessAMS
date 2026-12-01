@@ -142,6 +142,61 @@ function labelOfPoint(p) {
   return String(p ? p.index : '-')
 }
 
+// Normalize rounds[at].smith: {title?, z0?, series, markers?} where series is
+// a non-empty array of {index?, label?, zre:[], zim:[], dash?} on the z plane
+// (normalized impedance — the renderer draws scattersmith real/imag pairs)
+// and markers are single z points {label?, zre, zim, symbol?, color?}.
+// Validation mirrors the curves style: actionable errors naming the exact
+// spec path. Returns the normalized fragment (a fresh object).
+function normalizeSmith(raw, at) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new Error(`rounds[${at}].smith must be {title?, z0?, series, markers?} (inline or {"$file": ...})`)
+  }
+  if (!Array.isArray(raw.series) || !raw.series.length) {
+    throw new Error(`rounds[${at}].smith.series must be a non-empty array of {index?, label?, zre:[], zim:[], dash?}`)
+  }
+  const numArr = (v, what) => {
+    if (!Array.isArray(v) || !v.length || !v.every((x) => typeof x === 'number' && Number.isFinite(x))) {
+      throw new Error(`${what} must be a non-empty numeric array`)
+    }
+    return v
+  }
+  const series = raw.series.map((s, i) => {
+    if (!s || typeof s !== 'object') throw new Error(`rounds[${at}].smith.series[${i}] is not an object`)
+    const zre = numArr(s.zre, `rounds[${at}].smith.series[${i}].zre`)
+    const zim = numArr(s.zim, `rounds[${at}].smith.series[${i}].zim`)
+    if (zre.length !== zim.length) {
+      throw new Error(`rounds[${at}].smith.series[${i}].zre/zim must have equal lengths (${zre.length} vs ${zim.length})`)
+    }
+    return {
+      index: typeof s.index === 'number' ? s.index : i,
+      ...(typeof s.label === 'string' && s.label ? { label: s.label } : {}),
+      zre, zim,
+      ...(typeof s.dash === 'string' && s.dash ? { dash: s.dash } : {}),
+    }
+  })
+  const markers = (Array.isArray(raw.markers) ? raw.markers : []).map((m, i) => {
+    if (!m || typeof m !== 'object') throw new Error(`rounds[${at}].smith.markers[${i}] is not an object`)
+    for (const k of ['zre', 'zim']) {
+      if (typeof m[k] !== 'number' || !Number.isFinite(m[k])) {
+        throw new Error(`rounds[${at}].smith.markers[${i}].${k} must be a finite number (a single z point)`)
+      }
+    }
+    return {
+      ...(typeof m.label === 'string' && m.label ? { label: m.label } : {}),
+      zre: m.zre, zim: m.zim,
+      ...(typeof m.symbol === 'string' && m.symbol ? { symbol: m.symbol } : {}),
+      ...(typeof m.color === 'string' && m.color ? { color: m.color } : {}),
+    }
+  })
+  return {
+    ...(typeof raw.title === 'string' && raw.title ? { title: raw.title } : {}),
+    ...(typeof raw.z0 === 'number' && raw.z0 > 0 ? { z0: raw.z0 } : {}),
+    series,
+    ...(markers.length ? { markers } : {}),
+  }
+}
+
 // Normalize + derive everything the renderer needs from one spec round.
 // Column names are the UNION across all points (the 2026-11-21 empty-table
 // bug took them from points[0] only — a failed first point blanked columns).
@@ -188,6 +243,9 @@ function buildRoundData(specRound, projectRoot, at) {
       y: (p.y && typeof p.y === 'object') ? p.y : {},
     }))
   }
+  let smith = specRound.smith === undefined ? null
+    : resolveRef(specRound.smith, `rounds[${at}].smith`, projectRoot)
+  if (smith) smith = normalizeSmith(smith, at)
   const rd = {
     round: id,
     title: typeof specRound.title === 'string' && specRound.title ? specRound.title : id,
@@ -200,11 +258,15 @@ function buildRoundData(specRound, projectRoot, at) {
     summary,
     points,
     ...(curves ? { curves } : {}),
+    ...(smith ? { smith } : {}),
     ...(typeof specRound.note === 'string' && specRound.note ? { note: specRound.note } : {}),
     ...(curves ? { curve_mids: curveMids({ curves }) || undefined, curve_x_label: curves.x_signal } : {}),
   }
   if (rd.curve_mids === undefined) delete rd.curve_mids
   rd.charts = chartSpecs(rd)
+  // the smith chart spec embeds the series arrays — drop the raw fragment so
+  // the data JS does not carry them twice (FOOT_JS reads charts, never smith)
+  if (rd.smith) delete rd.smith
   return rd
 }
 
@@ -229,7 +291,11 @@ export function genReportTools(ctx) {
         + 'curves?, note?}]}; points/curves are inline arrays or {"$file": path} references resolved against the '
         + 'output root (write big curve arrays to files, keep the spec small); each point is {index?, label?, '
         + 'params:{}, metrics:{}, status?}; curves is {x_signal, signals:[{name, dB?}], points:[{index, label?, '
-        + 'x:[], y:{}}]}. Pitfalls: "out" is the LITERAL report filename — bare, ends with .html, no directories '
+        + 'x:[], y:{}}]}; rounds may also carry smith: {title?, z0?, series:[{index?, label?, zre:[], zim:[], '
+        + 'dash?}], markers?:[{label?, zre, zim, symbol?, color?}]} (z plane = normalized impedance, z=(1+G)/(1-G); '
+        + 'big zre/zim arrays belong in a $file too) — a 50-Ohm Smith chart where one series trace = one design '
+        + 'point, cross-highlighting with the table like curves, markers (star/cross) plotting as fixed symbols. '
+        + 'Pitfalls: "out" is the LITERAL report filename — bare, ends with .html, no directories '
         + '(write "MyReport.html", not "MyReport"; the report lands at <design>/<out>, its data JS in '
         + 'SimResults/<out minus .html>/); "meta" must be a plain string (any other type is silently dropped). '
         + 'project_dir defaults to the spec location\'s parent when the spec sits in '
@@ -237,8 +303,9 @@ export function genReportTools(ctx) {
         + '(reports are isolated — give every distinct report its own "out" name; the same name overwrites); '
         + 'chart PNGs into Figs/ ONLY when the calling session\'s "Report figures" option is on (HarnessAMS session '
         + 'panel, default off — disk; headless render, skipped with a visible reason when unavailable); conclusions rendered '
-        + 'as a text card (paragraphs, **bold**, `code`, "- " lists). Curve charts only (one trace per '
-        + 'parameter combination — scalar metrics render in the table, not as charts) and the in-report batch '
+        + 'as a text card (paragraphs, **bold**, `code`, "- " lists). Chart kinds: curve charts (one trace per '
+        + 'parameter combination) and the optional per-round Smith chart — a round may carry curves AND smith '
+        + 'together in one report — scalar metrics render in the table, not as charts; the in-report batch '
         + 'dropdown lists rounds newest-first; charts and table cross-highlight. Registration into the calling '
         + 'session\'s dashboard is on by default — pass register: false to render without registering and '
         + 'attach the file later with register_report (which also takes HTML this tool did not generate).',

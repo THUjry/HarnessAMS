@@ -14,6 +14,12 @@
 // matching (two label sources drifted apart and silently killed highlighting);
 // a DOM hit-test fallback covers hosts where plotly_click never fires; the
 // manifest is newest-first (natural id order).
+// Smith charts (2026-12-01) join as a SECOND chart kind under the same
+// invariant: one series trace = one design point, plotted on the z plane
+// (normalized impedance) as scattersmith real/imag pairs. Marker traces ride
+// FIRST with indices -1 — annotations, never design points: clicks on them
+// are ignored and they never dim. A round may carry curves and smith
+// together; the shared index space cross-highlights across both chart kinds.
 // (covered by tests/report_inject.test.mjs)
 import fs from 'node:fs'
 import path from 'node:path'
@@ -106,6 +112,9 @@ export function chartSpecs(rd) {
       })
     }
   }
+  if (rd.smith && Array.isArray(rd.smith.series) && rd.smith.series.length) {
+    specs.push(smithChartSpec(rd))
+  }
   return specs
 }
 
@@ -121,6 +130,84 @@ function chartLayout(ytitle, xtitle) {
     yaxis: { title: { text: ytitle, standoff: 12 }, tickfont: { size: 16 }, gridcolor: '#e8e8e8',
       zeroline: true, zerolinecolor: '#ddd' },
     margin: { t: 48, b: 60, l: 76, r: 40 }, height: 480,
+    showlegend: false, hovermode: 'closest', clickmode: 'event',
+    hoverlabel: { font: { size: 15 }, bgcolor: '#fff', bordercolor: '#ccc' },
+    paper_bgcolor: '#fcfcfb', plot_bgcolor: '#fcfcfb',
+    font: { family: 'system-ui, -apple-system, sans-serif', color: '#0b0b0b' },
+  }
+}
+
+// --- smith chart spec (the second chart kind) --------------------------------
+// Series live on the z plane (normalized impedance, z = (1+G)/(1-G) at z0) as
+// scattersmith real/imag pairs. Marker traces come FIRST with indices -1:
+// annotations, never design points (clicks ignored, never dimmed). Series
+// keep the curve-chart invariant one trace = one design point keyed by
+// series.index, so the legend grid, table and cross-highlight work across
+// curve charts and the smith chart in the SAME report. Per-point hover text
+// carries the z and Z values; the trace name (the series label) stays in the
+// hover's secondary box, which keeps the embedded text compact.
+const SMITH_MARKER_SYMBOLS = { star: 'star', cross: 'cross-thin', circle: 'circle', diamond: 'diamond' }
+
+function smithZText(z0, zre, zim) {
+  const re = Number(zre) || 0, im = Number(zim) || 0
+  const sign = im < 0 ? '-' : '+'
+  return `z = ${re.toFixed(3)} ${sign} j${Math.abs(im).toFixed(3)}<br>` +
+    `Z = ${(z0 * re).toFixed(1)} ${sign} j${Math.abs(z0 * im).toFixed(1)} Ohm`
+}
+
+function smithChartSpec(rd) {
+  const smith = rd.smith
+  const z0 = typeof smith.z0 === 'number' && smith.z0 > 0 ? smith.z0 : 50
+  const pointLabel = (index) => {
+    const p = (rd.points || []).find((q) => q.index === index)
+    return p && typeof p.label === 'string' ? p.label : null
+  }
+  const markers = Array.isArray(smith.markers) ? smith.markers : []
+  const markerTraces = markers.map((m, i) => {
+    const symbol = SMITH_MARKER_SYMBOLS[m.symbol] || 'circle'
+    return {
+      type: 'scattersmith', mode: 'markers',
+      name: (typeof m.label === 'string' && m.label) || `marker ${i}`,
+      real: [m.zre], imag: [m.zim],
+      marker: {
+        symbol, size: symbol === 'cross-thin' ? 18 : 16,
+        color: m.color || (symbol === 'cross-thin' ? '#000000' : '#c0392b'),
+        line: { width: 1, color: '#333333' },
+      },
+      text: [`${(typeof m.label === 'string' && m.label) || `marker ${i}`}<br>${smithZText(z0, m.zre, m.zim)}`],
+      hovertemplate: '%{text}<extra></extra>',
+    }
+  })
+  const series = smith.series
+  const seriesTraces = series.map((s, si) => {
+    const label = (typeof s.label === 'string' && s.label) || pointLabel(s.index) || `series ${si}`
+    return {
+      type: 'scattersmith', mode: 'lines',
+      name: label,
+      real: s.zre, imag: s.zim,
+      line: { width: 2, color: hslColor(si, series.length), ...(s.dash ? { dash: s.dash } : {}) },
+      text: s.zre.map((zre, i) => smithZText(z0, zre, s.zim[i])),
+      hovertemplate: '%{text}',
+    }
+  })
+  return {
+    id: 'chart-smith', kind: 'smith',
+    title: (typeof smith.title === 'string' && smith.title) || 'Smith chart',
+    slug: 'smith-chart',
+    data: markerTraces.concat(seriesTraces),
+    layout: smithLayout((typeof smith.title === 'string' && smith.title) || 'Smith chart'),
+    // markers ride first as -1 (annotations, never design points); series map
+    // to point indices so curve charts and the smith chart highlight together
+    indices: markers.map(() => -1).concat(series.map((s, si) =>
+      (typeof s.index === 'number' ? s.index : si))),
+  }
+}
+
+function smithLayout(title) {
+  return {
+    title: { text: title, font: { size: 20 } },
+    smith: {},
+    margin: { t: 48, b: 40, l: 40, r: 40 }, height: 560,
     showlegend: false, hovermode: 'closest', clickmode: 'event',
     hoverlabel: { font: { size: 15 }, bgcolor: '#fff', bordercolor: '#ccc' },
     paper_bgcolor: '#fcfcfb', plot_bgcolor: '#fcfcfb',
@@ -382,7 +469,8 @@ function buildCharts(RD) {
     div.on("plotly_click", function (evt) {                 // trace order maps to point indices
       clickFired = true;
       if (evt.points && evt.points[0] && div._hamsIndices.length) {
-        toggle(String(div._hamsIndices[evt.points[0].curveNumber]));
+        const idx = div._hamsIndices[evt.points[0].curveNumber];
+        if (typeof idx === "number" && idx >= 0) toggle(String(idx));  // -1 = smith markers: not groups
       }
     });
     div.on("plotly_deselect", resetAll);
@@ -534,7 +622,8 @@ function highlight(idx) {                    // cross-highlight: table row + cur
     const w = [], o = [];
     el.data.forEach(function (tr, ti) {
       const m = el._hamsIndices && String(el._hamsIndices[ti]) === String(idx);
-      w.push(m ? 4 : 1); o.push(m ? 1 : 0.08);
+      const fixed = el._hamsIndices && Number(el._hamsIndices[ti]) < 0;  // smith markers stay lit
+      w.push(m ? 4 : (fixed ? 2 : 1)); o.push(m || fixed ? 1 : 0.08);
     });
     Plotly.restyle(id, { "line.width": w, opacity: o });
   });

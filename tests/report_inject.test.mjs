@@ -259,6 +259,124 @@ test('gen_sweep_report e2e — spec renders at the project root, registers into 
   }
 })
 
+test('gen_sweep_report smith chart — one round carries curves AND smith in one report; markers ride first', async () => {
+  const { ws, storeDir } = await makeWorkspace()
+  try {
+    await setSessionFigs(storeDir, SID_A, true)
+    const proj = path.join(ws, 'projS')
+    const simres = path.join(proj, 'SimResults')
+    const dataDir = path.join(simres, 'projS_report')
+    await mkdir(simres, { recursive: true })
+
+    // three z-plane rings + one peak marker: the load-pull series shape
+    // (one series = one design point; the marker is an annotation)
+    const ring = (cx, r, n) => {
+      const zre = [], zim = []
+      for (let k = 0; k <= n; k++) {
+        const a = 2 * Math.PI * k / n
+        zre.push(+(cx + r * Math.cos(a)).toFixed(4))
+        zim.push(+(r * Math.sin(a)).toFixed(4))
+      }
+      return { zre, zim }
+    }
+    await writeFile(path.join(simres, 'smith.json'), JSON.stringify({
+      title: 'Load-pull contours (50 Ohm)',
+      series: [0, 1, 2].map((k) => ({
+        index: k, label: 'Pout = ' + (12 - k) + ' dBm', dash: 'dot', ...ring(0.5, 0.1 * (k + 1), 24),
+      })),
+      markers: [{ label: 'load-pull optimum', zre: 0.138, zim: 0.536, symbol: 'star' }],
+    }), 'utf8')
+    await writeFile(path.join(simres, 'spec.json'), JSON.stringify({
+      project_dir: proj,
+      title: 'LP demo',
+      rounds: [{
+        id: 'LP_pin10',
+        points: [0, 1, 2].map((k) => ({
+          index: k, params: { level: 12 - k }, metrics: { ring_dev: 0.0001 * k }, status: 'success',
+        })),
+        curves: {
+          x_signal: 'pin (dBm)', signals: [{ name: 'pout' }],
+          points: [0, 1, 2].map((k) => ({
+            index: k, label: 'Pout=' + (12 - k), x: [8, 10, 12], y: { pout: [11.9 - k, 12 - k, 12.1 - k] },
+          })),
+        },
+        smith: { $file: 'SimResults/smith.json' },
+      }],
+    }), 'utf8')
+
+    const tool = makeTool(genReportTools(registryCtx(ws)).find((d) => d.name === 'gen_sweep_report'))
+    const res = await tool.execute({ spec: path.join(simres, 'spec.json') }, { agent: { id: SID_A } })
+    assert.equal(res.ok, true)
+
+    const dataJs = await readFile(path.join(dataDir, 'LP_pin10.js'), 'utf8')
+    const rd = JSON.parse(dataJs.replace(/^var ROUND_DATA = /, '').replace(/;$/, ''))
+    // ONE round, TWO chart kinds in the same report: the curve chart and the
+    // smith chart cross-highlight over the shared point indices
+    assert.equal(rd.charts.length, 2)
+    assert.equal(rd.charts[0].kind, 'curve')
+    assert.deepEqual(rd.charts[0].indices, [0, 1, 2])
+    const sp = rd.charts[1]
+    assert.equal(sp.kind, 'smith')
+    assert.equal(sp.id, 'chart-smith')
+    // the marker trace rides first with index -1 (an annotation, never a
+    // design point); series traces follow, keyed into the points table
+    assert.deepEqual(sp.indices, [-1, 0, 1, 2])
+    assert.equal(sp.data[0].mode, 'markers')
+    assert.equal(sp.data[0].real[0], 0.138)
+    assert.equal(sp.data[0].marker.symbol, 'star')
+    assert.equal(sp.data[1].real.length, 25) // 24-point ring, closed
+    assert.equal(sp.data[2].name, 'Pout = 11 dBm')
+    assert.equal(sp.data[3].line.dash, 'dot')
+    // the smith subplot is on the layout; the raw fragment is dropped so the
+    // data JS carries the series arrays exactly once
+    assert.ok(sp.layout && sp.layout.smith, 'the smith chart layout must carry the smith subplot')
+    assert.equal(rd.smith, undefined)
+    // the page machinery: marker clicks are ignored and markers never dim
+    const html = await readFile(res.report_path, 'utf8')
+    assert.ok(html.includes('typeof idx === "number" && idx >= 0'), 'marker clicks must be ignored')
+    assert.ok(html.includes('Number(el._hamsIndices[ti]) < 0'), 'markers must stay lit during highlighting')
+
+    // PNG export covers BOTH chart kinds — the smith chart headless-renders
+    // from the same spec (jsdom + the packaged plotly, scattersmith included)
+    assert.ok(Array.isArray(res.figs) && res.figs.length === 2, `figs: ${JSON.stringify(res.figs)}`)
+    for (const f of res.figs) {
+      const buf = await readFile(f.file)
+      assert.equal(buf.subarray(0, 8).toString('hex'), '89504e470d0a1a0a', f.file)
+      assert.ok(buf.length > 1000, f.file)
+    }
+    assert.ok(res.figs.some((f) => /_smith-chart\.png$/.test(f.file)), 'the smith chart PNG must export')
+  } finally {
+    await rm(ws, { recursive: true, force: true })
+  }
+})
+
+test('gen_sweep_report smith validation — actionable errors for malformed fragments', async () => {
+  const { ws } = await makeWorkspace()
+  try {
+    const proj = path.join(ws, 'projV')
+    const simres = path.join(proj, 'SimResults')
+    await mkdir(simres, { recursive: true })
+    const tool = makeTool(genReportTools(registryCtx(ws)).find((d) => d.name === 'gen_sweep_report'))
+    const cases = [
+      [{ series: [] }, /smith\.series must be a non-empty array/],
+      [{ series: [{ zre: [1], zim: [1, 2] }] }, /zre\/zim must have equal lengths \(1 vs 2\)/],
+      [{ series: [{ zre: 'x', zim: [1] }] }, /smith\.series\[0\]\.zre must be a non-empty numeric array/],
+      [{ series: [{ zre: [1], zim: [1] }], markers: [{ zre: 'x', zim: 1 }] }, /smith\.markers\[0\]\.zre must be a finite number/],
+    ]
+    for (const [smith, re] of cases) {
+      await writeFile(path.join(simres, 'spec.json'), JSON.stringify({
+        project_dir: proj,
+        rounds: [{ id: 'R1', points: [{ index: 0 }], smith }],
+      }), 'utf8')
+      await assert.rejects(
+        () => tool.execute({ spec: path.join(simres, 'spec.json') }, { agent: { id: SID_A } }),
+        re)
+    }
+  } finally {
+    await rm(ws, { recursive: true, force: true })
+  }
+})
+
 // seedProjectPlotly: the ONLY writer of the project
 // plotly copy — the open-outside-sidebar path calls it right before the OS
 // viewer launches. Copy-if-missing; a size mismatch refreshes from the
