@@ -397,7 +397,9 @@ export function batchTools(ctx) {
             preCheckWarnings.push('spectre_pre_check is not registered — netlist content checks skipped '
               + '(install/enable the SmartAnaSim plugin)')
           } else {
-            const preArgs = { run_dir: args.run_dir }
+            // the anchored absolute dir: the nested call carries no agent id,
+            // so the pre-check tool cannot anchor a relative path itself
+            const preArgs = { run_dir: runDir }
             if (sid) preArgs.session_id = sid
             const pre = await callTool(ctx, 'spectre_pre_check', preArgs, { timeoutMs: 30_000, signal: turnSignal })
             if (pre.isError || pre.value?.ok === false) {

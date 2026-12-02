@@ -354,6 +354,10 @@ test('batch_submit / batch_poll: a relative run_dir resolves against the project
     }, {})
     assert.equal(res.ok, true, JSON.stringify(res))
     assert.ok(fs.existsSync(path.join(run, '.batch_job.json')), 'the job record landed in the project-relative run dir')
+    // the built-in pre-check (a nested call without agent identity) receives the anchored dir
+    const pre = ctx.calls.find((c) => c.name === 'spectre_pre_check')
+    assert.ok(pre, 'the pre-check ran')
+    assert.equal(pre.arguments.run_dir, run)
     const poll = await tool(ctx, 'batch_poll').execute({ run_dir: rel, wait_sec: 0 }, {})
     assert.equal(poll.ok, true, JSON.stringify(poll))
     assert.equal(poll.remote_dir, '/home/op/sim/batch-rel')
