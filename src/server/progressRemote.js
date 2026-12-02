@@ -27,6 +27,7 @@ import { getPollFrame } from '../core/pollframes.js'
 import { readJob, pollCommand, parsePollOutput } from '../core/batch.js'
 import { resolveRemoteDir } from '../lib/remotepath.js'
 import { resolveMachine, buildChannel } from '../channel/remote.js'
+import { isLiveSubmit } from '../core/bgsubmit.js'
 
 const CACHE_TTL_MS = 4_000
 const CACHE_MAX = 64
@@ -63,6 +64,29 @@ async function pollRemoteJob(ctx, runDir, job) {
   }
 }
 
+// A background submit's provisional or failed job record carries no remote
+// dir and no job id — there is nothing to poll remotely. `submitting` answers
+// the 0/N first frame with zero ssh; a failed submit, or a provisional record
+// with no live submit behind it (the host was restarted mid-submit), answers
+// the unreachable shape so the card keeps its last frame and shows the reason.
+function pendingSubmitPayload(job, runDir) {
+  const total = Number(job.total_points) || 0
+  if (job.state === 'submit_failed') {
+    return { remote: true, unreachable: true, run_dir: runDir,
+      error: `batch submit failed at the ${job.step ?? 'unknown'} step: ${job.error ?? 'no detail'}` }
+  }
+  if (!isLiveSubmit(runDir)) {
+    return { remote: true, unreachable: true, run_dir: runDir,
+      error: `stale submitting record (started_at ${job.started_at ?? 'unknown'}): the host was restarted `
+        + 'mid-submit — verify the remote state before re-submitting' }
+  }
+  return {
+    remote: true, submitting: true, run_dir: runDir, state: 'submitting', job_state: 'submitting',
+    total, completed: 0, succeeded: 0, failed: 0, pending: total, compute_node: null,
+    updated_at: job.started_at ?? null,
+  }
+}
+
 export async function progressRemotePayload(ctx, runDir, callId) {
   const dir = String(runDir ?? '').trim()
   const job = dir ? readJob(dir) : null
@@ -75,6 +99,7 @@ export async function progressRemotePayload(ctx, runDir, callId) {
     // on its first frame (2026-11-23 instance check).
     return { remote: false, ...readRunProgress(dir) }
   }
+  if (job.state === 'submitting' || job.state === 'submit_failed') return pendingSubmitPayload(job, dir)
   const key = path.resolve(dir)
   // In-flight fast path: the entry exists exactly while the card's own poll
   // call ticks (the tool deletes it on settle), and the run dir must match —

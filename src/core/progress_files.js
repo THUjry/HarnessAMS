@@ -6,6 +6,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { readJsonTolerant } from '../lib/io.js'
+import { isLiveSubmit } from './bgsubmit.js'
 
 // Planned point count from sweep_config.json — the same cross-product rule as
 // the worker's combination generator (zip takes the first list's length).
@@ -141,6 +142,21 @@ export function readRunProgress(runDir) {
     let status = 'submitted'
     let completed = 0
     let failed = 0
+    let error = null
+    // A background submit's provisional record: `submitting` while its task
+    // is live, failed when the submit failed or no live task backs it (the
+    // host was restarted mid-submit). Nothing ran, so no point counts as
+    // failed — the reason rides the frame.
+    if (job.state === 'submit_failed') {
+      status = 'failed'
+      error = `batch submit failed at the ${job.step ?? 'unknown'} step: ${job.error ?? 'no detail'}`
+    } else if (job.state === 'submitting') {
+      if (isLiveSubmit(dir)) status = 'submitting'
+      else {
+        status = 'failed'
+        error = 'stale submitting record: the host was restarted mid-submit — verify the remote state before re-submitting'
+      }
+    }
     if (alive === false) {
       // Gone before anything readable landed: a startup death (bad arguments,
       // a missing dependency) — unless a worker outside the progress protocol
@@ -165,7 +181,8 @@ export function readRunProgress(runDir) {
       pending: total == null ? null : Math.max(total - completed - failed, 0),
       simulator: null,
       compute_node: null,
-      updated_at: job.submitted_at ?? null,
+      updated_at: job.submitted_at ?? job.started_at ?? null,
+      ...(error ? { error } : {}),
     }
   }
   const cfgTotal = totalFromConfig(dir)

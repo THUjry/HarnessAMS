@@ -29,6 +29,21 @@
 // (covered by tests/batch.test.mjs — the scheduler matrix, wait_sec and abort
 // groups)
 //
+// Background submit: a MODEL call's remote submit (scheduler lsf/ssh) returns
+// the host's typed job handle at once and runs staging, naming, the launch
+// and the post-submit check as a ctx.jobs task — the host serializes one
+// tool step's calls, so this is the only way independent submits overlap.
+// The foreground keeps every LOCAL check (gates, pre-check, machine, worker
+// and upload plan); the job file goes down in a provisional `submitting`
+// state inside the jobs starter and is overwritten with the complete record
+// (or a terminal `submit_failed` one) when the task settles. batch_poll
+// bridges the provisional state with local file reads only. Every other
+// caller — the hams-sim- funnel, scheduler=local, a host without a job
+// registry — runs the same chain inline, unchanged. The task owns its
+// cancellation signal: before the launch a cancel stops the submit, after
+// it the launch runs to its record (a sent bsub never becomes an orphan).
+// (covered by tests/batch.test.mjs — the background submit group)
+//
 // Cluster toolchain pins (D-006): the project settings name the executables
 // this channel launches on the cluster side by ABSOLUTE path —
 // settings.remote_python (the worker interpreter) and settings.remote_spectre_cmd
@@ -45,6 +60,9 @@ import { readJsonTolerant } from '../lib/io.js'
 import { defaultRemoteScriptsDir, remoteJoin, resolveRemoteDir, sanitizeRel } from '../lib/remotepath.js'
 import { readRunProgress, totalFromConfig } from '../core/progress_files.js'
 import { setPollFrame, deletePollFrame } from '../core/pollframes.js'
+import {
+  BgSubmitCancelled, clearLiveSubmit, isLiveSubmit, markLiveSubmit, withAliasSlot, withSubmitLock,
+} from '../core/bgsubmit.js'
 import { normalizePin } from '../core/settings.js'
 import { overlaySettingsAt } from '../core/reconcile.js'
 import { anchorToolPath, resolveProjectTool } from '../core/project.js'
@@ -97,7 +115,8 @@ function sleepAbortable(ms, signal) {
 // re-tick every WAIT_GAP_MS until a terminal state or the deadline, the LAST
 // frame winning; a D-004 abort wakes the gaps at once (polling is read-only —
 // nothing to clean up). `waitSec` 0 keeps the single-snapshot contract.
-async function pollUntilTerminal({ waitSec, signal, isTerminal, tick }) {
+// `gapMs` overrides the cadence for ticks that cost no remote call.
+async function pollUntilTerminal({ waitSec, signal, isTerminal, tick, gapMs = WAIT_GAP_MS }) {
   const deadline = Date.now() + waitSec * 1000
   let frame
   for (;;) {
@@ -105,11 +124,16 @@ async function pollUntilTerminal({ waitSec, signal, isTerminal, tick }) {
     if (!waitSec || isTerminal(frame)) break
     const remain = deadline - Date.now()
     if (remain <= 0) break
-    await sleepAbortable(Math.min(WAIT_GAP_MS, remain), signal)
+    await sleepAbortable(Math.min(gapMs, remain), signal)
     if (signal?.aborted) break
   }
   return frame
 }
+
+// batch_poll's bridge over a background submit still in its provisional
+// `submitting` state: the tick is a local job-file read (zero ssh), so it
+// runs tighter than the remote WAIT_GAP_MS.
+const BRIDGE_GAP_MS = 1_000
 
 // The session-level scan-size ceiling (D-004): the calling session's
 // "Max points per scan" field, defaulting to 100. Fail-open — a missing
@@ -305,6 +329,410 @@ function trimLocalPoints(points) {
   } : null)
 }
 
+// ---- remote submit chain: the segments the inline and background paths share ----
+//
+// Both compose the SAME helpers below — the command strings and error texts
+// are the contract — only the order differs: the inline path names the batch
+// dir first, the background task stages the scripts tree first, inside the
+// naming critical section (core/bgsubmit.js), and places the dir with an
+// explicit mkdir so the next submit's listing already sees it.
+
+// The host job registry through ctx.get — the one cordis channel that reads
+// a service WITHOUT an inject declaration (a static inject would leave this
+// plugin PENDING in compositions without jobs). null on a host without one:
+// such a host runs every submit inline.
+function jobsRegistry(ctx) {
+  try {
+    const jobs = typeof ctx?.get === 'function' ? ctx.get('jobs') : null
+    return jobs && typeof jobs.start === 'function' ? jobs : null
+  } catch { /* undeclared-read proxies / hand-rolled embeds: no registry here */ }
+  return null
+}
+
+// All-local resolution once the machine is known: nothing here touches the
+// remote side, so both paths run it in the foreground and a wrong scripts
+// root, a missing worker or a template/config mismatch fails before anything
+// is staged.
+function planRemoteSubmit(args, runDir, projectPath, target, settings, remotePython) {
+  const syncScripts = args.sync_scripts !== false
+  const rawScripts = args.remote_scripts_dir
+    || defaultRemoteScriptsDir(target.remoteRoot)
+  const scriptsRoot = rawScripts.startsWith('/') ? rawScripts.replace(/\/+$/, '')
+    : resolveRemoteDir(target.remoteRoot, rawScripts)
+  if (syncScripts && !underRoot(target.remoteRoot, scriptsRoot)) {
+    throw new Error(`remote_scripts_dir must be under the remote workspace when syncing scripts: ${scriptsRoot}`)
+  }
+
+  let remoteWorker
+  let workerRel = null
+  const workerRaw = String(args.worker)
+  if (workerRaw.startsWith('/') || /^[A-Za-z]:[\\/]/.test(workerRaw)) {
+    remoteWorker = workerRaw.replace(/\\/g, '/')
+  } else {
+    workerRel = sanitizeRel(workerRaw)
+    const localWorker = path.join(submitScriptsRoot(args.sim_scripts_dir, runDir), ...workerRel.split('/'))
+    if (!fs.existsSync(localWorker)) {
+      throw new Error(`worker script not found under the project sim_scripts_dir: ${workerRel} `
+        + '(fix the worker scripts root in the project settings table — the Overview settings UI or the '
+        + 'harnessams_selfcheck settings argument — or pass sim_scripts_dir)')
+    }
+    remoteWorker = remoteJoin(scriptsRoot, workerRel)
+  }
+  const workerArgs = withSpectrePin(workerRel, args.worker_args, settings)
+
+  const sweepConfig = readJsonTolerant(path.join(runDir, 'sweep_config.json'))
+  const files = templateUploadPlan(runDir,
+    collectRunFiles(runDir, args.files), sweepConfig)
+  return {
+    syncScripts,
+    scriptsRoot,
+    scriptsRootLocal: syncScripts ? submitScriptsRoot(args.sim_scripts_dir, projectPath) : null,
+    remoteWorker,
+    workerArgs,
+    remotePython,
+    files,
+    queue: args.queue || 'normal',
+    jobName: args.job_name || `hams-${path.basename(runDir)}`,
+  }
+}
+
+// Auto Sim<N>_<YYYYMMDD>_batch<M> under <remote_root>/RawResults (D-004,
+// 2026-11-21): list once and pick the next free name per the convention. The
+// root itself is probed strictly; a missing RawResults/ subdir is fine (empty
+// list -> Sim0_..._batch1, uploads create it); the point_meta probe still
+// guards collisions.
+async function autoNameRemoteDir(channel, target) {
+  const rawBase = `${target.remoteRoot.replace(/\/+$/, '')}/RawResults`
+  const ls = await channel.exec(
+    `ls -1d ${shq(target.remoteRoot)} >/dev/null 2>&1 || echo __NOROOT__; `
+    + `ls -1 ${shq(rawBase)} 2>/dev/null || true`, { timeoutMs: 30_000 })
+  if (!ls.ok || String(ls.stdout ?? '').includes('__NOROOT__')) {
+    throw new Error(`remote_root listing failed (cannot auto-name the batch dir): `
+      + `${(ls.stderr || ls.stdout || ls.text || '').slice(0, 300)}`)
+  }
+  const now = new Date()
+  const p2 = (n) => String(n).padStart(2, '0')
+  const today = `${now.getFullYear()}${p2(now.getMonth() + 1)}${p2(now.getDate())}`
+  return resolveRemoteDir(rawBase,
+    nextSimDir(String(ls.stdout ?? '').split(/\r?\n/), today))
+}
+
+// The point_meta probe decides the overwrite question (a dir that already ran
+// needs overwrite=true). With `mkdir` the same exec first places the dir: the
+// background path names inside a critical section, and the next submit's
+// listing must already see the name.
+async function probeExisting(channel, remoteDir, { overwrite = false, mkdir = false } = {}) {
+  const probe = await channel.exec(
+    `${mkdir ? `mkdir -p ${shq(remoteDir)} && ` : ''}ls -1 ${shq(remoteDir)}/*/point_meta.json 2>/dev/null | wc -l`,
+    { timeoutMs: 30_000 })
+  const existing = Number(String(probe.stdout ?? '').trim()) || 0
+  if (existing > 0 && !overwrite) {
+    throw new Error(`remote_dir already holds ${existing} point_meta.json file(s): ${remoteDir} `
+      + '(pass overwrite=true only if replacing that batch is intended)')
+  }
+}
+
+// The worker scripts tree plus the sibling assets bucket (sync_scripts,
+// default on): one unit so any worker and its shared modules resolve
+// remotely. The assets land at <scripts root>/../assets so snp_common's
+// here.parents[1]/assets resolution finds them. Returns the file count.
+async function uploadScriptsAndAssets(channel, plan, target) {
+  if (!plan.syncScripts) return 0
+  let count = 0
+  for (const script of pluginScripts(plan.scriptsRootLocal)) {
+    const remote = remoteJoin(plan.scriptsRoot, script.rel)
+    const up = await channel.upload(script.local, remote)
+    if (!up.ok) throw new Error(`upload failed for ${script.rel}: ${up.text}`)
+    count += 1
+  }
+  for (const asset of pluginAssets(plan.scriptsRootLocal)) {
+    const remote = remoteJoin(plan.scriptsRoot, '..', 'assets', asset.rel)
+    if (!underRoot(target.remoteRoot, remote)) {
+      throw new Error(`assets upload escapes the remote workspace: ${remote}`)
+    }
+    const up = await channel.upload(asset.local, remote)
+    if (!up.ok) throw new Error(`upload failed for assets/${asset.rel}: ${up.text}`)
+    count += 1
+  }
+  return count
+}
+
+async function uploadRunFiles(channel, files, remoteDir) {
+  for (const file of files) {
+    const name = file.uploadName || file.name
+    const up = await channel.upload(file.local, remoteJoin(remoteDir, name))
+    if (!up.ok) throw new Error(`upload failed for ${name}: ${up.text}`)
+  }
+}
+
+// scheduler=ssh: the detached launch (buildSshCommand waits ~20 s for the
+// worker's .worker_started marker, so the exec budget is launch-scale).
+async function launchSshWorker(channel, { plan, remoteDir, remotePython, overwrite }) {
+  const command = buildSshCommand({
+    remoteDir,
+    python: remotePython,
+    workerPath: plan.remoteWorker,
+    workerArgs: plan.workerArgs,
+    overwrite,
+  })
+  const ran = await channel.exec(command, { timeoutMs: 60_000 })
+  if (!ran.ok) {
+    throw new Error(`ssh launch failed (exit ${ran.exitCode}): `
+      + `${(ran.stderr || ran.stdout || ran.text || '').slice(0, 1200)}`)
+  }
+  return ran
+}
+
+// Launch-verification mapping: a done-marker replay short-circuits in the
+// foreground (already completed); __STARTED__ = the worker's own
+// .worker_started marker was read back (running); anything else = detached
+// but unconfirmed (submitted + a warning — a slow NFS start or a replay
+// queued behind a running flock; poll decides).
+function sshLaunchOutcome(ran) {
+  const jobId = `ssh-${Date.now()}`
+  const launchOut = (ran.stdout || '').trim()
+  const replayDone = launchOut.includes('already completed')
+  const started = launchOut.includes('__STARTED__')
+  const warnings = []
+  if (!started && !replayDone) {
+    warnings.push('worker detached but the .worker_started marker was not seen within the launch window '
+      + '(slow start or a replay queued behind a running batch) — poll to confirm')
+  }
+  return {
+    jobId,
+    state: replayDone ? 'completed' : started ? 'running' : 'submitted',
+    warnings,
+    output: launchOut.slice(0, 2000),
+  }
+}
+
+// LSF: bsub, the job id off its stdout, then the post-submit bjobs + marker
+// check. A post-check that cannot run is a warning, never a failure — the
+// job exists by then. Errors carry the step they hit (submitStep) for the
+// background body's failed record.
+async function launchLsfJob(channel, { plan, remoteDir, remotePython, overwrite, node }) {
+  const command = buildSubmitCommand({
+    remoteDir,
+    queue: plan.queue,
+    jobName: plan.jobName,
+    node,
+    python: remotePython,
+    workerPath: plan.remoteWorker,
+    workerArgs: plan.workerArgs,
+    overwrite,
+  })
+  const submitted = await channel.exec(command, { timeoutMs: 90_000 })
+  if (!submitted.ok) {
+    const err = new Error(`bsub submission failed (exit ${submitted.exitCode}): `
+      + `${(submitted.stderr || submitted.stdout || '').slice(0, 1200)}`)
+    err.submitStep = 'launch'
+    throw err
+  }
+  const jobId = parseJobId(submitted.stdout)
+  if (!jobId) {
+    // the command WAS sent: the job may exist
+    const err = new Error('bsub did not report a job id: ' + (submitted.stdout || '').slice(0, 800))
+    err.submitStep = 'bsub'
+    throw err
+  }
+
+  const warnings = []
+  const post = await channel.exec(postSubmitCommand(remoteDir, jobId),
+    { timeoutMs: 30_000 })
+  // PEND right after bsub is the expected state, not a failure: the
+  // bjobs block decides which "no marker yet" cases are worth a word.
+  const jobState = classifyBjobsState(post.stdout || '')
+  if (!post.ok) {
+    warnings.push(`post-submit check could not run: ${(post.stderr || post.text).slice(0, 300)}`)
+  }
+  if (post.stdout.includes('__ERRLOG__')) {
+    warnings.push('remote errlog.txt exists — the worker failed to start (use batch_poll for details)')
+  }
+  if (jobState === 'failed') {
+    warnings.push('the job is already EXIT/ZOMBI per bjobs — poll for details')
+  }
+  if (!post.stdout.includes('__STARTED__') && jobState !== 'queued') {
+    if (jobState === 'running') {
+      warnings.push('job is RUN but the .worker_started marker is not there yet — poll to confirm')
+    } else if (jobState === 'done') {
+      warnings.push('job already finished (DONE) before verification — poll to fetch')
+    } else if (jobState !== 'failed' && post.ok) {
+      warnings.push('job state unknown after submit — poll to confirm')
+    }
+  }
+  return {
+    jobId,
+    state: post.stdout.includes('__STARTED__') ? 'running'
+      : jobState === 'queued' ? 'queued'
+      : jobState === 'failed' ? 'failed'
+      : 'submitted',
+    warnings,
+    output: (submitted.stdout || '').trim().slice(0, 2000),
+  }
+}
+
+// The job record both remote schedulers write. Without a `launch` it holds
+// every field the launch does not supply: the provisional `submitting`
+// record of a background submit, or its terminal `submit_failed` form with
+// `failed` = { step, error }. With one it is the complete record plus the
+// background job id for the trace.
+function remoteJobRecord({
+  scheduler, args, target, plan, remoteDir, launch, inCluster, runDir, bgJobId, failed,
+}) {
+  const lsf = scheduler === 'lsf'
+  return {
+    machine_id: args.machine_id || target.machine?.id || null,
+    machine_name: target.machine?.name || null,
+    remote_root: target.remoteRoot,
+    ...(launch ? { remote_dir: remoteDir } : {}),
+    scripts_dir: plan.scriptsRoot,
+    worker: plan.remoteWorker,
+    worker_args: plan.workerArgs,
+    ...(launch ? { job_id: launch.jobId } : {}),
+    queue: lsf ? plan.queue : null,
+    remote_python: plan.remotePython,
+    scheduler,
+    cluster_env: inCluster ? 'in-cluster' : 'out-of-cluster',
+    ...(lsf ? { lsf_node: args.lsf_node != null ? String(args.lsf_node) : null } : {}),
+    ...(launch ? { submitted_at: new Date().toISOString() } : {}),
+    total_points: totalFromConfig(runDir),
+    ...(bgJobId ? { bg_job_id: bgJobId } : {}),
+    ...(launch ? {} : { state: failed ? 'submit_failed' : 'submitting', ...(failed || {}), started_at: new Date().toISOString() }),
+  }
+}
+
+// The background submit (see the header note). start() runs `run`
+// synchronously and commits the job right after it returns, and a preflight
+// rejection (owner limit, missing controller) never reaches `run` — so the
+// provisional job file written INSIDE the starter can never outlive a
+// rejected submit, and the body launched from there can never race that
+// write. `owner` is the session id (exec.agent.id); the body runs on its own
+// AbortController because exec.signal does not reach a published job; `done`
+// never rejects. Milestones go to the job's output ring: the completion
+// notice inlines it, so the job id reaches the model without a job_output
+// call.
+function startBackgroundSubmit({
+  ctx, jobs, args, exec, runDir, plan, target, scheduler, inCluster, remotePython, warnings,
+}) {
+  const jobId = jobs.start({
+    kind: 'batch_submit',
+    label: plan.jobName,
+    ...(exec?.agent?.id ? { owner: exec.agent.id } : {}),
+    toolCall: { callId: exec.callId, rootCallId: exec?.rootCallId },
+    run(handle) {
+      const controller = new AbortController()
+      writeJob(runDir, remoteJobRecord({
+        scheduler, args, target, plan, inCluster, runDir, bgJobId: handle.id,
+      }))
+      markLiveSubmit(runDir, { bgJobId: handle.id })
+      const done = runBackgroundSubmit({
+        ctx, handle, signal: controller.signal, args, runDir, plan, target, scheduler, inCluster, remotePython,
+      }).finally(() => clearLiveSubmit(runDir))
+      return {
+        cancel: (reason) => {
+          if (!controller.signal.aborted) controller.abort(reason || 'background job killed')
+        },
+        done,
+      }
+    },
+  })
+  return {
+    kind: 'background',
+    jobId,
+    state: 'submitting',
+    run_dir: runDir,
+    warnings,
+    hint: 'staging and the launch run as a background job — batch_poll {run_dir, wait_sec} bridges the '
+      + 'submitting state with local file reads only; the completion notice names the job id',
+  }
+}
+
+// The background body: alias slot -> naming critical section (scripts tree,
+// name, mkdir + probe) -> run-dir upload -> launch -> complete record. A
+// failure before the launch leaves a `submit_failed` record with its step;
+// after the launch the task ignores its signal and runs to the record.
+async function runBackgroundSubmit({
+  ctx, handle, signal, args, runDir, plan, target, scheduler, inCluster, remotePython,
+}) {
+  const channel = buildChannel(ctx, { alias: target.alias, inCluster, signal })
+  const overwrite = args.overwrite === true
+  const node = args.lsf_node != null ? String(args.lsf_node) : null
+  let step = 'scripts_upload'
+  let remoteDir = null
+  let launchSent = false
+  try {
+    await withAliasSlot(target.alias, () => withSubmitLock(target.remoteRoot, async () => {
+      const staged = await uploadScriptsAndAssets(channel, plan, target)
+      if (staged) handle.append(`scripts uploaded (${staged} file(s))\n`)
+      step = 'name'
+      remoteDir = args.remote_dir
+        ? resolveRemoteDir(target.remoteRoot, args.remote_dir)
+        : await autoNameRemoteDir(channel, target)
+      handle.append(`remote_dir ${remoteDir}\n`)
+      step = 'probe'
+      await probeExisting(channel, remoteDir, { overwrite, mkdir: true })
+    }, signal), signal)
+    step = 'upload'
+    await uploadRunFiles(channel, plan.files, remoteDir)
+    handle.append(`run dir uploaded (${plan.files.length} file(s))\n`)
+    // Cancel window: everything above is idempotent staging, so a cancel here
+    // simply stops (nothing was launched). From the launch on the task
+    // ignores its signal on a signal-less channel: a sent bsub must end in a
+    // complete job record, never in an orphan without a file (the D-004
+    // launched-jobs rule).
+    if (signal.aborted) throw new BgSubmitCancelled(signal.reason)
+    step = 'launch'
+    launchSent = true
+    const launchChannel = buildChannel(ctx, { alias: target.alias, inCluster, signal: null })
+    const launch = scheduler === 'ssh'
+      ? sshLaunchOutcome(await launchSshWorker(launchChannel, { plan, remoteDir, remotePython, overwrite }))
+      : await launchLsfJob(launchChannel, { plan, remoteDir, remotePython, overwrite, node })
+    writeJob(runDir, remoteJobRecord({
+      scheduler, args, target, plan, remoteDir, launch, inCluster, runDir, bgJobId: handle.id,
+    }))
+    handle.append(`${scheduler === 'ssh' ? 'worker' : 'bsub'} ${launch.jobId} ${launch.state} -> ${remoteDir}\n`)
+    for (const w of launch.warnings) handle.append(`warning: ${w}\n`)
+    return { status: 'completed', detail: `${scheduler} job ${launch.jobId} ${launch.state}` }
+  } catch (e) {
+    const cancelled = !launchSent && (signal.aborted || e instanceof BgSubmitCancelled)
+    const failedStep = e?.submitStep ?? (launchSent ? 'launch' : step)
+    const error = cancelled
+      ? `cancelled before the launch (${signal.reason}) — nothing was submitted`
+      : String(e?.message ?? e)
+    try {
+      writeJob(runDir, remoteJobRecord({
+        scheduler, args, target, plan, remoteDir, inCluster, runDir, bgJobId: handle.id,
+        failed: { step: failedStep, error },
+      }))
+    } catch { /* the run dir went unwritable: the job ring still says it */ }
+    handle.append(`submit failed at the ${failedStep} step: ${error}\n`)
+    return {
+      status: cancelled ? 'killed' : 'failed',
+      detail: `submit failed at the ${failedStep} step: ${error}`,
+    }
+  }
+}
+
+// The terminal job-file states a background submit leaves behind (see
+// remoteJobRecord): the model-facing texts of batch_poll.
+function submitFailedText(job) {
+  const step = job.step ?? 'unknown'
+  const base = `batch submit failed at the ${step} step: ${job.error ?? 'no detail'} `
+    + `(recorded in <run_dir>/.batch_job.json${job.bg_job_id ? `, background job ${job.bg_job_id}` : ''})`
+  if (step === 'bsub') {
+    return `${base} — the bsub command WAS sent: check bjobs before re-submitting, `
+      + 'then pass overwrite: true if a partial batch sits in the remote dir'
+  }
+  return `${base} — fix the cause and re-submit (overwrite: true if the remote dir holds a partial batch)`
+}
+
+function staleSubmittingText(job) {
+  return `stale submitting record (started_at ${job.started_at ?? 'unknown'}, no live background submit — `
+    + 'the host was restarted mid-submit): the batch may or may not have been staged or launched — '
+    + 'verify the remote state first (ssh_exec: list <remote_root>/RawResults and the intended dir for '
+    + 'point_meta.json / sweep_progress.json), then re-submit with overwrite: true if a partial batch is there'
+}
+
 export function batchTools(ctx) {
   return [
     {
@@ -464,239 +892,47 @@ export function batchTools(ctx) {
           preCheckWarnings.push(`machine_id ${target.machine.id} has no ProxyJump (second hop) configured in dsh-ssh — `
             + 'running a direct connection; add the jump chain in the dsh-ssh panel if this host is not directly reachable')
         }
-        let remoteDir
-        if (args.remote_dir) {
-          remoteDir = resolveRemoteDir(target.remoteRoot, args.remote_dir)
-        } else {
-          // Auto Sim<N>_<YYYYMMDD>_batch<M> under <remote_root>/RawResults
-          // (D-004, 2026-11-21): list once and pick the next free name per the
-          // convention. The root itself is probed strictly; a missing
-          // RawResults/ subdir is fine (empty list → Sim0_..._batch1, uploads
-          // create it); the point_meta probe below still guards collisions.
-          const rawBase = `${target.remoteRoot.replace(/\/+$/, '')}/RawResults`
-          const ls = await channel.exec(
-            `ls -1d ${shq(target.remoteRoot)} >/dev/null 2>&1 || echo __NOROOT__; `
-            + `ls -1 ${shq(rawBase)} 2>/dev/null || true`, { timeoutMs: 30_000 })
-          if (!ls.ok || String(ls.stdout ?? '').includes('__NOROOT__')) {
-            throw new Error(`remote_root listing failed (cannot auto-name the batch dir): `
-              + `${(ls.stderr || ls.stdout || ls.text || '').slice(0, 300)}`)
-          }
-          const now = new Date()
-          const p2 = (n) => String(n).padStart(2, '0')
-          const today = `${now.getFullYear()}${p2(now.getMonth() + 1)}${p2(now.getDate())}`
-          remoteDir = resolveRemoteDir(rawBase,
-            nextSimDir(String(ls.stdout ?? '').split(/\r?\n/), today))
-        }
-        const syncScripts = args.sync_scripts !== false
-        const rawScripts = args.remote_scripts_dir
-          || defaultRemoteScriptsDir(target.remoteRoot)
-        const scriptsRoot = rawScripts.startsWith('/') ? rawScripts.replace(/\/+$/, '')
-          : resolveRemoteDir(target.remoteRoot, rawScripts)
-        if (syncScripts && !underRoot(target.remoteRoot, scriptsRoot)) {
-          throw new Error(`remote_scripts_dir must be under the remote workspace when syncing scripts: ${scriptsRoot}`)
-        }
-
-        let remoteWorker
-        let workerRel = null
-        const workerRaw = String(args.worker)
-        if (workerRaw.startsWith('/') || /^[A-Za-z]:[\\/]/.test(workerRaw)) {
-          remoteWorker = workerRaw.replace(/\\/g, '/')
-        } else {
-          workerRel = sanitizeRel(workerRaw)
-          const localWorker = path.join(submitScriptsRoot(args.sim_scripts_dir, runDir), ...workerRel.split('/'))
-          if (!fs.existsSync(localWorker)) {
-            throw new Error(`worker script not found under the project sim_scripts_dir: ${workerRel} `
-              + '(fix the worker scripts root in the project settings table — the Overview settings UI or the '
-              + 'harnessams_selfcheck settings argument — or pass sim_scripts_dir)')
-          }
-          remoteWorker = remoteJoin(scriptsRoot, workerRel)
-        }
-        const workerArgs = withSpectrePin(workerRel, args.worker_args, settings)
-
-        const probe = await channel.exec(
-          `ls -1 ${shq(remoteDir)}/*/point_meta.json 2>/dev/null | wc -l`, { timeoutMs: 30_000 })
-        const existing = Number(String(probe.stdout ?? '').trim()) || 0
-        if (existing > 0 && !args.overwrite) {
-          throw new Error(`remote_dir already holds ${existing} point_meta.json file(s): ${remoteDir} `
-            + '(pass overwrite=true only if replacing that batch is intended)')
-        }
-
-        const sweepConfig = readJsonTolerant(path.join(runDir, 'sweep_config.json'))
-        const files = templateUploadPlan(runDir,
-          collectRunFiles(runDir, args.files), sweepConfig)
-
-        if (syncScripts) {
-          const scriptsRootLocal = submitScriptsRoot(args.sim_scripts_dir, projectPath)
-          for (const script of pluginScripts(scriptsRootLocal)) {
-            const remote = remoteJoin(scriptsRoot, script.rel)
-            const up = await channel.upload(script.local, remote)
-            if (!up.ok) throw new Error(`upload failed for ${script.rel}: ${up.text}`)
-          }
-          // sibling assets bucket (numfallback): lands at <scripts root>/../assets
-          // so snp_common's here.parents[1]/assets resolution finds it remotely
-          for (const asset of pluginAssets(scriptsRootLocal)) {
-            const remote = remoteJoin(scriptsRoot, '..', 'assets', asset.rel)
-            if (!underRoot(target.remoteRoot, remote)) {
-              throw new Error(`assets upload escapes the remote workspace: ${remote}`)
-            }
-            const up = await channel.upload(asset.local, remote)
-            if (!up.ok) throw new Error(`upload failed for assets/${asset.rel}: ${up.text}`)
-          }
-        }
-
-        for (const file of files) {
-          const name = file.uploadName || file.name
-          const up = await channel.upload(file.local, remoteJoin(remoteDir, name))
-          if (!up.ok) throw new Error(`upload failed for ${name}: ${up.text}`)
-        }
-
-        const queue = args.queue || 'normal'
-        const jobName = args.job_name || `hams-${path.basename(runDir)}`
-        if (scheduler === 'ssh') {
-          // Detached launch (the unified submit contract, D-004): staging is
-          // shared above; this branch launches the guarded worker in the
-          // BACKGROUND over ssh, verifies startup, records the job file, and
-          // returns a NON-TERMINAL state — monitoring is batch_poll's job
-          // (scheduler=ssh reads the remote progress files; only the launch
-          // internals differ from bsub/local). The exec budget is
-          // launch-scale (the command itself waits ~20 s for the worker's
-          // .worker_started marker); the worker's own global budget is the
-          // only run-level deadline. An aborted call settles here at once
-          // (turnSignal rides the channel) while an already-launched worker
-          // is deliberately left alone (D-004) — re-submitting is safe
-          // (markers + flock).
-          const command = buildSshCommand({
-            remoteDir,
-            python: remotePython,
-            workerPath: remoteWorker,
-            workerArgs,
-            overwrite: args.overwrite === true,
+        // Everything from here down is LOCAL once the machine is known (the
+        // scripts root, the worker, the upload plan), so both paths run it in
+        // the foreground: a wrong root or a template/config mismatch fails
+        // before anything is staged.
+        const plan = planRemoteSubmit(args, runDir, projectPath, target, settings, remotePython)
+        // A MODEL call hands the remote chain to a background job and returns
+        // at once; the funnel, and any host without a job registry, run the
+        // same chain inline below.
+        const jobs = modelCall ? jobsRegistry(ctx) : null
+        if (jobs) {
+          return startBackgroundSubmit({
+            ctx, jobs, args, exec, runDir, plan, target, scheduler, inCluster, remotePython,
+            warnings: preCheckWarnings,
           })
-          const ran = await channel.exec(command, { timeoutMs: 60_000 })
-          if (!ran.ok) {
-            throw new Error(`ssh launch failed (exit ${ran.exitCode}): `
-              + `${(ran.stderr || ran.stdout || ran.text || '').slice(0, 1200)}`)
-          }
-          const jobId = `ssh-${Date.now()}`
-          const job = {
-            machine_id: args.machine_id || target.machine?.id || null,
-            machine_name: target.machine?.name || null,
-            remote_root: target.remoteRoot,
-            remote_dir: remoteDir,
-            scripts_dir: scriptsRoot,
-            worker: remoteWorker,
-            worker_args: workerArgs,
-            job_id: jobId,
-            queue: null,
-            remote_python: remotePython,
-            scheduler: 'ssh',
-            cluster_env: inCluster ? 'in-cluster' : 'out-of-cluster',
-            submitted_at: new Date().toISOString(),
-            total_points: totalFromConfig(runDir),
-          }
-          writeJob(runDir, job)
-          // Launch-verification mapping: a done-marker replay short-circuits
-          // in the foreground (already completed); __STARTED__ = the worker's
-          // own .worker_started marker was read back (running); anything
-          // else = detached but unconfirmed (submitted + a warning — a slow
-          // NFS start or a replay queued behind a running flock; poll
-          // decides). The worker's stdout now lands in ssh_worker.log in the
-          // run dir instead of this result's output field.
-          const launchOut = (ran.stdout || '').trim()
-          const replayDone = launchOut.includes('already completed')
-          const started = launchOut.includes('__STARTED__')
-          const warnings = [...preCheckWarnings]
-          if (!started && !replayDone) {
-            warnings.push('worker detached but the .worker_started marker was not seen within the launch window '
-              + '(slow start or a replay queued behind a running batch) — poll to confirm')
-          }
-          return {
-            ok: true,
-            job_id: jobId,
-            state: replayDone ? 'completed' : started ? 'running' : 'submitted',
-            scheduler: 'ssh',
-            remote_dir: remoteDir,
-            scripts_dir: scriptsRoot,
-            warnings,
-            job_file: path.join(runDir, '.batch_job.json'),
-            output: launchOut.slice(0, 2000),
-          }
         }
-        const command = buildSubmitCommand({
-          remoteDir,
-          queue,
-          jobName,
-          node: args.lsf_node != null ? String(args.lsf_node) : null,
-          python: remotePython,
-          workerPath: remoteWorker,
-          workerArgs,
-          overwrite: args.overwrite === true,
-        })
-        const submitted = await channel.exec(command, { timeoutMs: 90_000 })
-        if (!submitted.ok) {
-          throw new Error(`bsub submission failed (exit ${submitted.exitCode}): `
-            + `${(submitted.stderr || submitted.stdout || '').slice(0, 1200)}`)
-        }
-        const jobId = parseJobId(submitted.stdout)
-        if (!jobId) {
-          throw new Error('bsub did not report a job id: ' + (submitted.stdout || '').slice(0, 800))
-        }
-
-        const warnings = []
-        const post = await channel.exec(postSubmitCommand(remoteDir, jobId),
-          { timeoutMs: 30_000 })
-        // PEND right after bsub is the expected state, not a failure: the
-        // bjobs block decides which "no marker yet" cases are worth a word.
-        const jobState = classifyBjobsState(post.stdout || '')
-        if (!post.ok) {
-          warnings.push(`post-submit check could not run: ${(post.stderr || post.text).slice(0, 300)}`)
-        }
-        if (post.stdout.includes('__ERRLOG__')) {
-          warnings.push('remote errlog.txt exists — the worker failed to start (use batch_poll for details)')
-        }
-        if (jobState === 'failed') {
-          warnings.push('the job is already EXIT/ZOMBI per bjobs — poll for details')
-        }
-        if (!post.stdout.includes('__STARTED__') && jobState !== 'queued') {
-          if (jobState === 'running') {
-            warnings.push('job is RUN but the .worker_started marker is not there yet — poll to confirm')
-          } else if (jobState === 'done') {
-            warnings.push('job already finished (DONE) before verification — poll to fetch')
-          } else if (jobState !== 'failed' && post.ok) {
-            warnings.push('job state unknown after submit — poll to confirm')
-          }
-        }
-
-        const job = {
-          machine_id: args.machine_id || target.machine?.id || null,
-          machine_name: target.machine?.name || null,
-          remote_root: target.remoteRoot,
-          remote_dir: remoteDir,
-          scripts_dir: scriptsRoot,
-          worker: remoteWorker,
-          worker_args: workerArgs,
-          job_id: jobId,
-          queue,
-          remote_python: remotePython,
-          scheduler: 'lsf',
-          cluster_env: inCluster ? 'in-cluster' : 'out-of-cluster',
-          lsf_node: args.lsf_node != null ? String(args.lsf_node) : null,
-          submitted_at: new Date().toISOString(),
-          total_points: totalFromConfig(runDir),
-        }
-        writeJob(runDir, job)
+        const remoteDir = args.remote_dir
+          ? resolveRemoteDir(target.remoteRoot, args.remote_dir)
+          : await autoNameRemoteDir(channel, target)
+        await probeExisting(channel, remoteDir, { overwrite: args.overwrite })
+        await uploadScriptsAndAssets(channel, plan, target)
+        await uploadRunFiles(channel, plan.files, remoteDir)
+        const launch = scheduler === 'ssh'
+          ? sshLaunchOutcome(await launchSshWorker(channel, {
+            plan, remoteDir, remotePython, overwrite: args.overwrite === true,
+          }))
+          : await launchLsfJob(channel, {
+            plan, remoteDir, remotePython, overwrite: args.overwrite === true,
+            node: args.lsf_node != null ? String(args.lsf_node) : null,
+          })
+        writeJob(runDir, remoteJobRecord({ scheduler, args, target, plan, remoteDir, launch, inCluster, runDir }))
         return {
           ok: true,
-          job_id: jobId,
-          state: post.stdout.includes('__STARTED__') ? 'running'
-            : jobState === 'queued' ? 'queued'
-            : jobState === 'failed' ? 'failed'
-            : 'submitted',
+          job_id: launch.jobId,
+          state: launch.state,
+          // the ssh result names its scheduler; the lsf one never did
+          ...(scheduler === 'ssh' ? { scheduler } : {}),
           remote_dir: remoteDir,
-          scripts_dir: scriptsRoot,
-          warnings: [...preCheckWarnings, ...warnings],
+          scripts_dir: plan.scriptsRoot,
+          warnings: [...preCheckWarnings, ...launch.warnings],
           job_file: path.join(runDir, '.batch_job.json'),
-          output: (submitted.stdout || '').trim().slice(0, 2000),
+          output: launch.output,
         }
       },
     },
@@ -734,7 +970,65 @@ export function batchTools(ctx) {
         const p = resolveProjectTool(ctx.workspaceRegistry, sid, args.project)
         if (p.error) throw new Error(p.error)
         const { settings, warnings: overlayWarnings } = overlaySettingsAt(p.project.path)
-        const job = readJob(runDir)
+        let job = readJob(runDir)
+        // wait_sec (D-004): 0 keeps the single-snapshot contract; a positive
+        // value re-polls every WAIT_GAP_MS until a terminal state or the
+        // deadline, returning the LAST payload (shape unchanged). The blocking
+        // call is the window where the session card live-updates: the card
+        // polls this call's published frames (core/pollframes.js) at its 5 s
+        // client cadence, so the tick gap IS the card's freshness.
+        let waitSec = Math.max(0, Math.min(Number(args.wait_sec) || 0, 600))
+        // A background submit's job file starts in a provisional `submitting`
+        // state and ends in the complete record or a terminal
+        // `submit_failed` one (see remoteJobRecord). The failed form states
+        // its reason here. The provisional form is bridged with LOCAL file
+        // reads only — nothing remote can work before the record carries a
+        // dir and a job id — and a `wait_sec` wait flows straight into the
+        // remote polling below on the remaining budget once the record
+        // completes. A provisional record with no live submit behind it means
+        // the host was restarted mid-submit: stale, never "still staging".
+        if (job?.state === 'submit_failed') throw new Error(submitFailedText(job))
+        if (job?.state === 'submitting') {
+          if (!isLiveSubmit(runDir)) throw new Error(staleSubmittingText(job))
+          const total = Number(job.total_points) || totalFromConfig(runDir) || 0
+          const bridgedAt = Date.now()
+          const bridgeCallId = exec?.callId ?? null
+          try {
+            // the card's zero-exec frame while the bridge ticks
+            if (bridgeCallId) {
+              setPollFrame(bridgeCallId, runDir, {
+                state: 'submitting', job_state: 'submitting', total, completed: 0, succeeded: 0, failed: 0,
+              })
+            }
+            job = await pollUntilTerminal({
+              waitSec, signal: turnSignal, gapMs: BRIDGE_GAP_MS,
+              isTerminal: (j) => j?.state !== 'submitting',
+              tick: () => readJob(runDir) ?? job,
+            })
+          } finally {
+            // the bridge frame dies with this block; the remote poll below
+            // re-seeds the store under the same call id
+            if (bridgeCallId) deletePollFrame(bridgeCallId)
+          }
+          if (job.state === 'submit_failed') throw new Error(submitFailedText(job))
+          if (job.state === 'submitting') {
+            return {
+              ok: true,
+              state: 'submitting',
+              job_state: 'submitting',
+              bg_job_id: job.bg_job_id ?? null,
+              run_dir: runDir,
+              total,
+              completed: 0,
+              succeeded: 0,
+              failed: 0,
+              pending: total,
+              hint: 'the background submit is still staging — no remote call was made; re-poll with wait_sec '
+                + '(local file reads only) or read its milestones with job_output',
+            }
+          }
+          waitSec = Math.max(0, waitSec - (Date.now() - bridgedAt) / 1000)
+        }
         const jobId = args.job_id || job?.job_id
         if (!jobId) throw new Error('no job record: <run_dir>/.batch_job.json is absent and no job_id was passed '
           + '— the batch state is UNCERTAIN (the submit may have been aborted before the job file was written, '
@@ -743,13 +1037,6 @@ export function batchTools(ctx) {
           + 'or pass job_id')
         if (!/^[\w.-]+$/.test(jobId)) throw new Error(`invalid job_id ${JSON.stringify(jobId)} (word/dot/dash only — it is joined into local paths)`)
         let scheduler = args.scheduler || job?.scheduler || 'lsf'
-        // wait_sec (D-004): 0 keeps the single-snapshot contract; a positive
-        // value re-polls every WAIT_GAP_MS until a terminal state or the
-        // deadline, returning the LAST payload (shape unchanged). The blocking
-        // call is the window where the session card live-updates: the card
-        // polls this call's published frames (core/pollframes.js) at its 5 s
-        // client cadence, so the tick gap IS the card's freshness.
-        const waitSec = Math.max(0, Math.min(Number(args.wait_sec) || 0, 600))
         if (scheduler === 'local') {
           // Local submission: the run directory IS the truth — read the shared
           // ladder (sweep_progress.json -> .worker_started -> .batch_job.json

@@ -26,6 +26,9 @@ import { syncAgentsMd } from '../src/core/agentsmd.js'
 import { buildSshCommand, buildSubmitCommand, nextSimDir, parsePollOutput, pluginAssets, pluginScripts, simScriptsDir } from '../src/core/batch.js'
 import { callTool } from '../src/channel/remote.js'
 import { getPollFrame, resetPollFramesForTest } from '../src/core/pollframes.js'
+import {
+  BG_SUBMIT_CONCURRENCY, clearLiveSubmit, isLiveSubmit, resetBgSubmitForTest, withAliasSlot, withSubmitLock,
+} from '../src/core/bgsubmit.js'
 
 const OLD_SIM_SCRIPTS = process.env.HARNESSAMS_SIM_SCRIPTS_DIR
 
@@ -106,7 +109,7 @@ function registryFor(project) {
   return { list: () => [{ id: 'ws-fixture', path: project, title: 'fixture' }] }
 }
 
-function makeCtx({ poll = {}, pollSeq = null, archive = null, failUpload = false, existing = 0, ls = '', post = '777 RUN\n__STARTED__\n', preCheck = {}, project = null } = {}) {
+function makeCtx({ poll = {}, pollSeq = null, archive = null, failUpload = false, existing = 0, ls = '', post = '777 RUN\n__STARTED__\n', preCheck = {}, project = null, jobs = null, route = null } = {}) {
   const calls = []
   const ok = (value) => ({ isError: false, value })
   let seqIdx = 0 // pollSeq cursor: successive __BJOB__ polls shift through the
@@ -115,6 +118,9 @@ function makeCtx({ poll = {}, pollSeq = null, archive = null, failUpload = false
   return {
     calls,
     __fixtureProject: proj,
+    // a host job registry (the background-submit group): read through ctx.get,
+    // the way the tool probes it
+    ...(jobs ? { get: (name) => (name === 'jobs' ? jobs : undefined) } : {}),
     workspaceRegistry: registryFor(proj),
     tools: {
       // spectre_pre_check: registered by default (a passing check); the
@@ -128,6 +134,11 @@ function makeCtx({ poll = {}, pollSeq = null, archive = null, failUpload = false
         calls.push(view)
         const reply = (result) => ({ results: [{ callId: call.id, result }] })
         const a = view.arguments || {}
+        // a test's own routing (a gate, a stateful remote) runs before the defaults
+        if (route) {
+          const custom = await route(view, reply, ok, a)
+          if (custom) return custom
+        }
         if (view.name === 'spectre_pre_check') {
           if (preCheck.fail) {
             return reply(ok({ ok: false, errors: ['format: missing simulator lang=spectre declaration'], warnings: [] }))
@@ -210,7 +221,7 @@ function makeProjectRoot(clusterEnv = 'in-cluster') {
 // A mocked ctx.shell seam (the in-cluster local executor): records every
 // command and answers the same probe shapes the ssh mock does. Any ssh tool
 // call throws — in-cluster paths must never touch dsh-ssh.
-function makeShellCtx({ existing = 0, poll = null, project = null } = {}) {
+function makeShellCtx({ existing = 0, poll = null, project = null, jobs = null } = {}) {
   const proj = project ?? makeAnchoredProject('in-cluster')
   const commands = []
   const okExec = (stdout) => ({
@@ -220,6 +231,7 @@ function makeShellCtx({ existing = 0, poll = null, project = null } = {}) {
   return {
     commands,
     __fixtureProject: proj,
+    ...(jobs ? { get: (name) => (name === 'jobs' ? jobs : undefined) } : {}),
     workspaceRegistry: registryFor(proj),
     shell: {
       resolve: (req) => ({ onExpiry: 'kill', stdoutMaxBytes: 1 << 20, ...req, workdir: req.workdir || process.cwd() }),
@@ -1622,6 +1634,570 @@ test('batch_poll without a job record states the batch uncertainty', async () =>
         && /job_id/.test(e.message),
     )
   } finally {
+    restoreEnv()
+  }
+})
+
+// ---- background submit --------------------------------------------------------
+//
+// A MODEL call's remote submit returns the host's typed job handle at once
+// and runs the remote chain as a ctx.jobs task. The fake registry mirrors the
+// installed contract: start() runs the starter synchronously and returns the
+// id; { cancel, done } are the hooks the test drives.
+
+const BG_EXEC = {
+  callId: 'call-bg-1', rootCallId: 'call-bg-1',
+  agent: { id: 'session-bg111111-2222-3333-4444-555555555555' },
+}
+
+const BG_SUBMIT_ARGS = {
+  machine_id: 'node1', remote_root: '/home/op/sim', worker: 'spectre/spectre_sweep_worker.py',
+}
+
+function makeJobs() {
+  const records = new Map()
+  let seq = 0
+  return {
+    records,
+    start(spec) {
+      const id = `batch_submit-test${++seq}`
+      const record = { id, spec, output: '', outcome: null }
+      record.hooks = spec.run({
+        id,
+        append: (text) => { record.output += text },
+        updateProgress: () => {},
+      })
+      records.set(id, record)
+      return id
+    },
+    cancel(id, reason = 'test kill') {
+      records.get(id).hooks.cancel(reason)
+    },
+    async settle(id) {
+      const record = records.get(id)
+      if (!record.outcome) record.outcome = await record.hooks.done
+      return record.outcome
+    },
+  }
+}
+
+// A gate every remote call except the machine lookup and the pre-check waits
+// on: the foreground must return while the remote side is still closed.
+// `issued` counts the calls that reached the gate, `answered` the ones let
+// through.
+function remoteGate() {
+  let open = false
+  let release
+  const closed = new Promise((r) => { release = r })
+  const issued = []
+  const answered = []
+  return {
+    issued,
+    answered,
+    route: async (view) => {
+      if (['ssh_list', 'spectre_pre_check'].includes(view.name)) return null
+      issued.push(view.name)
+      await (open ? Promise.resolve() : closed)
+      answered.push(view.name)
+      return null
+    },
+    open: () => { open = true; release() },
+  }
+}
+
+// Fails fast when a call that must return at once blocks instead.
+function atMost(promise, ms, message) {
+  let timer
+  const guard = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(message)), ms) })
+  return Promise.race([promise, guard]).finally(() => clearTimeout(timer))
+}
+
+const readJobFile = (run) => JSON.parse(fs.readFileSync(path.join(run, '.batch_job.json'), 'utf8'))
+const todayStamp = () => {
+  const d = new Date()
+  const pad = (n) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}`
+}
+const remotePolls = (ctx) => ctx.calls.filter((c) => c.name === 'ssh_exec' && String(c.arguments.command).includes('__BJOB__'))
+const bsubCalls = (ctx) => ctx.calls.filter((c) => c.name === 'ssh_exec' && String(c.arguments.command).includes('bsub -q'))
+
+test('background submit: a model call returns the handle at once; the task lands the three-state job file', async () => {
+  try {
+    resetBgSubmitForTest()
+    resetPollFramesForTest()
+    const jobs = makeJobs()
+    const gate = remoteGate()
+    const ctx = makeCtx({
+      jobs, route: gate.route,
+      preCheck: { warnings: ['params: swept parameter SW is never referenced by the circuit'] },
+    })
+    const run = makeRunDir()
+    const res = await atMost(tool(ctx, 'batch_submit').execute({ run_dir: run, ...BG_SUBMIT_ARGS }, BG_EXEC),
+      2000, 'the foreground blocked on the remote chain instead of returning the handle')
+    // the typed handle, the foreground warnings riding along
+    assert.equal(res.kind, 'background')
+    assert.equal(res.jobId, 'batch_submit-test1')
+    assert.equal(res.state, 'submitting')
+    assert.equal(res.run_dir, run)
+    assert.ok(res.warnings.some((w) => String(w).includes('never referenced')), 'pre-check warnings ride the handle')
+    assert.match(res.hint, /batch_poll \{run_dir, wait_sec\}/)
+    // returned while the remote side was still closed: the task is already
+    // running (it may have issued its first call) but nothing was answered
+    assert.equal(gate.answered.length, 0)
+    assert.equal(jobs.records.get(res.jobId).outcome, null, 'the task is still in flight')
+    assert.ok(gate.issued.every((n) => ['ssh_upload', 'ssh_exec'].includes(n)), gate.issued.join(','))
+    // the provisional record: every launch-independent field, no dir, no job id
+    const t0 = readJobFile(run)
+    assert.equal(t0.state, 'submitting')
+    assert.equal(t0.bg_job_id, res.jobId)
+    assert.ok(t0.started_at)
+    assert.equal(t0.job_id, undefined)
+    assert.equal(t0.remote_dir, undefined)
+    assert.equal(t0.scheduler, 'lsf')
+    assert.equal(t0.machine_id, 'node1')
+    assert.equal(t0.remote_python, 'python3')
+    assert.equal(t0.total_points, 2)
+    assert.equal(isLiveSubmit(run), true)
+    // the registry saw the session as owner and the call as its tool call
+    const spec = jobs.records.get(res.jobId).spec
+    assert.equal(spec.kind, 'batch_submit')
+    assert.equal(spec.owner, BG_EXEC.agent.id)
+    assert.equal(spec.toolCall.callId, BG_EXEC.callId)
+    assert.equal(spec.label, `hams-${path.basename(run)}`)
+    // a snapshot poll on the provisional record: local reads only
+    const snap = await tool(ctx, 'batch_poll').execute({ run_dir: run }, { callId: 'poll-snap' })
+    assert.equal(snap.ok, true)
+    assert.equal(snap.state, 'submitting')
+    assert.equal(snap.total, 2)
+    assert.equal(snap.bg_job_id, res.jobId)
+    assert.match(snap.hint, /no remote call was made/)
+    assert.equal(remotePolls(ctx).length, 0, 'no remote poll while submitting')
+    assert.equal(getPollFrame('poll-snap'), null, 'the bridge frame dies with the call')
+    // release: scripts tree -> naming -> mkdir + probe -> run files -> bsub -> post-check
+    gate.open()
+    assert.deepEqual(await jobs.settle(res.jobId), { status: 'completed', detail: 'lsf job 777 running' })
+    const t1 = readJobFile(run)
+    assert.equal(t1.state, undefined, 'the complete record carries no state key')
+    assert.equal(t1.job_id, '777')
+    assert.equal(t1.remote_dir, `/home/op/sim/RawResults/Sim0_${todayStamp()}_batch1`)
+    assert.equal(t1.bg_job_id, res.jobId)
+    assert.ok(t1.submitted_at >= t0.started_at)
+    assert.equal(t1.total_points, 2)
+    assert.equal(isLiveSubmit(run), false, 'the live entry dies with the task')
+    // order inside the task: the scripts tree uploads before the naming
+    // listing; the probe exec places the dir first
+    const firstUpload = ctx.calls.findIndex((c) => c.name === 'ssh_upload')
+    const naming = ctx.calls.findIndex((c) => c.name === 'ssh_exec' && String(c.arguments.command).includes('__NOROOT__'))
+    assert.ok(firstUpload >= 0 && naming > firstUpload, 'scripts tree first, naming inside the critical section')
+    const probe = ctx.calls.find((c) => c.name === 'ssh_exec' && String(c.arguments.command).includes('mkdir -p'))
+    assert.ok(probe, 'the dir is placed with an explicit mkdir')
+    assert.ok(String(probe.arguments.command).includes('wc -l'), 'placeholder and point_meta probe share one exec')
+    const uploads = ctx.calls.filter((c) => c.name === 'ssh_upload').map((c) => c.arguments.remotePath)
+    assert.ok(uploads.includes(`${t1.remote_dir}/template.scs`))
+    assert.ok(uploads.includes('/home/op/sim/.harnessams/scripts/spectre/spectre_sweep_worker.py'))
+    // the ring carries the milestones the completion notice inlines
+    const ring = jobs.records.get(res.jobId).output
+    assert.match(ring, /remote_dir \/home\/op\/sim\/RawResults\/Sim0_/)
+    assert.match(ring, /run dir uploaded \(2 file\(s\)\)/)
+    assert.match(ring, /bsub 777 running -> \/home\/op\/sim\/RawResults\//)
+    // the next poll sees the remote truth, not a leftover provisional state
+    const after = await tool(ctx, 'batch_poll').execute({ run_dir: run }, { callId: 'poll-after' })
+    assert.equal(after.state, 'completed', JSON.stringify(after))
+    assert.equal(after.job_id, '777')
+    assert.equal(remotePolls(ctx).length, 1)
+  } finally {
+    resetBgSubmitForTest()
+    resetPollFramesForTest()
+    restoreEnv()
+  }
+})
+
+test('background submit: a foreground validation failure registers no job and leaves no job file', async () => {
+  try {
+    resetBgSubmitForTest()
+    const jobs = makeJobs()
+    const ctx = makeCtx({ jobs, preCheck: { fail: true } })
+    const run = makeRunDir()
+    await assert.rejects(() => tool(ctx, 'batch_submit').execute({ run_dir: run, ...BG_SUBMIT_ARGS }, BG_EXEC),
+      /spectre pre-check failed/)
+    assert.equal(jobs.records.size, 0)
+    assert.ok(!fs.existsSync(path.join(run, '.batch_job.json')))
+    // the scheduler gate and the worker check stop the same way, before the registry
+    const gateCtx = makeCtx({ jobs })
+    await assert.rejects(() => tool(gateCtx, 'batch_submit').execute(
+      { run_dir: makeRunDir(), ...BG_SUBMIT_ARGS, scheduler: 'ssh' }, BG_EXEC),
+    /does not match the project's scheduler setting/)
+    const workerCtx = makeCtx({ jobs })
+    await assert.rejects(() => tool(workerCtx, 'batch_submit').execute(
+      { run_dir: makeRunDir(), ...BG_SUBMIT_ARGS, worker: 'spectre/no_such_worker.py' }, BG_EXEC),
+    /worker script not found under the project sim_scripts_dir/)
+    assert.equal(jobs.records.size, 0)
+    // the registry's own preflight rejection surfaces as-is (host wording,
+    // action item included), with nothing provisional left behind
+    const limited = makeJobs()
+    limited.start = () => {
+      throw new Error('background job limit reached for this owner (limit: 10); use job_kill to stop an unneeded job, wait for it to finish, then retry')
+    }
+    const limCtx = makeCtx({ jobs: limited })
+    const run3 = makeRunDir()
+    await assert.rejects(() => tool(limCtx, 'batch_submit').execute({ run_dir: run3, ...BG_SUBMIT_ARGS }, BG_EXEC),
+      /background job limit reached for this owner/)
+    assert.ok(!fs.existsSync(path.join(run3, '.batch_job.json')))
+    assert.equal(isLiveSubmit(run3), false)
+  } finally {
+    resetBgSubmitForTest()
+    restoreEnv()
+  }
+})
+
+test('batch_poll wait_sec bridges a live submitting record with local reads, then flows into the remote poll', async () => {
+  try {
+    resetBgSubmitForTest()
+    resetPollFramesForTest()
+    const jobs = makeJobs()
+    const gate = remoteGate()
+    const ctx = makeCtx({ jobs, route: gate.route })
+    const run = makeRunDir()
+    const res = await tool(ctx, 'batch_submit').execute({ run_dir: run, ...BG_SUBMIT_ARGS }, BG_EXEC)
+    // a blocking poll on the provisional record: local file reads only...
+    const t0 = Date.now()
+    const poll = tool(ctx, 'batch_poll').execute({ run_dir: run, wait_sec: 10 }, { callId: 'poll-bridge' })
+    await new Promise((r) => setTimeout(r, 1500))
+    assert.equal(getPollFrame('poll-bridge')?.frame.state, 'submitting', 'the card reads the submitting frame with zero exec')
+    assert.equal(remotePolls(ctx).length, 0, 'no remote poll during the bridge')
+    // ...until the record completes: the SAME call continues into the remote poll
+    gate.open()
+    await jobs.settle(res.jobId)
+    const frame = await poll
+    const elapsed = Date.now() - t0
+    assert.equal(frame.state, 'completed', JSON.stringify(frame))
+    assert.equal(frame.job_id, '777')
+    assert.equal(frame.total, 2)
+    assert.equal(remotePolls(ctx).length, 1, 'one remote poll after the bridge')
+    assert.ok(elapsed < 8000, `bridged in ${elapsed} ms — the remaining budget, not a fresh wait_sec`)
+    assert.equal(getPollFrame('poll-bridge'), null, 'the store entry dies with the call')
+  } finally {
+    resetBgSubmitForTest()
+    resetPollFramesForTest()
+    restoreEnv()
+  }
+})
+
+test('batch_poll: a submit_failed record states the failing step; a submitting record with no live task is stale', async () => {
+  const run = makeRunDir()
+  try {
+    resetBgSubmitForTest()
+    const ctx = makeCtx()
+    const file = path.join(run, '.batch_job.json')
+    const base = { scheduler: 'lsf', machine_id: 'node1', remote_root: '/home/op/sim', total_points: 2 }
+    fs.writeFileSync(file, JSON.stringify({
+      ...base, state: 'submit_failed', step: 'upload', error: 'upload failed for template.scs: denied',
+      bg_job_id: 'batch_submit-x',
+    }))
+    await assert.rejects(() => tool(ctx, 'batch_poll').execute({ run_dir: run }, {}),
+      /batch submit failed at the upload step: upload failed for template\.scs: denied .*overwrite: true if the remote dir holds a partial batch/)
+    // a bsub that was sent but reported no id: the text says to check bjobs first
+    fs.writeFileSync(file, JSON.stringify({
+      ...base, state: 'submit_failed', step: 'bsub', error: 'bsub did not report a job id: odd output',
+    }))
+    await assert.rejects(() => tool(ctx, 'batch_poll').execute({ run_dir: run }, {}),
+      /WAS sent: check bjobs before re-submitting/)
+    // a provisional record with no live task behind it (the host was
+    // restarted mid-submit): stale at once, with the start time and the
+    // re-verify guidance — never a "still staging" wait
+    fs.writeFileSync(file, JSON.stringify({
+      ...base, state: 'submitting', started_at: '2026-12-03T00:00:00.000Z', bg_job_id: 'batch_submit-y',
+    }))
+    const t0 = Date.now()
+    await assert.rejects(() => tool(ctx, 'batch_poll').execute({ run_dir: run, wait_sec: 5 }, {}),
+      /stale submitting record \(started_at 2026-12-03T00:00:00\.000Z, .*restarted mid-submit.*re-submit with overwrite: true/)
+    assert.ok(Date.now() - t0 < 1000, 'a stale record does not burn the wait')
+    assert.equal(ctx.calls.length, 0, 'a stale record costs no remote call')
+  } finally {
+    resetBgSubmitForTest()
+    restoreEnv()
+  }
+})
+
+test('background submit: a failure before the launch leaves a submit_failed record with its step', async () => {
+  try {
+    resetBgSubmitForTest()
+    const jobs = makeJobs()
+    const ctx = makeCtx({ jobs, failUpload: true })
+    const run = makeRunDir()
+    const res = await tool(ctx, 'batch_submit').execute({ run_dir: run, ...BG_SUBMIT_ARGS }, BG_EXEC)
+    const outcome = await jobs.settle(res.jobId)
+    assert.equal(outcome.status, 'failed')
+    assert.match(outcome.detail, /upload failed/)
+    const job = readJobFile(run)
+    assert.equal(job.state, 'submit_failed')
+    assert.equal(job.step, 'scripts_upload')
+    assert.match(job.error, /upload failed for common\/common_sweep_engine\.py: upload denied/)
+    assert.equal(job.bg_job_id, res.jobId)
+    assert.equal(job.job_id, undefined)
+    assert.equal(job.started_at <= job.started_at, true)
+    assert.equal(isLiveSubmit(run), false)
+    assert.equal(bsubCalls(ctx).length, 0, 'a pre-launch failure never reaches bsub')
+    // the next poll says what happened instead of the old "no job record" guess
+    await assert.rejects(() => tool(ctx, 'batch_poll').execute({ run_dir: run }, {}),
+      /batch submit failed at the scripts_upload step: upload failed for common\/common_sweep_engine\.py/)
+    // the clobber probe is another pre-launch stop, recorded with its own step
+    const clobberCtx = makeCtx({ jobs, existing: 3 })
+    const run2 = makeRunDir()
+    const res2 = await tool(clobberCtx, 'batch_submit').execute({ run_dir: run2, ...BG_SUBMIT_ARGS }, BG_EXEC)
+    assert.equal((await jobs.settle(res2.jobId)).status, 'failed')
+    const job2 = readJobFile(run2)
+    assert.equal(job2.state, 'submit_failed')
+    assert.equal(job2.step, 'probe')
+    assert.match(job2.error, /already holds 3 point_meta\.json/)
+    assert.equal(bsubCalls(clobberCtx).length, 0)
+  } finally {
+    resetBgSubmitForTest()
+    restoreEnv()
+  }
+})
+
+test('background submit: a cancel before the launch stops the submit; once bsub is sent the launch runs to its record', async () => {
+  try {
+    resetBgSubmitForTest()
+    // (a) cancelled while the run-dir files upload: nothing is submitted
+    {
+      const jobs = makeJobs()
+      let parked
+      const parkedP = new Promise((r) => { parked = r })
+      let open = false
+      let release
+      const closed = new Promise((r) => { release = r })
+      const ctx = makeCtx({
+        jobs,
+        route: async (view) => {
+          if (view.name === 'ssh_upload' && String(view.arguments.remotePath).includes('/batch1/')) {
+            parked()
+            await (open ? Promise.resolve() : closed)
+          }
+          return null
+        },
+      })
+      const run = makeRunDir()
+      const res = await tool(ctx, 'batch_submit').execute({ run_dir: run, remote_dir: 'batch1', ...BG_SUBMIT_ARGS }, BG_EXEC)
+      await parkedP
+      jobs.cancel(res.jobId, 'user killed')
+      open = true
+      release()
+      const outcome = await jobs.settle(res.jobId)
+      assert.equal(outcome.status, 'killed')
+      assert.match(outcome.detail, /cancelled before the launch \(user killed\)/)
+      const job = readJobFile(run)
+      assert.equal(job.state, 'submit_failed')
+      assert.equal(job.step, 'upload')
+      assert.match(job.error, /cancelled before the launch \(user killed\) — nothing was submitted/)
+      assert.equal(bsubCalls(ctx).length, 0, 'nothing was submitted')
+      // a cancel is idempotent on the hook
+      jobs.records.get(res.jobId).hooks.cancel('again')
+    }
+    // (b) cancelled while bsub is in flight: the launch ignores the signal
+    // and the complete record lands — a sent bsub never becomes an orphan
+    {
+      const jobs = makeJobs()
+      let parked
+      const parkedP = new Promise((r) => { parked = r })
+      let open = false
+      let release
+      const closed = new Promise((r) => { release = r })
+      const ctx = makeCtx({
+        jobs,
+        route: async (view) => {
+          if (view.name === 'ssh_exec' && String(view.arguments.command).includes('bsub -q')) {
+            parked()
+            await (open ? Promise.resolve() : closed)
+          }
+          return null
+        },
+      })
+      const run = makeRunDir()
+      const res = await tool(ctx, 'batch_submit').execute({ run_dir: run, remote_dir: 'batch2', ...BG_SUBMIT_ARGS }, BG_EXEC)
+      await parkedP
+      jobs.cancel(res.jobId, 'user killed')
+      open = true
+      release()
+      const outcome = await jobs.settle(res.jobId)
+      assert.equal(outcome.status, 'completed')
+      const job = readJobFile(run)
+      assert.equal(job.state, undefined)
+      assert.equal(job.job_id, '777')
+      assert.equal(job.bg_job_id, res.jobId)
+    }
+  } finally {
+    resetBgSubmitForTest()
+    restoreEnv()
+  }
+})
+
+test('background submit: concurrent submits name distinct dirs (each dir is placed before the next listing)', async () => {
+  try {
+    resetBgSubmitForTest()
+    const jobs = makeJobs()
+    const placed = []
+    // a stateful remote: the naming listing answers whatever the mkdir
+    // placeholders have placed so far
+    const ctx = makeCtx({
+      jobs,
+      route: async (view, reply, ok) => {
+        const cmd = String(view.arguments?.command || '')
+        if (cmd.includes('mkdir -p')) {
+          const m = /mkdir -p \\"(.+?)\\"/.exec(cmd)
+          assert.ok(m, cmd)
+          await new Promise((r) => setTimeout(r, 5))
+          placed.push(path.posix.basename(m[1]))
+          return reply(ok({ success: true, exitCode: 0, timedOut: false, stdout: '0\n', stderr: '', durationMs: 3 }))
+        }
+        if (cmd.includes('__NOROOT__')) {
+          return reply(ok({ success: true, exitCode: 0, timedOut: false, stdout: `${placed.join('\n')}\n`, stderr: '', durationMs: 3 }))
+        }
+        return null
+      },
+    })
+    const runs = [makeRunDir(), makeRunDir(), makeRunDir()]
+    const handles = []
+    for (const run of runs) {
+      handles.push(await tool(ctx, 'batch_submit').execute(
+        { run_dir: run, ...BG_SUBMIT_ARGS }, { ...BG_EXEC, callId: `call-${handles.length}` }))
+    }
+    await Promise.all(handles.map((h) => jobs.settle(h.jobId)))
+    const dirs = runs.map((run) => readJobFile(run).remote_dir)
+    assert.equal(new Set(dirs).size, 3, dirs.join('\n'))
+    const stamp = todayStamp()
+    assert.deepEqual([...dirs].map((d) => path.posix.basename(d)).sort(),
+      [`Sim0_${stamp}_batch1`, `Sim0_${stamp}_batch2`, `Sim0_${stamp}_batch3`])
+    for (const run of runs) assert.equal(readJobFile(run).job_id, '777')
+  } finally {
+    resetBgSubmitForTest()
+    restoreEnv()
+  }
+})
+
+test('bgsubmit: the submit lock is FIFO and exclusive; the alias slots cap concurrency; a cancelled waiter never runs', async () => {
+  resetBgSubmitForTest()
+  try {
+    // lock: three holders on one key never overlap, arrival order preserved
+    const order = []
+    let inside = 0
+    const hold = (tag) => withSubmitLock('/root', async () => {
+      inside += 1
+      assert.equal(inside, 1, 'one holder at a time')
+      order.push(tag)
+      await new Promise((r) => setTimeout(r, 5))
+      inside -= 1
+    })
+    await Promise.all([hold('a'), hold('b'), hold('c')])
+    assert.deepEqual(order, ['a', 'b', 'c'])
+    // a different key does not wait on a busy one
+    let free
+    const busy = new Promise((r) => { free = r })
+    const holder = withSubmitLock('/k', () => busy)
+    const other = await withSubmitLock('/other', () => 'ran')
+    assert.equal(other, 'ran')
+    // a cancelled lock waiter releases its turn for the next one
+    const ac = new AbortController()
+    const waiter = withSubmitLock('/k', () => assert.fail('a cancelled lock waiter must not run'), ac.signal)
+    let thirdRan = false
+    const third = withSubmitLock('/k', async () => { thirdRan = true })
+    ac.abort('test kill')
+    await assert.rejects(() => waiter, /cancelled while queued: test kill/)
+    free()
+    await holder
+    await third
+    assert.equal(thirdRan, true)
+    // an already-aborted task never enters
+    await assert.rejects(() => withAliasSlot('node1', () => assert.fail('must not run'), AbortSignal.abort('pre')),
+      /cancelled while queued: pre/)
+    // slots: six tasks on one alias, at most BG_SUBMIT_CONCURRENCY at once
+    let active = 0
+    let peak = 0
+    const task = (alias) => withAliasSlot(alias, async () => {
+      active += 1
+      peak = Math.max(peak, active)
+      await new Promise((r) => setTimeout(r, 5))
+      active -= 1
+    })
+    await Promise.all(Array.from({ length: 6 }, () => task('node1')))
+    assert.equal(peak, BG_SUBMIT_CONCURRENCY)
+    // an alias-less task is not limited
+    peak = 0
+    await Promise.all(Array.from({ length: 6 }, () => task(null)))
+    assert.equal(peak, 6)
+    // a cancelled slot waiter leaves the queue without taking a slot
+    let releaseHolders
+    const holding = new Promise((r) => { releaseHolders = r })
+    const holders = Array.from({ length: BG_SUBMIT_CONCURRENCY }, () => withAliasSlot('node1', () => holding))
+    await new Promise((r) => setImmediate(r))
+    const ac2 = new AbortController()
+    const queued = withAliasSlot('node1', () => assert.fail('a cancelled slot waiter must not run'), ac2.signal)
+    ac2.abort('test kill')
+    await assert.rejects(() => queued, /cancelled while queued: test kill/)
+    releaseHolders()
+    await Promise.all(holders)
+    // the pool is clean again: the full capacity is back
+    peak = 0
+    await Promise.all(Array.from({ length: 6 }, () => task('node1')))
+    assert.equal(peak, BG_SUBMIT_CONCURRENCY)
+  } finally {
+    resetBgSubmitForTest()
+  }
+})
+
+test('background submit: the hams-sim- funnel and a registry-less host stay inline; ssh and in-cluster run the same task', async () => {
+  const shared = makeSharedRoot()
+  const localShared = path.resolve(shared)
+  try {
+    resetBgSubmitForTest()
+    // the internal funnel: foreground result, no job registered
+    const jobs = makeJobs()
+    const ctx = makeCtx({ jobs })
+    const run = makeRunDir()
+    const res = await tool(ctx, 'batch_submit').execute({ run_dir: run, remote_dir: 'batch1', ...BG_SUBMIT_ARGS },
+      { callId: 'hams-sim-abc', agent: BG_EXEC.agent })
+    assert.equal(res.kind, undefined)
+    assert.equal(res.ok, true)
+    assert.equal(res.job_id, '777')
+    assert.equal(jobs.records.size, 0, 'the funnel never registers a job')
+    assert.equal(readJobFile(run).job_id, '777')
+    // ctx.get present, jobs service absent: inline too
+    const bare = makeCtx()
+    bare.get = () => undefined
+    const res2 = await tool(bare, 'batch_submit').execute({ run_dir: makeRunDir(), remote_dir: 'batch2', ...BG_SUBMIT_ARGS }, BG_EXEC)
+    assert.equal(res2.ok, true)
+    assert.equal(res2.kind, undefined)
+    // scheduler=ssh through the task
+    const sshJobs = makeJobs()
+    const sshProj = makeAnchoredProject('out-of-cluster', { scheduler: 'ssh', machine_id: 'node1', remote_root: '/home/op/sim' })
+    const sctx = makeCtx({ jobs: sshJobs, project: sshProj })
+    const srun = makeRunDir()
+    const sres = await tool(sctx, 'batch_submit').execute(
+      { run_dir: srun, remote_dir: 'fore', ...BG_SUBMIT_ARGS, scheduler: 'ssh' }, BG_EXEC)
+    assert.equal(sres.kind, 'background')
+    assert.equal((await sshJobs.settle(sres.jobId)).status, 'completed')
+    const sjob = readJobFile(srun)
+    assert.equal(sjob.scheduler, 'ssh')
+    assert.match(sjob.job_id, /^ssh-\d+$/)
+    assert.match(sshJobs.records.get(sres.jobId).output, /worker ssh-\d+ running -> \/home\/op\/sim\/fore/)
+    // in-cluster LSF: the same task over the local shell seam (no alias, no slot)
+    const icJobs = makeJobs()
+    const icctx = makeShellCtx({ jobs: icJobs })
+    const icrun = makeRunDir()
+    const icres = await tool(icctx, 'batch_submit').execute(
+      { run_dir: icrun, remote_dir: 'batch1', remote_root: shared, worker: 'spectre/spectre_sweep_worker.py' }, BG_EXEC)
+    assert.equal(icres.kind, 'background')
+    assert.equal((await icJobs.settle(icres.jobId)).status, 'completed')
+    const icjob = readJobFile(icrun)
+    assert.equal(icjob.job_id, '777')
+    assert.equal(icjob.cluster_env, 'in-cluster')
+    assert.equal(icjob.machine_id, null)
+    assert.ok(fs.existsSync(path.join(localShared, 'batch1', 'template.scs')))
+    assert.ok(icctx.commands.some((c) => c.includes('mkdir -p')), 'the dir is placed before the probe')
+  } finally {
+    resetBgSubmitForTest()
+    fs.rmSync(localShared, { recursive: true, force: true })
     restoreEnv()
   }
 })

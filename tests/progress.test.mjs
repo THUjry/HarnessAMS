@@ -15,6 +15,7 @@ import { projectRootOf, readRunProgress } from '../src/core/progress_files.js'
 import { summarizeProject } from '../src/server/progress.js'
 import { resetRemoteCacheForTest } from '../src/server/progressRemote.js'
 import { setPollFrame, resetPollFramesForTest } from '../src/core/pollframes.js'
+import { clearLiveSubmit, markLiveSubmit, resetBgSubmitForTest } from '../src/core/bgsubmit.js'
 
 async function makeHandler(registryList = [], ctxExtra = {}) {
   const handler = await registerRoutes({ workspaceRegistry: { list: () => registryList }, ...ctxExtra })
@@ -475,6 +476,60 @@ test('progress: GET /api/progress-remote serves an in-flight poll frame by callI
       resetPollFramesForTest()
     }
   } finally {
+    await rm(proj, { recursive: true, force: true })
+  }
+})
+
+test('progress: a provisional or failed submit record answers without a remote poll', async () => {
+  const proj = await mkdtemp(path.join(tmpdir(), 'hams-prog-submit-'))
+  try {
+    const run = path.join(proj, 'RawResults', 'Sim0_20261203_batch1')
+    await mkdir(run, { recursive: true })
+    const file = path.join(run, '.batch_job.json')
+    const base = { scheduler: 'lsf', machine_id: 'node1', remote_root: '/home/op/sim', total_points: 4 }
+    const ssh = sshTools()
+    const call = await makeHandler([{ id: 'w1', path: proj, sessionIds: ['s1'], title: 'p' }], { tools: ssh.tools })
+    const url = '/api/progress-remote?runDir=' + encodeURIComponent(run) + '&sessionId=s1'
+    const ladder = () => readRunProgress(run)
+    resetBgSubmitForTest()
+    resetRemoteCacheForTest()
+    // submitting with a live task behind it: the 0/N first frame, zero exec
+    markLiveSubmit(run, { bgJobId: 'batch_submit-a', startedAt: '2026-12-03T00:00:00.000Z' })
+    await writeFile(file, JSON.stringify({ ...base, state: 'submitting', bg_job_id: 'batch_submit-a', started_at: '2026-12-03T00:00:00.000Z' }))
+    const live = await call(url)
+    assert.equal(live.code, 200)
+    assert.equal(live.body.remote, true)
+    assert.equal(live.body.submitting, true)
+    assert.equal(live.body.state, 'submitting')
+    assert.equal(live.body.total, 4)
+    assert.equal(live.body.completed, 0)
+    assert.equal(live.body.updated_at, '2026-12-03T00:00:00.000Z')
+    assert.equal(ladder().status, 'submitting', 'the local ladder agrees')
+    assert.equal(ladder().source, 'job')
+    assert.equal(ladder().error, undefined)
+    // submitting with no live task: the host was restarted mid-submit
+    clearLiveSubmit(run)
+    resetRemoteCacheForTest()
+    const stale = await call(url)
+    assert.equal(stale.code, 200)
+    assert.equal(stale.body.unreachable, true)
+    assert.match(String(stale.body.error), /stale submitting record \(started_at 2026-12-03T00:00:00\.000Z\).*restarted/)
+    assert.equal(ladder().status, 'failed')
+    assert.match(String(ladder().error), /stale submitting record.*restarted mid-submit/)
+    // a failed submit: the reason on both faces
+    await writeFile(file, JSON.stringify({ ...base, state: 'submit_failed', step: 'upload', error: 'upload denied', bg_job_id: 'batch_submit-a' }))
+    resetRemoteCacheForTest()
+    const failed = await call(url)
+    assert.equal(failed.code, 200)
+    assert.equal(failed.body.unreachable, true)
+    assert.match(String(failed.body.error), /submit failed at the upload step: upload denied/)
+    assert.equal(ladder().status, 'failed')
+    assert.match(String(ladder().error), /upload denied/)
+    assert.equal(ladder().failed, 0, 'nothing ran: no point counts as failed')
+    assert.equal(summarizeProject(proj).batches[0].status, 'failed', 'the project summary carries the state')
+    assert.equal(ssh.calls.length, 0, 'a record without a job id never costs a remote call')
+  } finally {
+    resetBgSubmitForTest()
     await rm(proj, { recursive: true, force: true })
   }
 })
