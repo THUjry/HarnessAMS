@@ -524,6 +524,28 @@ test('store: fresh projects seed the two default local demo tasks, idempotently'
     await deleteAutomation(dir, { key: purge.key })
     const third = await ensureDefaultAutomation(dir)
     assert.equal(third.created, false)
+    // the seeded copy follows the language the client renders in: zh names and
+    // descriptions for lang=zh, the command files stay language-neutral
+    const dirZh = await fsp.mkdtemp(path.join(os.tmpdir(), 'hams-auto-zh-'))
+    try {
+      const zh = await ensureDefaultAutomation(dirZh, { lang: 'zh' })
+      assert.equal(zh.created, true)
+      const { automations: zhEntries } = await readAutomations(dirZh)
+      assert.deepEqual(zhEntries.map((a) => a.name), ['\u5217\u51FA\u56DE\u6536\u7AD9', '\u6E05\u7A7A\u5783\u573E\u6876'])
+      assert.notEqual(zhEntries[0].description, demo.description, 'the description is localized too')
+      assert.notEqual(zhEntries[1].description, purge.description)
+      assert.deepEqual(zhEntries.map((a) => a.files), [['list-trash.txt'], ['empty-trash.txt']])
+      assert.equal(await fsp.readFile(path.join(commandDirPath(dirZh), 'list-trash.txt'), 'utf8'),
+        'safe_trash {"action":"list"}')
+    } finally { await rmrf(dirZh) }
+    // an unknown lang seeds the en copy
+    const dirJunk = await fsp.mkdtemp(path.join(os.tmpdir(), 'hams-auto-junk-'))
+    try {
+      await ensureDefaultAutomation(dirJunk, { lang: 'fr' })
+      const { automations: junk } = await readAutomations(dirJunk)
+      assert.deepEqual(junk.map((a) => a.name), ['List project trash', 'Empty project trash'])
+      assert.equal(junk[0].description, demo.description)
+    } finally { await rmrf(dirJunk) }
   } finally { await rmrf(dir) }
 })
 

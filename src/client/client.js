@@ -2202,7 +2202,9 @@ window.__ModuleLoader__.load({
     // toolchain pins from the plugin-global node memory (NO script staging and
     // NO sim_scripts_dir flip since D-002 — the package location stays the
     // scripts root). All of it idempotent server-side; the Set only keeps the
-    // traffic down (a failed init is not retried).
+    // traffic down (a failed init is not retried). The body carries the
+    // language the sidebar is rendered in: the default demo tasks seeded on
+    // a store-less project take their name/description from it.
     const projectInitFired = new Set()
     function ensureProjectInit(projectPath, sessionId) {
       if (!projectPath || projectInitFired.has(projectPath)) return
@@ -2210,7 +2212,7 @@ window.__ModuleLoader__.load({
       fetchJson(API + '/project-init', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ sessionId }),
+        body: JSON.stringify({ sessionId, lang: effectiveLang() }),
       }).catch(() => { /* best-effort; the self-check start re-stages */ })
     }
 

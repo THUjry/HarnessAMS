@@ -1357,6 +1357,24 @@ test('routes: project-init + global-config + project facts', async () => {
     const init2 = await postInit()
     assert.equal(init2.code, 200)
     assert.equal(init2.body.fresh, false)
+    // the seeded demo copy follows the client language riding the body: a
+    // zh-UI sidebar gets zh task names; the body-less call above seeded en
+    const projectZh = path.join(tmp, 'proj-zh')
+    await fsp.mkdir(projectZh, { recursive: true })
+    const enStore = JSON.parse(fs.readFileSync(path.join(projectPath, '.harnessams', 'automation.json'), 'utf8'))
+    assert.deepEqual(enStore.automations.map((a) => a.name), ['List project trash', 'Empty project trash'])
+    ctx.workspaceRegistry.list = () => [
+      { id: 'ws1', path: projectPath, title: 'P', sessionIds: ['s1'] },
+      { id: 'ws2', path: projectZh, title: 'P2', sessionIds: ['s2'] },
+    ]
+    const initZh = await driveRoute(routes, {
+      method: 'POST', url: '/harnessams/api/project-init', headers: {},
+      async *[Symbol.asyncIterator]() { yield Buffer.from(JSON.stringify({ sessionId: 's2', lang: 'zh' })) },
+    })
+    assert.equal(initZh.code, 200, JSON.stringify(initZh.body))
+    assert.equal(initZh.body.automation_seeded, true)
+    const zhStore = JSON.parse(fs.readFileSync(path.join(projectZh, '.harnessams', 'automation.json'), 'utf8'))
+    assert.deepEqual(zhStore.automations.map((a) => a.name), ['\u5217\u51FA\u56DE\u6536\u7AD9', '\u6E05\u7A7A\u5783\u573E\u6876'])
 
     // global-config: the freshness window round-trips; junk is refused
     const putCfg = (body) => driveRoute(routes, {

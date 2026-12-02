@@ -898,31 +898,53 @@ export async function commandFileMeta(workspacePath, name) {
 // trash (names, original paths, trashed times, sizes), then purging every
 // entry of it. Seeded exactly when automation.json does not exist yet (the
 // project-init moment); deleting a task (the store file then exists) does not
-// resurrect it.
+// resurrect it. The name/description copy follows the language the sidebar is
+// rendered in — the client's effectiveLang() rides the project-init body as
+// lang (the same plumbing as the run/analyze routes); absent or unknown = en.
 const DEFAULT_TASKS = [
   {
     file: 'list-trash.txt',
     command: 'safe_trash {"action":"list"}',
-    name: 'List project trash',
-    description: 'Demo task: runs the safe_trash tool with action=list — prints every entry '
-      + 'currently in this project\'s trash directory (name, original path, trashed time, size). '
-      + 'Local mode: each command line is a tool call executed on this host, no ssh wrapper.',
+    name: {
+      en: 'List project trash',
+      zh: '\u5217\u51FA\u56DE\u6536\u7AD9',
+    },
+    description: {
+      en: 'Demo task: runs the safe_trash tool with action=list — prints every entry '
+        + 'currently in this project\'s trash directory (name, original path, trashed time, size). '
+        + 'Local mode: each command line is a tool call executed on this host, no ssh wrapper.',
+      zh: '\u793A\u4F8B\u4EFB\u52A1\uFF1A\u8C03\u7528 safe_trash \u5DE5\u5177\u7684 list \u52A8\u4F5C\u2014\u2014'
+        + '\u5217\u51FA\u672C\u9879\u76EE\u56DE\u6536\u7AD9\u76EE\u5F55\u4E2D\u7684\u5168\u90E8\u6761\u76EE'
+        + '\uFF08\u540D\u79F0\u3001\u539F\u8DEF\u5F84\u3001\u56DE\u6536\u65F6\u95F4\u3001\u5927\u5C0F\uFF09\u3002'
+        + '\u672C\u5730\u6A21\u5F0F\uFF1A\u6BCF\u884C\u547D\u4EE4\u5373\u4E00\u6B21\u5DE5\u5177\u8C03\u7528'
+        + '\uFF0C\u5728\u672C\u673A\u6267\u884C\uFF0C\u4E0D\u5957 ssh \u58F3\u3002',
+    },
   },
   {
     file: 'empty-trash.txt',
     command: 'safe_trash {"action":"empty"}',
-    name: 'Empty project trash',
-    description: 'Demo task: runs the safe_trash tool with action=empty — purges every entry in '
-      + 'this project\'s trash directory. Local mode: each command line is a tool call executed '
-      + 'on this host, no ssh wrapper.',
+    name: {
+      en: 'Empty project trash',
+      zh: '\u6E05\u7A7A\u5783\u573E\u6876',
+    },
+    description: {
+      en: 'Demo task: runs the safe_trash tool with action=empty — purges every entry in '
+        + 'this project\'s trash directory. Local mode: each command line is a tool call executed '
+        + 'on this host, no ssh wrapper.',
+      zh: '\u793A\u4F8B\u4EFB\u52A1\uFF1A\u8C03\u7528 safe_trash \u5DE5\u5177\u7684 empty \u52A8\u4F5C\u2014\u2014'
+        + '\u6E05\u7A7A\u672C\u9879\u76EE\u56DE\u6536\u7AD9\u76EE\u5F55\u4E2D\u7684\u5168\u90E8\u6761\u76EE\u3002'
+        + '\u672C\u5730\u6A21\u5F0F\uFF1A\u6BCF\u884C\u547D\u4EE4\u5373\u4E00\u6B21\u5DE5\u5177\u8C03\u7528'
+        + '\uFF0C\u5728\u672C\u673A\u6267\u884C\uFF0C\u4E0D\u5957 ssh \u58F3\u3002',
+    },
   },
 ]
 
-export async function ensureDefaultAutomation(workspacePath) {
+export async function ensureDefaultAutomation(workspacePath, { lang } = {}) {
   try {
     await fsp.access(automationPath(workspacePath))
     return { ok: true, created: false }
   } catch { /* absent — seed below */ }
+  const pick = (copy) => (lang === 'zh' ? copy.zh : copy.en)
   const taken = new Set() // both keys mint in the same second: the second takes the -2 suffix
   const now = new Date().toISOString()
   const entries = []
@@ -933,8 +955,8 @@ export async function ensureDefaultAutomation(workspacePath) {
     taken.add(key)
     entries.push({
       key,
-      name: t.name,
-      description: t.description,
+      name: pick(t.name),
+      description: pick(t.description),
       created_at: now,
       updated_at: now,
       created_by_session: 'seed',

@@ -426,9 +426,10 @@ async function handle(req, res, ctx) {
         const rec = await reconcileSettings(project.path).catch(() => null)
         const healed = await healFromGlobalMemory(project.path)
         // the automation list is never empty out of the box: the demo task
-        // seeds once, exactly when automation.json does not exist (a failure
-        // warns into the response, it never blocks the init)
-        const seeded = await ensureDefaultAutomation(project.path)
+        // seeds once, exactly when automation.json does not exist, its copy in
+        // the language the client renders in (a failure warns into the
+        // response, it never blocks the init)
+        const seeded = await ensureDefaultAutomation(project.path, { lang: body?.lang === 'zh' ? 'zh' : 'en' })
           .catch((e) => ({ ok: false, error: String(e?.message ?? e) }))
         json(200, {
           ok: true,
