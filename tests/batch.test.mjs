@@ -342,6 +342,39 @@ test('batch_submit resolves machine/root from the project settings and uploads t
   }
 })
 
+test('batch_submit / batch_poll: a relative run_dir resolves against the project root', async () => {
+  const root = makeAnchoredProject('out-of-cluster', { run_mode: 'remote', machine_id: 'node1', remote_root: '/home/op/sim' })
+  try {
+    const run = makeRunDir({ under: root })
+    const rel = path.relative(root, run)
+    assert.ok(!path.isAbsolute(rel), 'fixture run dir sits inside the project')
+    const ctx = makeCtx({ project: root })
+    const res = await tool(ctx, 'batch_submit').execute({
+      run_dir: rel, remote_dir: 'batch-rel', worker: 'spectre/spectre_sweep_worker.py',
+    }, {})
+    assert.equal(res.ok, true, JSON.stringify(res))
+    assert.ok(fs.existsSync(path.join(run, '.batch_job.json')), 'the job record landed in the project-relative run dir')
+    const poll = await tool(ctx, 'batch_poll').execute({ run_dir: rel, wait_sec: 0 }, {})
+    assert.equal(poll.ok, true, JSON.stringify(poll))
+    assert.equal(poll.remote_dir, '/home/op/sim/batch-rel')
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('batch_submit: a missing run_dir still reports the project-anchored path', async () => {
+  const root = makeAnchoredProject('out-of-cluster', { run_mode: 'remote', machine_id: 'node1', remote_root: '/home/op/sim' })
+  try {
+    const ctx = makeCtx({ project: root })
+    await assert.rejects(
+      () => tool(ctx, 'batch_submit').execute({ run_dir: 'nowhere', remote_dir: 'batch-x', worker: 'spectre/spectre_sweep_worker.py' }, {}),
+      (e) => String(e.message) === `directory does not exist: ${path.join(root, 'nowhere')}`,
+    )
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
 // Read-side reconcile: a hand-edited AGENTS.md yaml row takes effect
 // at the very next batch_submit read — no write in between; an illegal row
 // keeps the stored value and warns into the submit result.

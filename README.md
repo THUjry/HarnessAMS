@@ -41,12 +41,13 @@ Every functional area maps to its test files (file-level; the suites run with ba
 
 | Functional area | Tests |
 |---|---|
-| `batch_submit` / `batch_poll` — scheduler matrix, submit contract, netlist pre-check gate, wait_sec polling, in-flight frame store publication, abort contract, toolchain pin resolution, auto-naming, scheduler consistency gate | `tests/batch.test.mjs` |
+| `batch_submit` / `batch_poll` — scheduler matrix, submit contract, netlist pre-check gate, wait_sec polling, in-flight frame store publication, abort contract, toolchain pin resolution, auto-naming, scheduler consistency gate, relative `run_dir` anchored to the session project | `tests/batch.test.mjs` |
+| relative tool path anchoring helper (`anchorToolPath` — absolute passthrough, relative joins the project root, null without a project) | `tests/anchorpaths.test.mjs` |
 | in-flight poll frame store (`core/pollframes.js` — callId-keyed frames shared by `batch_poll` and the session card) | `tests/pollframes.test.mjs` |
 | `harnessams_selfcheck` — settings validation and the single write face, orchestration flows, golden dataset, telemetry/auto-pin, routes, the selfcheck_end_action key and inject flow | `tests/selfcheck.test.mjs` |
 | AGENTS.md project-config block (template, values sync, reconcile) | `tests/agentsmd.test.mjs` |
 | recommended-workflow table | `tests/selfcheckWorkflow.test.mjs` |
-| `gen_sweep_report` / `register_report` — rendering, registration, PNG gate, plotly chain, subagent lineage | `tests/report_inject.test.mjs` |
+| `gen_sweep_report` / `register_report` — rendering, registration, PNG gate, plotly chain, subagent lineage, relative `spec` / `report_path` anchored to the session project | `tests/report_inject.test.mjs` |
 | `gen_sweep_report` smith chart kind + aux charts + ctrl multi-select (spec normalization, markers-vs-series, mixed curves+smith rounds, three-section layout, PNG export covers aux, curve/aux marker annotations + marker symbol vocabulary) | `tests/report_inject.test.mjs` |
 | `safe_trash` — round-trip, fences, purge, entry-as-item layout restore, relative-path anchoring to the session project root + `emptyTrash` (per-entry purge, missing root = empty) | `tests/trash.test.mjs` |
 | automation task store + shared command library + sequential runner + `config_automation`/`run_automation`/`local_exec` faces + the local tool-call channel (mode, project injection, per-line errors) + the in-memory run status (RUN_MEMORY, the last_run/result routes) + the auto_analysis field, the update/analyze routes, run-entry progress tracking, the failed-final auto session and the buildAutomationPrompt contract + oversize warning + seeded demo + `POST /api/automation/delete` | `tests/automation.test.mjs` |

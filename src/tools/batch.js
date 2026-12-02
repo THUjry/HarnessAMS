@@ -47,7 +47,7 @@ import { readRunProgress, totalFromConfig } from '../core/progress_files.js'
 import { setPollFrame, deletePollFrame } from '../core/pollframes.js'
 import { normalizePin } from '../core/settings.js'
 import { overlaySettingsAt } from '../core/reconcile.js'
-import { resolveProjectTool } from '../core/project.js'
+import { anchorToolPath, resolveProjectTool } from '../core/project.js'
 import { effectiveSessionId } from '../subagent.js'
 import {
   DEFAULT_REMOTE_PYTHON, TERMINAL_POLL_STATES, buildSshCommand, buildSubmitCommand,
@@ -61,6 +61,15 @@ import {
 // poll absorbed fetch — no includes, no archive; raw psf/sp data stays remote
 // by design, deep analysis runs on the host that holds it).
 const AUTO_FETCH_FILES = ['sweep_progress.json', 'errlog.txt']
+
+// run_dir against the calling session's project root: an absolute path passes
+// through, a relative one joins the project (never the host process cwd); with
+// no resolvable project the argument resolves exactly as before, so the
+// project error still surfaces from the anchoring block below.
+function runDirOf(ctx, exec, args) {
+  const anchored = anchorToolPath(ctx.workspaceRegistry, effectiveSessionId(ctx, exec?.agent), args.project, args.run_dir)
+  return resolveDir(anchored ?? args.run_dir)
+}
 
 // batch_poll wait_sec cadence (D-004): the gap between re-polls of a blocking
 // wait. 5 s keeps the session card's data as fresh as its own polling cadence
@@ -330,7 +339,7 @@ export function batchTools(ctx) {
         project: { type: 'string', description: 'Workspace override (default: calling session)' },
       },
       async execute(args, exec) {
-        const runDir = resolveDir(args.run_dir)
+        const runDir = runDirOf(ctx, exec, args)
         // D-004: the turn's abort signal (set by the host before the body
         // runs; fires when the session stop is pressed). It rides EVERY
         // channel call below (exec/upload/download), settling the call at
@@ -699,7 +708,7 @@ export function batchTools(ctx) {
         + 'An aborted SUBMIT may leave no job file — the remote state is UNCERTAIN, verify with ssh_exec '
         + 'before concluding. Analysis recipe: the batch-sweep skill.',
       parameters: {
-        run_dir: { type: 'string', required: true, description: 'Local run dir holding .batch_job.json' },
+        run_dir: { type: 'string', required: true, description: 'Local run dir holding .batch_job.json (relative = project root)' },
         machine_id: { type: 'string', description: 'Host alias override' },
         remote_root: { type: 'string', description: 'Remote root override' },
         remote_dir: { type: 'string', description: 'Remote dir override' },
@@ -709,7 +718,7 @@ export function batchTools(ctx) {
         project: { type: 'string', description: 'Workspace override (default: calling session)' },
       },
       async execute(args, exec) {
-        const runDir = resolveDir(args.run_dir)
+        const runDir = runDirOf(ctx, exec, args)
         // D-004: the turn's abort signal — rides every channel call and wakes
         // the wait_sec gaps, so the session stop settles a blocking poll at
         // once (polling is read-only: an aborted poll leaves nothing behind).

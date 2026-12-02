@@ -80,6 +80,19 @@ export function resolveProjectTool(registry, sessionId, projectArg) {
   return { project }
 }
 
+// A tool path argument against the caller's project: an absolute path is
+// taken as-is, a relative one joins the project root (the model means "inside
+// my project", never the host process cwd). Null when no project anchors the
+// call — the tool then keeps its own resolution and error path.
+// (covered by tests/batch.test.mjs, tests/report_inject.test.mjs — the
+// relative run_dir / spec / report_path cases)
+export function anchorToolPath(registry, sessionId, projectArg, value) {
+  const r = resolveProjectTool(registry, sessionId, projectArg)
+  if (r.error) return null
+  const s = String(value)
+  return path.isAbsolute(s) ? s : path.resolve(r.project.path, s)
+}
+
 // Dashboard reports attached to a session (the sidebar Dashboard sub-view): local
 // HTML files picked anywhere on disk via the add-report browser, or registered by
 // the report tool. Paths are normalized to absolute here; duplicates by

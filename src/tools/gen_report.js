@@ -24,7 +24,7 @@ import { resolveDir } from '../channel/py.js'
 import { readJsonBom } from '../lib/io.js'
 import { auxChartSpecs, chartSpecs, curveMids, genReportFromSpec, isMarkerSymbol } from '../core/report_render.js'
 import { exportFigs } from '../core/figs_export.js'
-import { resolveProjectTool } from '../core/project.js'
+import { anchorToolPath, resolveProjectTool } from '../core/project.js'
 import { effectiveSessionId } from '../subagent.js'
 
 // --- report registration target: the calling session's HarnessAMS dashboard.
@@ -61,6 +61,13 @@ function callerAnchor(ctx, exec, projectArg) {
     : null
   if (p?.error) return { anchorError: p.error }
   return { sid, configRoot: p?.project?.path ?? null, subagentUnresolved }
+}
+
+// A path argument against the caller's project: a relative path joins the
+// project root, an absolute one passes through; with no resolvable project the
+// argument comes back untouched and the tool's own resolution applies.
+function anchoredArg(ctx, exec, projectArg, value) {
+  return anchorToolPath(ctx.workspaceRegistry, effectiveSessionId(ctx, exec?.agent), projectArg, value) ?? value
 }
 
 // Sessions store at a KNOWN project root (D-008: the config root comes from
@@ -437,7 +444,7 @@ export function genReportTools(ctx) {
         register: { type: 'boolean', description: 'Render without registering (attach later via register_report)' },
       },
       async execute(args, exec) {
-        const specFile = resolveDir(args.spec)
+        const specFile = resolveDir(anchoredArg(ctx, exec, args.project, args.spec))
         if (!fs.existsSync(specFile)) throw new Error(`spec file not found: ${specFile}`)
         let spec
         try {
@@ -567,19 +574,19 @@ export function genReportTools(ctx) {
         + 'session key (a delegated subagent resolves to its topmost user-visible ancestor), the store '
         + 'location (the calling session\'s project, or an explicit project argument), and the display '
         + 'name (defaults to the file\'s basename). Pitfalls: report_path must be an existing .html/.htm '
-        + 'file (absolute or cwd-relative); registering the same path twice reuses the entry; a session '
+        + 'file (absolute or project-relative); registering the same path twice reuses the entry; a session '
         + 'holds at most 32 reports; foreign files get no plotly routing — their own <script src> tags '
         + 'must work offline.',
       parameters: {
-        report_path: { type: 'string', required: true, description: 'Existing report HTML file (absolute or cwd-relative)' },
+        report_path: { type: 'string', required: true, description: 'Existing report HTML file (absolute or project-relative)' },
         name: { type: 'string', description: 'Display name override (default: the basename)' },
         project: { type: 'string', description: 'Workspace path override (default: the calling session)' },
       },
       async execute(args, exec) {
         if (typeof args.report_path !== 'string' || !args.report_path.trim()) {
-          throw new Error('report_path is required (absolute, or relative to the current working directory)')
+          throw new Error('report_path is required (absolute, or relative to the project root)')
         }
-        const abs = path.resolve(args.report_path)
+        const abs = path.resolve(anchoredArg(ctx, exec, args.project, args.report_path))
         let st = null
         try { st = fs.statSync(abs) } catch { throw new Error(`report file not found: ${abs}`) }
         if (!st.isFile()) throw new Error(`report path is not a regular file: ${abs}`)

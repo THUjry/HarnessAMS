@@ -1052,3 +1052,38 @@ test('gen_sweep_report register:false renders WITHOUT registering — the deferr
     await rm(ws, { recursive: true, force: true })
   }
 })
+
+test('relative tool paths: gen_sweep_report spec and register_report report_path resolve against the calling session project', async () => {
+  const { ws, storeDir } = await makeWorkspace()
+  try {
+    const proj = path.join(ws, 'projRel')
+    const simres = path.join(proj, 'SimResults')
+    await mkdir(simres, { recursive: true })
+    await writeFile(path.join(simres, 'spec.json'), JSON.stringify({
+      project_dir: proj,
+      rounds: [{ id: 'Sim1_20261202_batch1', points: [{ index: 0, params: { a: 1 }, metrics: { m: 2 } }] }],
+    }), 'utf8')
+    const tools = genReportTools(registryCtx(ws))
+    const gen = makeTool(tools.find((d) => d.name === 'gen_sweep_report'))
+    const res = await gen.execute({ spec: 'projRel/SimResults/spec.json' }, { agent: { id: SID_A } })
+    assert.equal(res.ok, true, JSON.stringify(res))
+    assert.equal(res.report_dir, proj)
+    assert.ok(existsSync(res.report_path))
+    // a relative report_path: inside the project, and one that only exists
+    // relative to the process cwd must NOT be found (no cwd fallback)
+    const rel = path.relative(ws, res.report_path)
+    assert.ok(!path.isAbsolute(rel))
+    const reg = makeTool(tools.find((d) => d.name === 'register_report'))
+    const r2 = await reg.execute({ report_path: rel }, { agent: { id: SID_A } })
+    assert.equal(r2.registered, true, JSON.stringify(r2))
+    assert.equal(r2.report.path, res.report_path)
+    await assert.rejects(
+      () => reg.execute({ report_path: 'no-such-report.html' }, { agent: { id: SID_A } }),
+      (e) => String(e.message) === `report file not found: ${path.join(ws, 'no-such-report.html')}`,
+    )
+    const store = JSON.parse(await readFile(path.join(storeDir, 'sessions.json'), 'utf8'))
+    assert.equal(store.sessions[SID_A].reports.length, 1)
+  } finally {
+    await rm(ws, { recursive: true, force: true })
+  }
+})
