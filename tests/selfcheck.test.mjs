@@ -1919,6 +1919,14 @@ test('client static contract: keys bilingual, tool funnel wired, staged table, p
   assert.ok(src.includes('function ProjectSelfcheck('))
   assert.ok(src.includes('function SettingsTable('))
   assert.ok(src.includes('function SelfcheckSteps('))
+  // the self-check status block (steps / verdict / diagnosis records) sits
+  // right under the end-behavior row, ahead of the start/save/env notes; the
+  // project-init body carries the UI language for the seeded demo copy
+  const iEnd = src.indexOf("tr('selfchk.endAction')")
+  const iSteps = src.indexOf('h(SelfcheckSteps, { run, facts, nowMs })')
+  const iStartErr = src.indexOf("startError && h('div', { className: 'hams-err' }")
+  assert.ok(iEnd >= 0 && iEnd < iSteps && iSteps < iStartErr, 'the status block renders right after the end-behavior row')
+  assert.ok(src.includes('body: JSON.stringify({ sessionId, lang: effectiveLang() }),'), 'project-init carries the UI language')
   assert.ok(src.includes('SETTING_COLS'), 'row config drives the transposed three-column table (name / value / verdict)')
   assert.ok(src.includes('h(ProjectSelfcheck, { sessionId, info: checksInfo, projectPath, facts: project.selfcheck_facts ?? null })'),
     'mounted in the Overview tab with the AGENTS.md facts')
