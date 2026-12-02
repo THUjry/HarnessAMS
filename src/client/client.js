@@ -2141,25 +2141,38 @@ window.__ModuleLoader__.load({
     }
 
 
-    // Step-detail table under the settings table: local/remote section headers +
-    // the classic Item/Result/Elapsed/Status rows (skipped steps show ⏭ with the
-    // skip reason as the tooltip). With no in-memory run, the AGENTS.md facts
-    // supply a compact "last self-check" line instead (D-003 restore display).
-    function SelfcheckSteps({ run, facts, nowMs }) {
-      if (!run || !(run.steps ?? []).length) {
-        const restored = restoredCellResult(facts, 'run_mode', nowMs)
-        if (restored) {
-          const finished = String(facts?.last_selfcheck_finished_at ?? '')
-          const icon = restored.state === 'stale' ? '⏱' : restored.state === 'bad' ? '✗' : '✅'
-          const cls = restored.state === 'stale' ? 'hams-warn' : restored.state === 'bad' ? 'hams-bad' : 'hams-dim'
-          const freshMin = String(Number(facts?.fresh_min) > 0 ? Number(facts.fresh_min) : 30)
-          const text = restored.state === 'stale'
-            ? tr('selfchk.stale', { min: freshMin })
-            : tr('selfchk.lastRun', { time: fmtLocalTime(finished) }) + ' · ' + restored.text
-          return h('div', { className: cls, title: restored.title }, icon + ' ' + txt(text))
-        }
-        return h('div', { className: 'hams-dim' }, tr('selfchk.noneYet'))
+    // The status line right under the end-behavior row — ONE line in every
+    // state, so the verdict never scrolls out of sight under the step table:
+    // the never-run note, the AGENTS.md facts' "last self-check" verdict (D-003
+    // restore display), running (the launch button's own label), or the landed
+    // verdict. The step-detail table below carries the per-step detail.
+    function SelfcheckStatusLine({ run, facts, nowMs, runningText }) {
+      if (run?.status === 'running') return h('div', { className: 'hams-warn' }, '⏳ ' + txt(runningText))
+      if (run?.status === 'cancelled') return h('div', { className: 'hams-warn', style: { fontWeight: 600 } }, txt(tr('selfchk.stopped')))
+      if (run?.summary) {
+        return h('div', { className: run.summary.ok ? 'hams-good' : 'hams-bad', style: { fontWeight: 600 } },
+          (run.summary.ok ? '✅ ' : '✗ ')
+          + txt(tr(run.summary.ok ? (run.summary.fallback ? 'selfchk.summaryFallback' : 'selfchk.summaryOk') : 'selfchk.summaryFail')))
       }
+      const restored = restoredCellResult(facts, 'run_mode', nowMs)
+      if (restored) {
+        const finished = String(facts?.last_selfcheck_finished_at ?? '')
+        const icon = restored.state === 'stale' ? '⏱' : restored.state === 'bad' ? '✗' : '✅'
+        const cls = restored.state === 'stale' ? 'hams-warn' : restored.state === 'bad' ? 'hams-bad' : 'hams-dim'
+        const freshMin = String(Number(facts?.fresh_min) > 0 ? Number(facts.fresh_min) : 30)
+        const text = restored.state === 'stale'
+          ? tr('selfchk.stale', { min: freshMin })
+          : tr('selfchk.lastRun', { time: fmtLocalTime(finished) }) + ' · ' + restored.text
+        return h('div', { className: cls, title: restored.title }, icon + ' ' + txt(text))
+      }
+      return h('div', { className: 'hams-dim' }, tr('selfchk.noneYet'))
+    }
+
+    // Step-detail table under the status line: local/remote section headers +
+    // the classic Item/Result/Elapsed/Status rows (skipped steps show ⏭ with the
+    // skip reason as the tooltip); nothing without an in-memory run.
+    function SelfcheckSteps({ run }) {
+      if (!run || !(run.steps ?? []).length) return null
       const rows = []
       let lastSection = null
       for (const s of run.steps) {
@@ -2547,6 +2560,14 @@ window.__ModuleLoader__.load({
               onClick: () => { setCheckAllPending(true); void startRun() } },
               running && checkAllPending ? tr('agents.checkAllRunning') : tr('agents.checkAll')),
             h('span', { className: 'hams-dim' }, tr('selfchk.desc'))),
+          // the buttons' own feedback rides right under them — a start/stop
+          // error, the save result, the local-env listing — never below the
+          // step table, where a tall run would push it out of sight
+          startError && h('div', { className: 'hams-err' }, txt(startError)),
+          saveState?.status === 'done' && h('div', { className: 'hams-dim' }, tr('agents.saved', { path: saveState.path ?? '' })),
+          saveState?.status === 'failed' && h('div', { className: 'hams-err' }, txt(tr('agents.saveFailed', { msg: saveState.error ?? '' }))),
+          envRun?.status === 'failed' && h('div', { className: 'hams-err' }, txt(envRun.error)),
+          envRun?.status === 'done' && h(LocalEnvResults, { run: envRun }),
           // end-behavior select (2026-11-29; 2026-11-30 rework): where a
           // FAILED self-check's diagnosis prompt goes — into the session that
           // STARTED the run (inject: every launch entry, both buttons and the
@@ -2573,25 +2594,16 @@ window.__ModuleLoader__.load({
               disabled: !sessionId || !promptRunId, title: tr('selfchk.copyHint'),
               onClick: () => void copyProgressPrompt() }, tr('selfchk.copyPrompt')),
             promptNote && h('span', { className: promptNote.ok ? 'hams-dim' : 'hams-err', style: { flexShrink: 0 } }, txt(promptNote.text))),
-          // the self-check status sits on the line right under the end-behavior
-          // row: the step table while a run is in flight, else the restored
-          // last-run line / the never-run note; then the verdict line and the
-          // diagnosis records the end behavior produced
-          h(SelfcheckSteps, { run, facts, nowMs }),
-          run?.summary && h('div', { className: 'hams-row' },
-            run.status === 'cancelled'
-              ? h('span', { className: 'hams-warn', style: { fontWeight: 600 } }, tr('selfchk.stopped'))
-              : h('span', { className: run.summary.ok ? 'hams-good' : 'hams-bad', style: { fontWeight: 600 } },
-                tr(run.summary.ok ? (run.summary.fallback ? 'selfchk.summaryFallback' : 'selfchk.summaryOk') : 'selfchk.summaryFail'))),
+          // the self-check status is ONE line right under the end-behavior row
+          // (never-run / last run / running / landed verdict); the diagnosis
+          // records the end behavior produced and the step-detail table follow
+          h(SelfcheckStatusLine, { run, facts, nowMs,
+            runningText: checkAllPending ? tr('agents.checkAllRunning') : tr('selfchk.running') }),
           (run?.diagnoses ?? []).map((d, i) => h('div', { key: i, className: d.status === 'done' || d.status === 'injected' ? 'hams-dim' : 'hams-err' },
             d.status === 'done' ? tr('selfchk.diagDone', { id: d.sessionId ?? '' })
               : d.status === 'injected' ? tr('selfchk.diagInjected', { id: d.sessionId ?? '' })
                 : tr('selfchk.diagFail', { err: d.error ?? '' }))),
-          startError && h('div', { className: 'hams-err' }, txt(startError)),
-          saveState?.status === 'done' && h('div', { className: 'hams-dim' }, tr('agents.saved', { path: saveState.path ?? '' })),
-          saveState?.status === 'failed' && h('div', { className: 'hams-err' }, txt(tr('agents.saveFailed', { msg: saveState.error ?? '' }))),
-          envRun?.status === 'failed' && h('div', { className: 'hams-err' }, txt(envRun.error)),
-          envRun?.status === 'done' && h(LocalEnvResults, { run: envRun }),
+          h(SelfcheckSteps, { run }),
           browseOpen && remote && machine && h(RemoteDirBrowse, {
             sessionId, machineId: machine.id, rootDir: root || null,
             onCancel: () => setBrowseOpen(false),

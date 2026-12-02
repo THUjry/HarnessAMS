@@ -1919,13 +1919,19 @@ test('client static contract: keys bilingual, tool funnel wired, staged table, p
   assert.ok(src.includes('function ProjectSelfcheck('))
   assert.ok(src.includes('function SettingsTable('))
   assert.ok(src.includes('function SelfcheckSteps('))
-  // the self-check status block (steps / verdict / diagnosis records) sits
-  // right under the end-behavior row, ahead of the start/save/env notes; the
-  // project-init body carries the UI language for the seeded demo copy
+  // the self-check status is one line right under the end-behavior row (the
+  // step-detail table follows it, so a tall run never buries the verdict) and
+  // the buttons' feedback notes sit above that row, never below the step
+  // table; the running state has its own line; the project-init body carries
+  // the UI language for the seeded demo copy
+  const iFeedback = src.indexOf("startError && h('div', { className: 'hams-err' }")
   const iEnd = src.indexOf("tr('selfchk.endAction')")
-  const iSteps = src.indexOf('h(SelfcheckSteps, { run, facts, nowMs })')
-  const iStartErr = src.indexOf("startError && h('div', { className: 'hams-err' }")
-  assert.ok(iEnd >= 0 && iEnd < iSteps && iSteps < iStartErr, 'the status block renders right after the end-behavior row')
+  const iStatus = src.indexOf('h(SelfcheckStatusLine, { run, facts, nowMs,')
+  const iSteps = src.indexOf('h(SelfcheckSteps, { run }),')
+  assert.ok(iFeedback >= 0 && iFeedback < iEnd && iEnd < iStatus && iStatus < iSteps,
+    'order: feedback notes, end-behavior row, status line, step table')
+  assert.ok(src.includes('function SelfcheckStatusLine(') && src.includes("if (run?.status === 'running') return h('div', { className: 'hams-warn' }"),
+    'the running state renders its own status line')
   assert.ok(src.includes('body: JSON.stringify({ sessionId, lang: effectiveLang() }),'), 'project-init carries the UI language')
   assert.ok(src.includes('SETTING_COLS'), 'row config drives the transposed three-column table (name / value / verdict)')
   assert.ok(src.includes('h(ProjectSelfcheck, { sessionId, info: checksInfo, projectPath, facts: project.selfcheck_facts ?? null })'),
@@ -1952,7 +1958,7 @@ test('client static contract: keys bilingual, tool funnel wired, staged table, p
   assert.ok(src.includes("updateSetting('remote_root', dir)"), 'browse pick writes remote_root')
   // stop button + cancelled summary line
   assert.ok(src.includes("tr('selfchk.stop')"), 'stop button label')
-  assert.ok(src.includes("run.status === 'cancelled'"), 'cancelled summary line')
+  assert.ok(src.includes("run?.status === 'cancelled'"), 'cancelled summary line')
   // in-flight step rows render a distinct marker
   assert.ok(src.includes('const inFlight = s.ms == null && s.ok === undefined && !s.skipReason'), 'in-flight step marker')
   // remote-switch auto-pick: the machine column only renders in remote mode
