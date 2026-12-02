@@ -93,15 +93,16 @@ export const inject = ['webServer', 'workspaceRegistry', 'tools', 'systemPrompt'
 
 // Execution safety rules injected into the system prompt while this plugin is
 // enabled. 2026-11-30 shrink (the "rules only, no justifications" ruling): the
-// text states the rules in three sentences — workflow pointer to the project
-// AGENTS.md config block, ask-first on failure, dsh-ssh tools only — and the
+// text states the rules in four sentences — workflow pointer to the project
+// AGENTS.md config block, poll-instead-of-sleep for running jobs, ask-first
+// on failure, dsh-ssh tools only — and the
 // enforced legs (raw shell ssh, PDK reads, dsh-ssh.json credential-store
 // access) as one hard fact each, with no
 // reasoning: the pre-execute safety gate (src/core/safetyrules.js) already
 // denies them, so explanations only burn prompt tokens. Static text,
 // registered once at plugin load, so the KV prefix stays stable. Prose, not
 // bullets: the assembled host prompt is plain paragraphs.
-export const REMOTE_WAIT_POLICY = 'HarnessAMS execution rules: the recommended workflow (cluster_env, scheduler, poll cadence) lives in the project\'s AGENTS.md config block — read it before acting. If a step fails or the chain stalls, stop and ask the user; never improvise a workaround. Remote access goes through the dsh-ssh tools (ssh_exec/ssh_upload/ssh_download) only; raw shell ssh, PDK reads and the plaintext dsh-ssh.json store are already hard-denied by the pre-execute safety gate.'
+export const REMOTE_WAIT_POLICY = 'HarnessAMS execution rules: the recommended workflow (cluster_env, scheduler) lives in the project\'s AGENTS.md config block — read it before acting. Never blind-sleep while jobs run: poll progress with batch_poll (bounded wait_sec) instead of sleeping. If a step fails or the chain stalls, stop and ask the user; never improvise a workaround. Remote access goes through the dsh-ssh tools (ssh_exec/ssh_upload/ssh_download) only; raw shell ssh, PDK reads and the plaintext dsh-ssh.json store are already hard-denied by the pre-execute safety gate.'
 
 // Model-source discipline (2026-11-23, the schematic round-trip wave; shrunk
 // 2026-11-30 with the same rules-only ruling): model sections and simulator
