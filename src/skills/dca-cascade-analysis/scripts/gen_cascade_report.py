@@ -944,9 +944,10 @@ def main():
                .replace("__REF__", REF) \
                .replace("__FMAXG__", str(fmaxg)).replace("__FSPAN__", fspan)
     html += BODY_TOP.replace("__CONSIST__", build_consist_table(consist)) \
-                   .replace("__NOMINAL__", nominal_hint(cascade))
+                   .replace("__NOMINAL__", nominal_hint(cascade)) \
+                   .replace("__REF__", REF).replace("__FMAXG__", str(fmaxg))
     html += FOOT_JS.replace("__CASCADE__", cname).replace("__ROUNDS__", rounds_js) \
-                  .replace("__REF__", REF)
+                  .replace("__REF__", REF).replace("__FMAXG__", str(fmaxg))
     html += "</div></body></html>"
 
     out_html = os.path.join(out_dir, "%s_report.html" % cname)

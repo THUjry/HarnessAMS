@@ -58,7 +58,7 @@ table.phys .mono { font-size: 12px; }
 </div>
 
 <div class="table-box">
-  <h2>Section 2a - Performance Summary (relative to zero state __REF__, 1-30 GHz)</h2>
+  <h2>Section 2a - Performance Summary (relative to zero state 0000, 1-30 GHz)</h2>
   <p class="hint">value @ control word (bit(n-1)=MSB ... bit0=LSB); "Max attenuation" is positive attenuation (S21_ref - S21_state).</p>
   <table class="tbl summary"><thead><tr>
     <th>Max Attenuation</th>
@@ -82,7 +82,7 @@ table.phys .mono { font-size: 12px; }
 
 <div class="table-box" id="legend-box">
   <h2>Section 4 - Control-word Legend &amp; Delta Charts</h2>
-  <p class="hint">Zero state <span class="ctrlcode">__REF__</span> (all reference/bypass) is the reference and is not among the curves; click a legend entry to cross-highlight.</p>
+  <p class="hint">Zero state <span class="ctrlcode">0000</span> (all reference/bypass) is the reference and is not among the curves; click a legend entry to cross-highlight.</p>
   <div id="legend-grid" class="legend-grid"></div>
 </div>
 <div id="info-bar">Click a curve or legend control word to cross-highlight the same state</div>
@@ -119,7 +119,7 @@ function hsl(i) { return `hsl(${240 - (N > 1 ? i/(N-1) : 0.5)*240}, 65%, 50%)`; 
 function baseLayout(title, ylabel, height) {
   return {
     title: { text: title, font: { size: 20 } },
-    xaxis: { title: { text: 'Frequency (GHz)', standoff: 14, font: { size: 16 } }, range: [0, __FMAXG__],
+    xaxis: { title: { text: 'Frequency (GHz)', standoff: 14, font: { size: 16 } }, range: [0, 40],
       tickfont: { size: 16 }, showgrid: true, gridcolor: '#e8e8e8',
       zeroline: false, linecolor: '#ccc', linewidth: 1, ticks: 'outside', ticklen: 5 },
     yaxis: { title: { text: ylabel, standoff: 12, font: { size: 16 } }, tickfont: { size: 16 },
@@ -223,7 +223,7 @@ function buildCharts() {
       hovertemplate: 'RMS phase err<br>%{x:.1f} GHz<br>%{y:.3f} °<extra></extra>' },
   ], {
     title: { text: 'RMS Error vs Frequency (all states)', font: { size: 20 } },
-    xaxis: { title: { text: 'Frequency (GHz)', standoff: 14, font: { size: 16 } }, range: [0, __FMAXG__],
+    xaxis: { title: { text: 'Frequency (GHz)', standoff: 14, font: { size: 16 } }, range: [0, 40],
       tickfont: { size: 16 }, showgrid: true, gridcolor: '#e8e8e8',
       zeroline: false, linecolor: '#ccc', linewidth: 1, ticks: 'outside', ticklen: 5 },
     yaxis: { title: { text: 'RMS Δatt error (dB)', standoff: 12, font: { size: 16 } }, tickfont: { size: 16 },
