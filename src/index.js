@@ -702,11 +702,15 @@ async function handle(req, res, ctx) {
   }
   if (route === '/api/remote-browse') {
     // One remote directory level for the working-directory picker (settings
-    // table, remote mode): directories only, through the dsh-ssh exec funnel;
-    // the default listing root is the project's settings.remote_root.
+    // table, remote mode): directories only, through the dsh-ssh exec funnel.
+    // The initial level walks the ladder: `start` (the client's staged draft
+    // root — memory first), then the project's saved settings.remote_root,
+    // then the machine's $HOME; an explicit `dir` (navigation) bypasses the
+    // ladder and errors when unlistable.
     const sessionId = url.searchParams.get('sessionId')
     const machineId = url.searchParams.get('machineId')
     const dir = url.searchParams.get('dir')
+    const start = url.searchParams.get('start')
     const { project, reason } = sessionProject(ctx.workspaceRegistry, sessionId)
     if (!project) { json(404, { error: reason ?? 'no project for session' }); return }
     if (!machineId) { json(400, { error: 'missing machineId (a configured dsh-ssh host alias)' }); return }
@@ -716,7 +720,7 @@ async function handle(req, res, ctx) {
       remoteRoot = settings.remote_root
     } catch { remoteRoot = null }
     try {
-      const r = await remoteBrowse(ctx, machineId, dir, remoteRoot)
+      const r = await remoteBrowse(ctx, machineId, dir, remoteRoot, start)
       json(200, { ok: true, ...r })
     } catch (e) {
       const msg = String(e?.message ?? e)

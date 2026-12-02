@@ -15,6 +15,12 @@
 // machine's $HOME instead of erroring the picker out — the response then
 // carries fallback: true so the UI can say so; an explicit navigation (a
 // clicked directory name) still errors as before.
+// 2026-12-02: the initial level walks a priority ladder (user ruling) — the
+// client's staged draft root (query `start`), the saved remote_root, then the
+// $HOME. Persistence semantics are unchanged (the pick still only stages
+// into the settings draft); this only makes the browser honor the staged
+// root before the saved one, closing the window where the loading header
+// showed the staged root while the server listed $HOME.
 import { execRemote, shq, resolveMachine, lookupMachine } from '../channel/remote.js'
 
 const MAX_ENTRIES = 200
@@ -119,48 +125,71 @@ async function listLevel(ctx, alias, norm) {
   return { entries: entries.slice(0, MAX_ENTRIES), truncated: entries.length > MAX_ENTRIES }
 }
 
-// List one remote directory level. `remoteRoot` (the project's
-// settings.remote_root) is the default listing root; dir must be absolute.
-// Returns { dir, parent, entries, truncated } — plus fallback: true when the
-// start level could not be listed and the listing resumed at the machine's
-// $HOME — where each entry is { name, mtime } (mtime = epoch seconds, or
-// null when the plain-ls fallback produced the listing); every failure mode
-// throws with an attributable message (the route maps it to a status code).
-export async function remoteBrowse(ctx, machineId, dir, remoteRoot) {
+// List one remote directory level. The initial level (no `dir`) walks a
+// priority ladder (2026-12-02 user ruling): `startRoot` (the client's staged
+// draft remote_root, query `start` — memory first) over `remoteRoot` (the
+// project's SAVED settings.remote_root — file second) over the machine's
+// $HOME (last); an unlistable rung falls to the next. `dir` (an explicit
+// navigation) overrides the ladder and still errors when unlistable.
+// Returns { dir, parent, entries, truncated } — plus fallback: true when
+// every configured rung was unlistable and the listing resumed at the
+// machine's $HOME — where each entry is { name, mtime } (mtime = epoch
+// seconds, or null when the plain-ls fallback produced the listing); every
+// failure mode throws with an attributable message (the route maps it to a
+// status code).
+export async function remoteBrowse(ctx, machineId, dir, remoteRoot, startRoot) {
   const root = typeof remoteRoot === 'string' ? remoteRoot.trim().replace(/\\/g, '/') : ''
+  const start = typeof startRoot === 'string' ? startRoot.trim().replace(/\\/g, '/') : ''
+  // ladder rungs in priority order, deduped, absolute-only
+  const rungs = [...new Set([start, root])].filter((r) => r.startsWith('/'))
   let alias
-  let startRoot = ''
-  let home = null // resolved by the no-root bootstrap; the fallback resolves it on demand
-  if (root.startsWith('/')) {
-    ({ alias } = await resolveMachine(ctx, machineId, root))
-    startRoot = root
+  let home = null // resolved by the no-rung bootstrap; the last rung resolves it on demand
+  if (rungs.length) {
+    ({ alias } = await resolveMachine(ctx, machineId, rungs[0]))
   } else {
-    // no saved root yet: resolve the machine from the registry alone and
+    // nothing staged or saved: resolve the machine from the registry alone and
     // bootstrap the listing at the remote $HOME
     alias = await aliasFromRegistry(ctx, machineId)
     home = await remoteHome(ctx, alias, machineId)
-    startRoot = home
   }
   const raw = String(dir ?? '').trim().replace(/\\/g, '/')
-  const norm = normalizeRemoteDir(raw || startRoot)
-  let target = norm
+  let target = ''
   let fallback = false
   let out
-  try {
-    out = await listLevel(ctx, alias, norm)
-  } catch (e) {
-    // an initial open whose start level is gone (most commonly a deleted
-    // remote_root) resumes at the $HOME instead of erroring the picker out;
-    // an explicit navigation still errors, and so does an unresolvable or
-    // unlistable $HOME (the original listing error then stands)
-    if (raw || home === startRoot) throw e
-    home ??= await remoteHome(ctx, alias, machineId).catch(() => null)
-    if (!home || home === startRoot) throw e
-    try {
-      target = normalizeRemoteDir(home)
-      out = await listLevel(ctx, alias, target)
-      fallback = true
-    } catch { throw e }
+  if (raw) {
+    // an explicit navigation (a clicked name) — unlistable is an error, no ladder
+    target = normalizeRemoteDir(raw)
+    out = await listLevel(ctx, alias, target)
+  } else if (rungs.length) {
+    let firstErr = null
+    const tried = new Set()
+    for (const rung of rungs) {
+      const level = normalizeRemoteDir(rung)
+      tried.add(level)
+      try {
+        out = await listLevel(ctx, alias, level)
+        target = level
+        break
+      } catch (e) {
+        firstErr ??= e
+      }
+    }
+    if (!out) {
+      // every configured rung unlistable: resume at the $HOME and say so; an
+      // unresolvable $HOME (or one already tried as a rung) leaves the
+      // original listing error standing
+      home ??= await remoteHome(ctx, alias, machineId).catch(() => null)
+      if (!home || tried.has(normalizeRemoteDir(home))) throw firstErr
+      try {
+        target = normalizeRemoteDir(home)
+        out = await listLevel(ctx, alias, target)
+        fallback = true
+      } catch { throw firstErr }
+    }
+  } else {
+    // the bootstrap level IS $HOME — unlistable is a plain error
+    target = normalizeRemoteDir(home)
+    out = await listLevel(ctx, alias, target)
   }
   return {
     dir: target,

@@ -2,8 +2,9 @@
 // /api/remote-browse + POST /api/remote-browse/mkdir): find-TSV/ls-fallback
 // listing parsing, POSIX parent resolution, the ssh_exec funnel wiring (batch
 // contract, alias addressing, timeout-KILL wrapper), the mkdir name fence and
-// the routes' error-code mapping. The default listing root is the project's
-// settings.remote_root (passed by the route / by callers explicitly).
+// the routes' error-code mapping. The initial listing level walks the ladder:
+// the caller's staged root (start), the project's saved settings.remote_root,
+// then the machine's $HOME.
 // Run: bare `node --test` from the repo root.
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -150,6 +151,55 @@ test('remotebrowse: an unlistable start level falls back to $HOME; explicit navi
   await assert.rejects(() => remoteBrowse(noHome, 'node1', null, '/stale/root'), /remote listing failed for \/stale\/root/)
 })
 
+test('remotebrowse: the initial level prefers the staged root, then the saved root, then $HOME', async () => {
+  const gone = (p) => ({ success: false, exitCode: 2, timedOut: false, stdout: '', stderr: `ls: cannot access ${p}`, durationMs: 2 })
+  // memory first: the staged root wins over the saved one, one listing, no note
+  const execs = []
+  const ctx = makeCtx((args) => {
+    execs.push(String(args.command))
+    return /\/draft-root/.test(args.command) ? execOk('draft-sub/\n') : execOk('saved-sub/\n')
+  })
+  const r = await remoteBrowse(ctx, 'node1', null, '/saved/root', '/draft-root')
+  assert.equal(r.dir, '/draft-root')
+  assert.deepEqual(r.entries, [{ name: 'draft-sub', mtime: null }])
+  assert.equal(r.fallback, undefined)
+  assert.equal(execs.length, 1)
+  // staged == saved dedups into one rung
+  execs.length = 0
+  await remoteBrowse(ctx, 'node1', null, '/saved/root', '/saved/root')
+  assert.equal(execs.length, 1)
+  // the staged rung unlistable -> the saved rung answers (no fallback note:
+  // the listing lands on a configured root, not the home)
+  execs.length = 0
+  const failDraft = makeCtx((args) => {
+    execs.push(String(args.command))
+    if (/echo -n/.test(args.command)) return execOk('/home/u')
+    return /\/draft-root/.test(args.command) ? gone('/draft-root') : execOk('saved-sub/\n')
+  })
+  const r2 = await remoteBrowse(failDraft, 'node1', null, '/saved/root', '/draft-root')
+  assert.equal(r2.dir, '/saved/root')
+  assert.equal(r2.fallback, undefined)
+  assert.equal(execs.length, 2)
+  // every rung unlistable -> $HOME with the fallback note data
+  execs.length = 0
+  const failAll = makeCtx((args) => {
+    execs.push(String(args.command))
+    if (/echo -n/.test(args.command)) return execOk('/home/u')
+    return /\/home\/u/.test(args.command) ? execOk('home-sub/\n') : gone('rung')
+  })
+  const r3 = await remoteBrowse(failAll, 'node1', null, '/saved/root', '/draft-root')
+  assert.equal(r3.dir, '/home/u')
+  assert.equal(r3.fallback, true)
+  assert.equal(execs.length, 4) // draft listing, saved listing, $HOME echo, home listing
+  // a non-absolute staged root is not a rung at all (falls to saved/home)
+  execs.length = 0
+  const r4 = await remoteBrowse(ctx, 'node1', null, '/saved/root', 'relative')
+  assert.equal(r4.dir, '/saved/root')
+  assert.equal(execs.length, 1)
+  // an explicit navigation ignores the ladder and errors as before
+  await assert.rejects(() => remoteBrowse(failAll, 'node1', '/draft-root', '/saved/root', '/draft-root'), /remote listing failed for \/draft-root/)
+})
+
 test('remotebrowse: remoteMkdir runs a fenced plain mkdir through the exec funnel', async () => {
   const inputs = []
   const ctx = makeCtx((args) => { inputs.push(args); return execOk('') })
@@ -194,6 +244,10 @@ test('remotebrowse route: session->workspace mapping, root from settings, error 
     assert.equal(ok.body.dir, '/home/op/sim')
     assert.deepEqual(ok.body.entries, [{ name: 'sub', mtime: null }]) // fallback-format stdout
     assert.equal(ok.body.parent, '/home/op')
+    // the client-sent staged root (query start) outranks the file root
+    const staged = await callGet(handler, base + '?sessionId=s1&machineId=node1&start=/home/op/staged')
+    assert.equal(staged.code, 200)
+    assert.equal(staged.body.dir, '/home/op/staged')
     assert.equal((await callGet(handler, base + '?sessionId=s1')).code, 400) // missing machineId
     assert.equal((await callGet(handler, base + '?sessionId=stranger&machineId=node1')).code, 404)
 
@@ -209,6 +263,10 @@ test('remotebrowse route: session->workspace mapping, root from settings, error 
       assert.equal(noRoot.code, 200)
       assert.equal(noRoot.body.dir, '/home/u')
       assert.deepEqual(noRoot.body.entries, [{ name: 'sub', mtime: null }])
+      // a staged root with nothing saved lists the staged level, not $HOME
+      const stagedOnly = await callGet(handler2, base + '?sessionId=s2&machineId=node1&start=/home/op/staged')
+      assert.equal(stagedOnly.code, 200)
+      assert.equal(stagedOnly.body.dir, '/home/op/staged')
     } finally {
       await rm(bare, { recursive: true, force: true })
     }

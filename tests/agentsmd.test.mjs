@@ -367,9 +367,11 @@ test('agentsmd client: remote browse gains the sortable table, footer create but
   // client-side, the refresh button is a square icon-only button (nonce ->
   // refetch), the new-folder trigger sits in the footer right of "use current
   // directory" (the inline form still opens above the table, prefilled and
-  // printable-ASCII-validated, POSTing the mkdir route), and a start level
-  // that fell back to $HOME shows a dim note
+  // printable-ASCII-validated, POSTing the mkdir route), the initial open
+  // passes the staged draft root as `start` (the memory-first ladder), and a
+  // start level that fell back to $HOME shows a dim note
   assert.ok(src.includes("API + '/remote-browse/mkdir'"), 'the picker posts the mkdir route')
+  assert.ok(src.includes("'&start='"), 'the initial open passes the staged root as the start level')
   assert.ok(src.includes('function IconRefresh') && src.includes('h(IconRefresh)'), 'the square icon button renders the refresh glyph')
   assert.ok(src.includes('hams-iconbtn'), 'the square single-icon button class exists')
   assert.ok(/setNonce\(nonce \+ 1\)/.test(src), 'refresh bumps the nonce into the listing effect')

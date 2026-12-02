@@ -244,7 +244,7 @@ window.__ModuleLoader__.load({
         'pset.ageFmt': '{d}天{h}小时前',
         'pset.dirName': '名称',
         'pset.dirMtime': '修改时间',
-        'pset.fellBack': '配置的远程根路径不可用，已回到用户主目录',
+        'pset.fellBack': '远程根路径不可用，已回到用户主目录',
         'pset.colName': '项目名',
         'pset.colValue': '当前值',
         'pset.colMode': '工作模式',
@@ -542,7 +542,7 @@ window.__ModuleLoader__.load({
         'pset.ageFmt': '{d}d {h}h ago',
         'pset.dirName': 'Name',
         'pset.dirMtime': 'Modified',
-        'pset.fellBack': 'The configured remote root is unavailable; back at the user home',
+        'pset.fellBack': 'The remote root is unavailable; back at the user home',
         'pset.colName': 'Item',
         'pset.colValue': 'Value',
         'pset.colMode': 'Mode',
@@ -1795,9 +1795,12 @@ window.__ModuleLoader__.load({
 
     // Remote working-directory picker (settings table, remote mode): one
     // directory level per fetch (GET /api/remote-browse — ssh_exec by alias
-    // through the execRemote funnel), starting at the project's remote root
-    // (or the machine's $HOME before any root is saved — a start level that
-    // cannot be listed falls back there too, with a dim note). Clicking a
+    // through the execRemote funnel). The initial level walks a server-side
+    // priority ladder: this panel's STAGED root (the draft remote_root, sent
+    // as `start` on the initial open — memory first, 2026-12-02 user ruling),
+    // the saved project root, then the machine's $HOME; a rung that cannot
+    // be listed falls to the next (the dim note appears only when the
+    // listing lands at $HOME). Clicking a
     // name enters the directory; the per-row "select" button (or the footer's
     // "use current") writes the ABSOLUTE path into remote_root — the old
     // free-typed text input is retired. Mirrors the add-report dialog's shape.
@@ -1833,7 +1836,8 @@ window.__ModuleLoader__.load({
         setMkOpen(false); setMkErr(null) // every (re)load starts with a closed, clean form
         const q = 'sessionId=' + encodeURIComponent(sessionId)
           + '&machineId=' + encodeURIComponent(machineId)
-          + (cwd ? '&dir=' + encodeURIComponent(cwd) : '')
+          + (cwd ? '&dir=' + encodeURIComponent(cwd)
+            : (rootDir ? '&start=' + encodeURIComponent(rootDir) : ''))
         fetchJson(API + '/remote-browse?' + q)
           .then((r) => { if (alive) setListing(r) })
           .catch((e) => { if (alive) setError(String(e.message ?? e)) })
