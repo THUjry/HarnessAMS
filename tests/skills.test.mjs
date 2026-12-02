@@ -10,6 +10,18 @@ import os from 'node:os'
 import path from 'node:path'
 import { bundledSkills, readSkillManifest, registerSkills } from '../src/skills.js'
 
+// dependency-free Gamma <-> z conversions (z = zre + j*zim, Gamma = gre + j*gim)
+const gammaOf = (zre, zim) => {
+  const numRe = zre - 1, numIm = zim, denRe = zre + 1, denIm = zim
+  const den = denRe * denRe + denIm * denIm
+  return [(numRe * denRe + numIm * denIm) / den, (numIm * denRe - numRe * denIm) / den]
+}
+const zOf = (gre, gim) => {
+  const numRe = 1 + gre, numIm = gim, denRe = 1 - gre, denIm = -gim
+  const den = denRe * denRe + denIm * denIm
+  return [(numRe * denRe + numIm * denIm) / den, (numIm * denRe - numRe * denIm) / den]
+}
+
 test('skills: the packaged skills register with catalog metadata and a directory resourceBase', () => {
   const reg = []
   const names = registerSkills({ skills: { register: (s) => reg.push(s) } })
@@ -80,13 +92,15 @@ test('skills: smith-chart computes the series fragment and assembles the report 
   const { description, content } = s.manifest
   assert.match(description, /smith/i)
   // the computation script, the report tool it feeds, the raw-data scope
-  // boundary (the extraction recipe lives in the SAS cli page), and the
+  // boundary (the extraction recipe lives in the SAS cli page), the
   // assembly contract (z-plane series, points_hint rows, curves coexistence)
+  // and the CSV dialect table (polar / polar about a centre / cartesian)
   for (const needle of [
     'gen_smith_series.py', 'gen_sweep_report', 'points_hint',
-    'loadpull_example.csv', 'z = (1 + Gamma)/(1 - Gamma)',
-    '"$file"', 'curves` AND `smith`', '--loadpull', '--s22',
-    'spectre-cli.md',
+    'loadpull_example.csv', 'loadpull_cartesian_example.csv',
+    'z = (1 + Gamma)/(1 - Gamma)',
+    '"$file"', 'curves` AND `smith`', '--loadpull', '--s22', 'spectre-cli.md',
+    '--grid polar', '--grid cartesian', '--centre "re,im"', '--plane gamma', '--plane z',
     'zre', 'zim', 'dash', 'star', 'cross',
   ]) {
     assert.ok(content.includes(needle), `smith-chart lost "${needle}"`)
@@ -124,7 +138,8 @@ test('skills: the resources referenced by each skill body all exist', () => {
   }
   const smith = byName['smith-chart']
   assert.ok(smith && !smith.error, smith?.error ?? 'smith-chart missing')
-  for (const rel of ['scripts/gen_smith_series.py', 'example/loadpull_example.csv']) {
+  for (const rel of ['scripts/gen_smith_series.py', 'example/loadpull_example.csv',
+    'example/loadpull_cartesian_example.csv']) {
     assert.ok(fs.existsSync(path.join(smith.dir, rel)), `missing resource ${rel}`)
   }
 })
@@ -222,13 +237,6 @@ test('skills: gen_smith_series smoke — a linear-field polar grid yields exact 
     // level V maps to the exact circle rho = 0.45 + (10 - V)/20
     const expectRho = [0.305, 0.405, 0.505]
     assert.equal(data.smith.series.length, 3)
-    // dependency-free Gamma = (z-1)/(z+1) with z = zre + j*zim
-    const gammaOf = (zre, zim) => {
-      const numRe = zre - 1, numIm = zim
-      const denRe = zre + 1, denIm = zim
-      const den = denRe * denRe + denIm * denIm
-      return [(numRe * denRe + numIm * denIm) / den, (numIm * denRe - numRe * denIm) / den]
-    }
     data.smith.series.forEach((s, i) => {
       assert.equal(s.zre.length, s.zim.length)
       assert.equal(s.zre[0], s.zre[s.zre.length - 1], 'the ring must close')
@@ -285,11 +293,6 @@ test('skills: gen_smith_series partial grid — a phi sector yields OPEN arcs, f
     }
     const run = (csv, out) => spawnSync('python', ['-B', gen, '--loadpull', csv,
       '--levels', '12.9,10.9,8.9', '--out', out], { encoding: 'utf8' })
-    const gammaOf = (zre, zim) => {
-      const numRe = zre - 1, numIm = zim, denRe = zre + 1, denIm = zim
-      const den = denRe * denRe + denIm * denIm
-      return [(numRe * denRe + numIm * denIm) / den, (numIm * denRe - numRe * denIm) / den]
-    }
     const expectRho = [0.305, 0.405, 0.505]
 
     // a 2nd-quadrant sector: contours are OPEN arcs that stop exactly at the
@@ -344,6 +347,238 @@ test('skills: gen_smith_series partial grid — a phi sector yields OPEN arcs, f
       })
       assert.deepEqual(d.points_hint.map((h) => h.metrics.closed), [1, 1, 1])
     }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+// A measured off-centre disk (OP1dB in dBm): 36 phi rows x rho {0, .1, .2,
+// .3, .4} about Gamma = (-0.3, 0.3), the rho = 0 column repeating the centre
+// value down the rows.
+const MEASURED_DISK = [
+  'phi/rho,0.0,0.1,0.2,0.3,0.4',
+  '0,4.342,4.426,4.439,4.382,4.250',
+  '10,4.342,4.369,4.306,4.149,3.887',
+  '20,4.342,4.305,4.148,3.863,3.430',
+  '30,4.342,4.207,3.927,3.496,2.874',
+  '40,4.342,4.070,3.610,2.956,2.065',
+  '50,4.342,3.942,3.318,2.465,1.340',
+  '60,4.342,3.828,3.063,2.043,0.533',
+  '70,4.342,3.732,2.855,1.545,-0.250',
+  '80,4.342,3.659,2.701,1.108,-0.892',
+  '90,4.342,3.609,2.606,0.831,-1.551',
+  '100,4.342,3.585,2.527,0.708,-1.902',
+  '110,4.342,3.586,2.538,0.739,-1.959',
+  '120,4.342,3.611,2.653,0.923,-1.700',
+  '130,4.342,3.657,2.802,1.259,-1.062',
+  '140,4.342,3.722,2.966,1.741,-0.026',
+  '150,4.342,3.801,3.156,2.333,0.882',
+  '160,4.342,3.892,3.361,2.683,1.657',
+  '170,4.342,3.990,3.569,3.022,2.170',
+  '180,4.342,4.093,3.773,3.339,2.628',
+  '190,4.342,4.196,3.963,3.527,2.796',
+  '200,4.342,4.255,4.021,3.601,2.920',
+  '210,4.342,4.291,4.071,3.659,3.009',
+  '220,4.342,4.326,4.118,3.710,3.079',
+  '230,4.342,4.359,4.164,3.761,3.147',
+  '240,4.342,4.392,4.212,3.820,3.225',
+  '250,4.342,4.423,4.265,3.893,3.324',
+  '260,4.342,4.453,4.324,3.982,3.449',
+  '270,4.342,4.482,4.387,4.087,3.601',
+  '280,4.342,4.507,4.453,4.204,3.778',
+  '290,4.342,4.528,4.517,4.328,3.973',
+  '300,4.342,4.543,4.574,4.450,4.174',
+  '310,4.342,4.550,4.619,4.557,4.362',
+  '320,4.342,4.548,4.643,4.635,4.516',
+  '330,4.342,4.535,4.642,4.668,4.608',
+  '340,4.342,4.510,4.609,4.643,4.608',
+  '350,4.342,4.474,4.541,4.549,4.493',
+].join('\n') + '\n'
+
+test('skills: gen_smith_series dialects — cartesian gamma/z grids and a polar disk about a shifted centre', () => {
+  const gen = path.join(import.meta.dirname, '..', 'src', 'skills',
+    'smith-chart', 'scripts', 'gen_smith_series.py')
+  const cartesianExample = path.join(import.meta.dirname, '..', 'src', 'skills',
+    'smith-chart', 'example', 'loadpull_cartesian_example.csv')
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hams-smithdial-'))
+  const run = (csv, args, out) => spawnSync('python', ['-B', gen, '--loadpull', csv,
+    ...args, '--out', out], { encoding: 'utf8' })
+  const load = (out) => JSON.parse(fs.readFileSync(out, 'utf8'))
+  // grid CSV from a corner label, the column values, the row values and a cell function
+  const table = (corner, cols, rows, cell) => [corner + ',' + cols.join(','),
+    ...rows.map((r) => r + ',' + cols.map((c) => cell(c, r)).join(','))].join('\n') + '\n'
+  const closed = (d) => d.points_hint.map((h) => h.metrics.closed)
+  const gammas = (s) => s.zre.map((zre, k) => gammaOf(zre, s.zim[k]))
+  try {
+    // cartesian, gamma plane -- the bundled example (V = 19 - 20*|Gamma| on a
+    // 0.1 grid): rings at rho 0.305/0.405/0.505 stay inside the square, so they
+    // close, and their vertices sit on the circle up to the grid's chord error
+    const exOut = path.join(dir, 'cart_example.json')
+    const r0 = run(cartesianExample, ['--grid', 'cartesian', '--levels', '12.9,10.9,8.9'], exOut)
+    assert.equal(r0.status, 0, `cartesian example failed:\n${r0.stdout}\n${r0.stderr}`)
+    const ex = load(exOut)
+    assert.equal(ex.smith.series.length, 3)
+    ex.smith.series.forEach((s, i) => {
+      assert.equal(s.zre[0], s.zre[s.zre.length - 1], 'a ring inside the rectangle closes')
+      const devs = gammas(s).map(([gx, gy]) => Math.abs(Math.hypot(gx, gy) - [0.305, 0.405, 0.505][i]))
+      assert.ok(Math.max(...devs) < 0.02, `cartesian ring ${i} deviates from its circle`)
+    })
+    assert.deepEqual(closed(ex), [1, 1, 1])
+    assert.deepEqual([ex.smith.markers[0].zre, ex.smith.markers[0].zim], [1, 0], 'peak at Gamma = 0')
+
+    // cartesian, gamma plane, exact: V = 10 - 10*x is linear, so a level is the
+    // vertical line x = (10 - level)/10 running the full grid height (open)
+    const xs = Array.from({ length: 11 }, (_, k) => +(k * 0.1 - 0.5).toFixed(1))
+    const linCsv = path.join(dir, 'cart_linear.csv')
+    fs.writeFileSync(linCsv, table('y/x', xs, xs, (x) => (10 - 10 * x).toFixed(2)))
+    const linOut = path.join(dir, 'cart_linear.json')
+    const r1 = run(linCsv, ['--grid', 'cartesian', '--levels', '12.9,10.9,8.9'], linOut)
+    assert.equal(r1.status, 0, `cartesian linear run failed:\n${r1.stdout}\n${r1.stderr}`)
+    const lin = load(linOut)
+    assert.equal(lin.smith.series.length, 3)
+    lin.smith.series.forEach((s, i) => {
+      const pts = gammas(s)
+      assert.equal(pts.length, 11, 'one vertex per grid row')
+      pts.forEach(([gx]) => assert.ok(Math.abs(gx - [-0.29, -0.09, 0.11][i]) < 1e-3,
+        `level ${i} must sit on its vertical line, got x = ${gx}`))
+      const ends = [pts[0][1], pts[10][1]].sort((a, b) => a - b)
+      assert.ok(Math.abs(ends[0] + 0.5) < 1e-3 && Math.abs(ends[1] - 0.5) < 1e-3,
+        'the line spans the grid height')
+    })
+    assert.deepEqual(lin.points_hint.map((h) => h.metrics), Array.from({ length: 3 }, () => ({ pts: 11, closed: 0 })))
+    // the peak is the x = -0.5 column (a tie down the rows -> the last row, y = 0.5)
+    assert.deepEqual([lin.smith.markers[0].zre, lin.smith.markers[0].zim], [0.2, 0.4])
+
+    // cartesian, z plane: V = 9 - 2*zre over zre x zim, levels midway between
+    // the zre columns; the interpolation runs on the Gamma plane, so every
+    // vertex is the Gamma chord's midpoint between the two corners of its edge
+    const zs = [0.5, 1, 1.5, 2], zi = [-1, -0.5, 0, 0.5, 1]
+    const zCsv = path.join(dir, 'cart_z.csv')
+    fs.writeFileSync(zCsv, table('zim/zre', zs, zi, (zre) => (9 - 2 * zre).toFixed(2)))
+    const zOut = path.join(dir, 'cart_z.json')
+    const r2 = run(zCsv, ['--grid', 'cartesian', '--plane', 'z', '--levels', '7.5,6.5,5.5'], zOut)
+    assert.equal(r2.status, 0, `z-plane run failed:\n${r2.stdout}\n${r2.stderr}`)
+    const zd = load(zOut)
+    assert.equal(zd.smith.series.length, 3)
+    zd.smith.series.forEach((s, i) => {
+      const expect = zi.map((y) => {
+        const a = gammaOf(0.5 + 0.5 * i, y), b = gammaOf(1 + 0.5 * i, y)
+        return zOf((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
+      }).sort((p, q) => p[1] - q[1])
+      const got = s.zre.map((zre, k) => [zre, s.zim[k]]).sort((p, q) => p[1] - q[1])
+      got.forEach(([zre, zim], k) => assert.ok(
+        Math.abs(zre - expect[k][0]) < 1e-3 && Math.abs(zim - expect[k][1]) < 1e-3,
+        `z-plane level ${i} vertex ${k}: got ${zre},${zim}, expected ${expect[k]}`))
+    })
+    assert.deepEqual(closed(zd), [0, 0, 0])
+    // the peak is the zre = 0.5 column (a tie down the rows -> the last row, zim = 1)
+    assert.deepEqual([zd.smith.markers[0].zre, zd.smith.markers[0].zim], [0.5, 1])
+
+    // polar about a shifted centre: V = 10 - 20*rho on a disk of radius 0.4
+    // about (-0.3, 0.3) -- the rings are exact circles ABOUT THE CENTRE and
+    // close (full circle); the peak is the rho = 0 column, i.e. the centre
+    const rho = [0, 0.1, 0.2, 0.3, 0.4]
+    const phis = Array.from({ length: 36 }, (_, k) => k * 10)
+    const diskCsv = path.join(dir, 'disk_shift.csv')
+    fs.writeFileSync(diskCsv, table('phi/rho', rho, phis, (r) => (10 - 20 * r).toFixed(2)))
+    const shiftedOut = path.join(dir, 'disk_shift.json')
+    const r3 = run(diskCsv, ['--centre', '-0.3,0.3', '--levels', '8.9,6.9,4.9,2.9'], shiftedOut)
+    assert.equal(r3.status, 0, `shifted disk failed:\n${r3.stdout}\n${r3.stderr}`)
+    const shifted = load(shiftedOut)
+    assert.equal(shifted.smith.series.length, 4)
+    shifted.smith.series.forEach((s, i) => {
+      assert.equal(s.zre[0], s.zre[s.zre.length - 1], 'the shifted ring closes')
+      const devs = gammas(s).map(([gx, gy]) => Math.abs(Math.hypot(gx + 0.3, gy - 0.3) - [0.055, 0.155, 0.255, 0.355][i]))
+      assert.ok(Math.max(...devs) < 1e-3, `shifted ring ${i} deviates from its circle about the centre`)
+    })
+    assert.deepEqual(closed(shifted), [1, 1, 1, 1])
+    const [mgRe, mgIm] = gammaOf(shifted.smith.markers[0].zre, shifted.smith.markers[0].zim)
+    assert.ok(Math.abs(mgRe + 0.3) < 1e-3 && Math.abs(mgIm - 0.3) < 1e-3, 'the peak marker sits on the centre')
+    // the same CSV without --centre reads rho from the origin: the rings are
+    // then circles about the origin
+    const plainOut = path.join(dir, 'disk_plain.json')
+    const r4 = run(diskCsv, ['--levels', '8.9,6.9,4.9,2.9'], plainOut)
+    assert.equal(r4.status, 0, `plain disk failed:\n${r4.stdout}\n${r4.stderr}`)
+    load(plainOut).smith.series.forEach((s, i) => {
+      const devs = gammas(s).map(([gx, gy]) => Math.abs(Math.hypot(gx, gy) - [0.055, 0.155, 0.255, 0.355][i]))
+      assert.ok(Math.max(...devs) < 1e-3, `plain ring ${i} deviates from its circle about the origin`)
+    })
+
+    // the measured disk: every level is an OPEN arc (each runs out of the disk
+    // at the rim), the contours never leave the disk, and the arcs are
+    // anchored by their vertex counts and end points
+    const mdCsv = path.join(dir, 'disk_measured.csv')
+    fs.writeFileSync(mdCsv, MEASURED_DISK)
+    const mdOut = path.join(dir, 'disk_measured.json')
+    const r5 = run(mdCsv, ['--centre', '-0.3,0.3', '--levels', '-1,0,1,2,3,4,4.5',
+      '--value-name', 'OP1dB'], mdOut)
+    assert.equal(r5.status, 0, `measured disk failed:\n${r5.stdout}\n${r5.stderr}`)
+    const md = load(mdOut)
+    assert.deepEqual(md.points_hint.map((h) => h.metrics.pts), [7, 10, 14, 16, 24, 37, 21])
+    assert.deepEqual(closed(md), [0, 0, 0, 0, 0, 0, 0])
+    const ends = [[0.2264, 0.6862, 0.1151, 0.4314], [0.3058, 0.7614, 0.1114, 0.384],
+      [0.3976, 0.8164, 0.1132, 0.3307], [0.5221, 0.8564, 0.1243, 0.261],
+      [0.6722, 0.8577, 0.2075, 0.0779], [0.9268, 0.7412, 0.7254, -0.1075],
+      [1.0753, 0.518, 0.9997, 0.0756]]
+    md.smith.series.forEach((s, i) => {
+      const first = [s.zre[0], s.zim[0]], last = [s.zre[s.zre.length - 1], s.zim[s.zim.length - 1]]
+      const [e0, e1, e2, e3] = ends[i]
+      const forward = Math.abs(first[0] - e0) < 1e-3 && Math.abs(first[1] - e1) < 1e-3
+        && Math.abs(last[0] - e2) < 1e-3 && Math.abs(last[1] - e3) < 1e-3
+      const backward = Math.abs(last[0] - e0) < 1e-3 && Math.abs(last[1] - e1) < 1e-3
+        && Math.abs(first[0] - e2) < 1e-3 && Math.abs(first[1] - e3) < 1e-3
+      assert.ok(forward || backward, `arc ${i} ends at ${first} / ${last}`)
+      gammas(s).forEach(([gx, gy]) => assert.ok(
+        Math.hypot(gx + 0.3, gy - 0.3) <= 0.4 + 1e-3, `arc ${i} leaves the disk at ${gx},${gy}`))
+    })
+    // the peak (rho 0.3, phi 330 about the centre -> Gamma = -0.0402 + 0.15j)
+    const [pkRe, pkIm] = gammaOf(md.smith.markers[0].zre, md.smith.markers[0].zim)
+    assert.ok(Math.abs(pkRe + 0.04019) < 1e-3 && Math.abs(pkIm - 0.15) < 1e-3, 'peak marker carries the centre shift')
+    assert.match(md.smith.markers[0].label, /OP1dB = 4\.67 dBm, Z = 44\.2 \+13\.6j Ohm/)
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('skills: gen_smith_series rejects dialect misuse and inconsistent grids instead of drawing a wrong chart', () => {
+  const gen = path.join(import.meta.dirname, '..', 'src', 'skills',
+    'smith-chart', 'scripts', 'gen_smith_series.py')
+  const polarExample = path.join(import.meta.dirname, '..', 'src', 'skills',
+    'smith-chart', 'example', 'loadpull_example.csv')
+  const cartesianExample = path.join(import.meta.dirname, '..', 'src', 'skills',
+    'smith-chart', 'example', 'loadpull_cartesian_example.csv')
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hams-smithbad-'))
+  const run = (csv, args) => spawnSync('python', ['-B', gen, '--loadpull', csv, ...args],
+    { encoding: 'utf8' })
+  try {
+    // an x axis that folds back on itself, a row shorter than the header, a
+    // rho = 0 column whose cells disagree, and the two option/dialect mixes
+    const foldCsv = path.join(dir, 'fold.csv')
+    fs.writeFileSync(foldCsv, ['y/x,-0.4,-0.2,0.0,-0.1,0.2', '-0.3,1,2,3,4,5', '0.0,1,2,3,4,5', '0.3,1,2,3,4,5'].join('\n') + '\n')
+    const raggedCsv = path.join(dir, 'ragged.csv')
+    fs.writeFileSync(raggedCsv, 'y/x,-0.4,-0.2,0.0\n-0.3,1,2,3\n0.0,1,2\n')
+    const disagreeCsv = path.join(dir, 'disagree.csv')
+    fs.writeFileSync(disagreeCsv, MEASURED_DISK.replace('50,4.342,3.942', '50,4.400,3.942'))
+    const cases = [
+      ['--centre on a cartesian grid', cartesianExample, ['--grid', 'cartesian', '--centre', '0.1,0.1'],
+        /--centre applies to --grid polar only/],
+      ['--plane z on a polar grid', polarExample, ['--plane', 'z'], /--plane applies to --grid cartesian only/],
+      ['non-monotonic x axis', foldCsv, ['--grid', 'cartesian'], /x values of a cartesian grid must be strictly monotonic/],
+      ['ragged row', raggedCsv, ['--grid', 'cartesian'], /line 3 has 3 fields, the header has 4/],
+      ['disagreeing rho = 0 column', disagreeCsv, ['--levels', '1'], /rho = 0 column is ONE grid point and must repeat one value/],
+    ]
+    for (const [name, csv, args, re] of cases) {
+      const r = run(csv, args)
+      assert.notEqual(r.status, 0, `${name} must fail`)
+      assert.match(r.stderr, re)
+    }
+    // a rho = 0 column that differs only in the last digits is the same grid
+    // point: it is pinned to the first row's value and the run goes on
+    const jitterCsv = path.join(dir, 'jitter.csv')
+    fs.writeFileSync(jitterCsv, MEASURED_DISK.replace('50,4.342,3.942', '50,4.3420001,3.942'))
+    const r = run(jitterCsv, ['--levels', '3'])
+    assert.equal(r.status, 0, `jitter run failed:\n${r.stdout}\n${r.stderr}`)
+    assert.match(r.stderr, /rho = 0 column pinned to its first-row value/)
   } finally {
     fs.rmSync(dir, { recursive: true, force: true })
   }

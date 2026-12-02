@@ -7,14 +7,24 @@ and psfascii sp of a load-pull run) is extracted to the CSV elsewhere (the
 smart-spectre skill's spectre-grammar.md documents the lphb output -> CSV
 recipe); this script never parses raw simulator files:
 
-  - load-pull iso-value contours: from a polar grid CSV (header row = rho
-    values, first column = phi in degrees, cells = the swept scalar, e.g.
-    Pout in dBm). Contours are marching-squares polylines on the (rho, phi)
-    cells mapped onto the Gamma plane. A grid whose phi columns tile the
-    full circle yields CLOSED rings; a PARTIAL grid (any contiguous phi
-    sector, e.g. one quadrant) yields OPEN arcs that stop at the sector
-    boundary -- nothing wraps around and nothing auto-closes, so a partial
-    sweep draws exactly the sector it measured.
+  - load-pull iso-value contours: from a grid CSV (header row = the column
+    values, first column = the row values, cells = the swept scalar, e.g.
+    Pout in dBm). The CSV dialect is chosen by --grid and every dialect is
+    compiled to one internal grid -- the corner coordinates on the Gamma
+    plane plus the cell values -- so the contour engine (marching squares
+    on the cells' edges) is grid-agnostic:
+      polar (default): header = rho, first column = phi in degrees,
+      Gamma = centre + rho*e^{j phi} (--centre, the origin by default). The
+      phi columns may tile the full circle (CLOSED rings) or any contiguous
+      sector (PARTIAL grids give OPEN arcs that stop at the sector boundary
+      -- nothing wraps around and nothing auto-closes, so a partial sweep
+      draws exactly the sector it measured). A rho = 0 column is the single
+      polar-axis point: its value must repeat down the rows.
+      cartesian: header = x, first column = y on a RECTANGULAR grid, both
+      axes strictly monotonic; --plane gamma reads x/y as Gamma-plane
+      coordinates, --plane z as zre/zim. There is no wrap: a level that
+      stays inside the rectangle closes, one that reaches its edge ends
+      there.
   - S22* conjugate contours (optional, --s22 "re,im"): |S22*| circles in
     the port's own reference impedance (Zref = z0*z(S22)) mapped back onto
     the z0 plane, for the conjugate-match cross-check. The S22 value is an
@@ -27,15 +37,14 @@ points_hint row as one points-table row (one series = one design point, so
 the report's table/legend cross-highlight covers the smith chart too).
 
 Usage:
-  python gen_smith_series.py --loadpull <csv> [--levels v1,v2,...]
+  python gen_smith_series.py --loadpull <csv> [--grid polar|cartesian]
+      [--centre re,im] [--plane gamma|z] [--levels v1,v2,...]
       [--step 0.5] [--n 9] [--value-name Pout] [--unit dBm] [--z0 50]
       [--s22 "re,im"] [--freq Hz] [--db-min -20] [--db-max -10]
       [--db-step 1] [--out smith.json]
 
-The grid CSV must be a REGULAR polar grid (uniform rho and phi steps); the
-phi columns may cover the full circle OR any contiguous sector (a partial
-grid's rings are open arcs ending at the sector boundary). Levels must lie
-inside the grid's value range or the contour simply comes back empty.
+Levels must lie inside the grid's value range or the contour simply comes
+back empty.
 """
 import argparse
 import csv
@@ -43,6 +52,7 @@ import json
 import math
 import os
 import sys
+from collections import namedtuple
 
 # Grid-topology tolerance: the phi columns count as tiling the full circle
 # when one more uniform step closes the gap back to the first column.
@@ -50,18 +60,40 @@ WRAP_TOL = 1e-9
 # The "max" ring sits just below the peak: at the peak itself the level
 # touches the grid at a single point and the ring degenerates.
 PEAK_RING_OFFSET = 0.05
+# A rho value this close to zero is the polar axis.
+RHO_ZERO_TOL = 1e-12
+# The rho = 0 column repeats ONE grid point: its cells may differ by at most
+# this (relative to the column's magnitude) before the CSV is inconsistent.
+CENTRE_TOL = 1e-6
+
+# The grid every dialect compiles to: x/y = the corner coordinates on the
+# Gamma plane (x[i][j] = corner of row i, column j), v = the cell values,
+# rows = how many rows carry distinct grid points (a full-circle polar
+# layout's wrap row repeats the first row, so the peak search stops there).
+Grid = namedtuple("Grid", "x y v rows")
 
 
-def parse_loadpull_csv(csv_path):
-    """Return (rho[], phi[], V[iphi][irho]) from a regular polar grid CSV."""
+def read_table(csv_path):
+    """Return (u[], v[], V[iv][iu]) from a grid CSV: header row = u (the
+    column values), first column = v (the row values), cells = the value.
+    The table must be rectangular."""
     with open(csv_path, encoding="utf-8") as f:
-        rows = list(csv.reader(f))
-    rho = [float(x) for x in rows[0][1:]]
-    phi = [float(r[0]) for r in rows[1:]]
-    V = [[float(v) for v in r[1:]] for r in rows[1:]]
-    if len(rho) < 2 or len(phi) < 2:
-        raise SystemExit(f"{csv_path}: need at least 2 rho and 2 phi values")
-    return rho, phi, V
+        rows = [r for r in csv.reader(f) if r]
+    if not rows:
+        raise SystemExit(f"{csv_path}: empty file")
+    width = len(rows[0])
+    for n, r in enumerate(rows[1:], start=2):
+        if len(r) != width:
+            raise SystemExit(f"{csv_path}: line {n} has {len(r)} fields, the header has {width}")
+    try:
+        u = [float(x) for x in rows[0][1:]]
+        v = [float(r[0]) for r in rows[1:]]
+        V = [[float(c) for c in r[1:]] for r in rows[1:]]
+    except ValueError as e:
+        raise SystemExit(f"{csv_path}: {e}")
+    if len(u) < 2 or len(v) < 2:
+        raise SystemExit(f"{csv_path}: need at least 2 column values and 2 row values")
+    return u, v, V
 
 
 def z_of(gamma):
@@ -72,36 +104,119 @@ def gamma_of(z):
     return (z - 1) / (z + 1)
 
 
-def wrap_columns(phi, V):
-    """Topological wrap for FULL-circle grids only: an exclusive layout
-    (0..330) gains one wrap column so the last cell connects back to the
-    first and contours close; an inclusive layout (0..360, last column =
-    first ray) is already connected and passes through. A partial sector
-    (any contiguous phi range short of the full circle) gains nothing --
-    its contours stay OPEN arcs ending at the sector boundary."""
+def parse_complex(text, option):
+    try:
+        re_, im = (float(x) for x in text.split(","))
+    except ValueError:
+        raise SystemExit(f'{option} must be a "re,im" comma pair (e.g. "0.5,-0.5")')
+    return complex(re_, im)
+
+
+def polar_gamma(r, pv, centre):
+    a = math.radians(pv)
+    return (centre.real + r * math.cos(a), centre.imag + r * math.sin(a))
+
+
+def pin_axis_column(rho, V, csv_path):
+    """A rho = 0 column is the single polar-axis point, so the CSV repeats
+    its value down the rows (a fan cell's inner edge is zero-length and must
+    never cross). Pin the column to its first row's value; cells that differ
+    by more than CENTRE_TOL make the CSV inconsistent -- fail loudly."""
+    for j, r in enumerate(rho):
+        if abs(r) >= RHO_ZERO_TOL:
+            continue
+        col = [row[j] for row in V]
+        spread = max(col) - min(col)
+        if spread > CENTRE_TOL * max(1.0, abs(col[0])):
+            raise SystemExit(f"{csv_path}: the rho = 0 column is ONE grid point and must repeat one "
+                             f"value down the rows (rho column {j + 1} spans {min(col)} .. {max(col)}); "
+                             f"collapse it to a single value")
+        if spread > 0.0:
+            print(f"note: rho = 0 column pinned to its first-row value {col[0]!r} "
+                  f"(the rows differ by {spread:.1e})", file=sys.stderr)
+        for row in V:
+            row[j] = col[0]
+
+
+def wraps_full_circle(phi):
+    """Full-circle test on the INPUT phi values: an inclusive layout (0..360,
+    last column = first ray) is already connected, an exclusive one (0..330)
+    needs one wrap row so the last cell connects back to the first. A partial
+    sector (any contiguous phi range short of the full circle) gains nothing
+    -- its contours stay OPEN arcs ending at the sector boundary."""
     dP = phi[1] - phi[0]
     if abs(phi[-1] - (phi[0] + 360.0)) < WRAP_TOL:
-        return phi, V
-    if abs(phi[-1] + dP - (phi[0] + 360.0)) < WRAP_TOL:
-        return phi + [phi[0] + 360.0], V + [V[0]]
-    return phi, V
+        return False
+    return abs(phi[-1] + dP - (phi[0] + 360.0)) < WRAP_TOL
 
 
-def gamma_xy(r, pv):
-    a = math.radians(pv)
-    return (r * math.cos(a), r * math.sin(a))
+def compile_polar(rho, phi, V, opts, csv_path):
+    """polar dialect: rho/phi -> Gamma = centre + rho*e^{j phi} on the grid
+    corners (rho is measured from --centre); pins the rho = 0 column; a
+    full-circle phi layout gains the wrap row, computed at phi[0] + 360 so
+    it lands on the first ray again."""
+    pin_axis_column(rho, V, csv_path)
+    centre = parse_complex(opts.centre, "--centre") if opts.centre else 0j
+
+    def row_at(pv):
+        corners = [polar_gamma(r, pv, centre) for r in rho]
+        return [c[0] for c in corners], [c[1] for c in corners]
+
+    x, y = [], []
+    for pv in phi:
+        xr, yr = row_at(pv)
+        x.append(xr)
+        y.append(yr)
+    if wraps_full_circle(phi):
+        xr, yr = row_at(phi[0] + 360.0)
+        x.append(xr)
+        y.append(yr)
+        V.append(V[0])
+    return Grid(x, y, V, len(phi))
 
 
-def marching_segments(rho, phi, V, T):
-    """Iso-level segments via marching squares on the (rho, phi) cells: each
+def strictly_monotonic(seq):
+    steps = [b - a for a, b in zip(seq, seq[1:])]
+    return all(s > 0.0 for s in steps) or all(s < 0.0 for s in steps)
+
+
+def compile_cartesian(xs, ys, V, opts, csv_path):
+    """cartesian dialect: a rectangular x/y grid -> Gamma-plane corners, the
+    identity on the gamma plane, gamma_of per corner on the z plane. Both
+    axes must be strictly monotonic (either direction); no wrap row."""
+    for name, axis in (("x", xs), ("y", ys)):
+        if not strictly_monotonic(axis):
+            raise SystemExit(f"{csv_path}: the {name} values of a cartesian grid must be strictly "
+                             f"monotonic in one direction, got {axis}")
+    if opts.plane == "z":
+        try:
+            g = [[gamma_of(complex(xs[j], ys[i])) for j in range(len(xs))] for i in range(len(ys))]
+        except ZeroDivisionError:
+            raise SystemExit(f"{csv_path}: z = -1 (normalized) maps to infinity and cannot be a "
+                             f"grid corner on the z plane")
+        x = [[c.real for c in row] for row in g]
+        y = [[c.imag for c in row] for row in g]
+    else:
+        x = [list(xs) for _ in ys]
+        y = [[yv] * len(xs) for yv in ys]
+    return Grid(x, y, V, len(ys))
+
+
+# CSV dialect table: how the (column value, row value) pairs turn into
+# Gamma-plane corners. Everything past this table is dialect-agnostic.
+COMPILERS = {"polar": compile_polar, "cartesian": compile_cartesian}
+
+
+def marching_segments(grid, T):
+    """Iso-level segments via marching squares on the grid's cells: each
     cell's four corners (Gamma-plane coordinates) are checked for level
     crossings on their edges, linearly interpolated on the crossing edge.
     Adjacent cells share edges and interpolate on the same corner pair, so
     segment endpoints coincide exactly and chain losslessly."""
     segs = []
-    nphi, nrho = len(phi), len(rho)
-    for i in range(nphi - 1):
-        for j in range(nrho - 1):
+    X, Y, V = grid.x, grid.y, grid.v
+    for i in range(len(V) - 1):
+        for j in range(len(V[0]) - 1):
             corners = ((j, i), (j + 1, i), (j + 1, i + 1), (j, i + 1))
             vals = [V[ci][cj] for cj, ci in corners]
             pts = []
@@ -110,8 +225,8 @@ def marching_segments(rho, phi, V, T):
                 va, vb = vals[k], vals[(k + 1) % 4]
                 if (va - T) * (vb - T) < 0.0:
                     t = (T - va) / (vb - va)
-                    x1, y1 = gamma_xy(rho[cj], phi[ci])
-                    x2, y2 = gamma_xy(rho[dj], phi[di])
+                    x1, y1 = X[ci][cj], Y[ci][cj]
+                    x2, y2 = X[di][dj], Y[di][dj]
                     pts.append((x1 + t * (x2 - x1), y1 + t * (y2 - y1)))
             for k in range(0, len(pts) - 1, 2):
                 segs.append((pts[k], pts[k + 1]))
@@ -152,11 +267,10 @@ def chain_segments(segs, tol=1e-9):
     return lines
 
 
-def contour_polylines(rho, phi, V, T):
+def contour_polylines(grid, T):
     """All polylines of one iso level (longest first). One level may yield
     several disconnected arcs on a partial grid."""
-    polys = [p for p in chain_segments(marching_segments(rho, phi, V, T))
-             if len(p) >= 2]
+    polys = [p for p in chain_segments(marching_segments(grid, T)) if len(p) >= 2]
     polys.sort(key=len, reverse=True)
     return polys
 
@@ -165,14 +279,19 @@ def polyline_closed(p):
     return len(p) >= 3 and math.hypot(p[0][0] - p[-1][0], p[0][1] - p[-1][1]) < 1e-9
 
 
-def loadpull_series(rho, phi, V, levels, value_name, unit, z0):
+def peak_of(grid):
+    """(max value, (row, column)) over the rows that carry distinct grid
+    points; ties resolve to the last row and column."""
+    v, i, j = max((grid.v[i][j], i, j) for i in range(grid.rows) for j in range(len(grid.v[0])))
+    return v, (i, j)
+
+
+def loadpull_series(grid, levels, value_name, unit, z0):
     """Contour series + peak marker + points_hint rows for one grid."""
-    vmax = max(V[i][j] for i in range(len(phi)) for j in range(len(rho)))
-    ipk, jpk = max((V[i][j], i, j) for i in range(len(phi)) for j in range(len(rho)))[1:]
-    wphi, wV = wrap_columns(phi, V)
+    vmax, (ipk, jpk) = peak_of(grid)
     series, hints = [], []
     for T in levels:
-        polys = contour_polylines(rho, wphi, wV, T)
+        polys = contour_polylines(grid, T)
         if not polys:
             continue
         for arc, poly in enumerate(polys):
@@ -191,8 +310,7 @@ def loadpull_series(rho, phi, V, levels, value_name, unit, z0):
                 "params": {"level": round(T, 4)},
                 "metrics": {"pts": len(poly), "closed": 1 if polyline_closed(poly) else 0},
             })
-    gpk = complex(rho[jpk] * math.cos(math.radians(phi[ipk])),
-                  rho[jpk] * math.sin(math.radians(phi[ipk])))
+    gpk = complex(grid.x[ipk][jpk], grid.y[ipk][jpk])
     zpk = z_of(gpk)
     marker = {
         "label": (f"load-pull optimum ({value_name} = {vmax:.2f} {unit}, "
@@ -251,8 +369,17 @@ def s22_series(s22, freq, db_min, db_max, db_step, z0):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--loadpull", required=True,
-                    help="polar grid CSV: header = rho values, first column = phi (deg), cells = value "
-                         "(full circle or any contiguous phi sector)")
+                    help="grid CSV: header row = the column values, first column = the row values, "
+                         "cells = value; read per --grid")
+    ap.add_argument("--grid", choices=sorted(COMPILERS), default="polar",
+                    help="CSV dialect: polar (header = rho, first column = phi deg, full circle or "
+                         "any contiguous phi sector) or cartesian (header = x, first column = y on a "
+                         "rectangular grid, both axes monotonic)")
+    ap.add_argument("--centre", default=None, metavar="RE,IM",
+                    help="polar only: the disk centre on the Gamma plane, rho being measured from it "
+                         "(default 0,0)")
+    ap.add_argument("--plane", choices=("gamma", "z"), default="gamma",
+                    help="cartesian only: x/y are Gamma-plane coordinates (gamma) or zre/zim (z)")
     ap.add_argument("--levels", default=None,
                     help="comma-separated ring levels (default: --n rings every --step from the max)")
     ap.add_argument("--step", type=float, default=0.5, help="ring spacing for auto levels")
@@ -273,8 +400,14 @@ def main():
     ap.add_argument("--out", default=None, help="output JSON file (default: stdout)")
     args = ap.parse_args()
 
-    rho, phi, V = parse_loadpull_csv(args.loadpull)
-    vmax = max(V[i][j] for i in range(len(phi)) for j in range(len(rho)))
+    if args.centre and args.grid != "polar":
+        raise SystemExit("--centre applies to --grid polar only (rho is measured from it)")
+    if args.plane != "gamma" and args.grid != "cartesian":
+        raise SystemExit("--plane applies to --grid cartesian only")
+
+    u, v, V = read_table(args.loadpull)
+    grid = COMPILERS[args.grid](u, v, V, args, args.loadpull)
+    vmax, _ = peak_of(grid)
     if args.levels:
         levels = [float(x) for x in args.levels.split(",") if x.strip()]
     else:
@@ -282,19 +415,15 @@ def main():
 
     series, markers, hints = [], [], []
     lp_series, lp_markers, lp_hints, lp_max = loadpull_series(
-        rho, phi, V, levels, args.value_name, args.unit, args.z0)
+        grid, levels, args.value_name, args.unit, args.z0)
     series += lp_series
     markers += lp_markers
     hints += lp_hints
 
     if args.s22:
-        try:
-            s22_re, s22_im = (float(x) for x in args.s22.split(","))
-        except ValueError:
-            raise SystemExit('--s22 must be a "re,im" comma pair (e.g. "0.5,-0.5")')
+        s22 = parse_complex(args.s22, "--s22")
         sp_series, sp_markers, sp_hints = s22_series(
-            complex(s22_re, s22_im), args.freq,
-            args.db_min, args.db_max, args.db_step, args.z0)
+            s22, args.freq, args.db_min, args.db_max, args.db_step, args.z0)
         # re-index after concatenation so hints stay 0..n-1
         for h in sp_hints:
             h["index"] = len(hints)

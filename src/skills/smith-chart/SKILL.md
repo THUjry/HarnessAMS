@@ -2,10 +2,12 @@
 name: smith-chart
 description: >
   Compute Smith-chart series data for gen_sweep_report with the bundled
-  Python script: load-pull iso-value rings from a polar grid CSV, optional
-  S22 conjugate-match contours from a psfascii sp file, and Gamma/impedance
-  conversion. Use whenever the user asks for a Smith chart report, load-pull
-  contours, or an impedance-matching cross-check of sweep results.
+  Python script: load-pull iso-value rings from a grid CSV (polar about the
+  origin or a shifted centre, or cartesian in the Gamma or z plane),
+  optional S22 conjugate-match contours from a processed S22 value, and
+  Gamma/impedance conversion. Use whenever the user asks for a Smith chart
+  report, load-pull contours, or an impedance-matching cross-check of sweep
+  results.
 ---
 
 # smith-chart - Smith-chart series for sweep reports
@@ -33,13 +35,28 @@ chapter), and the plain-python psfascii parsing helpers in its
 
 ## Inputs expected
 
-- A load-pull polar grid CSV: header row = rho values (|Gamma|), first
-  column = phi in degrees, cells = the swept scalar (e.g. Pout in dBm). It
-  must be a REGULAR grid (uniform rho and phi steps, no missing rows or
-  columns); the phi axis may cover the full circle from 0 or any contiguous
-  sector - sector grids yield open arcs ending at the sector boundary,
-  full-circle grids close naturally. The bundled
-  `example/loadpull_example.csv` shows the exact shape.
+- A load-pull grid CSV: header row = the column values, first column = the
+  row values, cells = the swept scalar (e.g. Pout in dBm). Pick the dialect
+  with `--grid`; every dialect is compiled to the same Gamma-plane corner
+  grid, so the contour engine and the output contract are identical:
+  - `--grid polar` (default): header = rho (|Gamma|), first column = phi in
+    degrees, a REGULAR grid (uniform rho and phi steps, no missing rows or
+    columns). The phi axis may cover the full circle from 0 or any
+    contiguous sector - sector grids yield open arcs ending at the sector
+    boundary, full-circle grids close naturally. `--centre "re,im"`
+    (default `0,0`) names the disk centre on the Gamma plane when rho was
+    swept about a point other than the origin (Gamma = centre +
+    rho*exp(j*phi)). A rho = 0 column is ONE grid point: repeat its single
+    value down the rows (the script pins the column to the first row and
+    rejects a column whose cells disagree). The bundled
+    `example/loadpull_example.csv` shows the exact shape.
+  - `--grid cartesian`: header = x, first column = y on a RECTANGULAR grid
+    (both axes strictly monotonic, ascending or descending; no wrap logic).
+    `--plane gamma` (default) reads x/y as Gamma-plane coordinates,
+    `--plane z` as zre/zim (normalized impedance). A level that stays
+    inside the rectangle closes; one that reaches its edge ends there as
+    an open arc. The bundled `example/loadpull_cartesian_example.csv`
+    shows the shape.
 - Optional: the S22 complex value at the reference frequency for the
   conjugate-match contours (`--s22 "re,im"`, a processed value from the same
   run's sp analysis, the snp tools, or the extraction step). S-parameters do
@@ -54,7 +71,8 @@ chapter), and the plain-python psfascii parsing helpers in its
 
    ```bash
    python <skill_dir>/scripts/gen_smith_series.py \
-       --loadpull <lp.csv> --step 0.5 --n 9 \
+       --loadpull <lp.csv> [--grid polar|cartesian] [--centre "re,im"] [--plane gamma|z] \
+       --step 0.5 --n 9 \
        [--s22 "0.12,-0.34" --freq 94e9] [--out smith.json]
    ```
 
@@ -68,7 +86,10 @@ chapter), and the plain-python psfascii parsing helpers in its
 
 ## Script reference
 
-- `--loadpull CSV` (required): the polar grid described above.
+- `--loadpull CSV` (required): the grid described above.
+- `--grid polar|cartesian`, `--plane gamma|z`, `--centre "re,im"`: the CSV
+  dialect. `--centre` is polar-only (rho is measured from it), `--plane`
+  cartesian-only; the other combination is rejected.
 - `--levels "v1,v2,..."` or `--step S --n N`: ring levels; default = 9 rings
   every 0.5 from the grid max (the top ring sits 0.05 below the peak).
 - `--value-name Pout` / `--unit dBm`: naming for labels and metrics.
@@ -127,6 +148,13 @@ A smith round of the spec looks like:
   constant-Gamma circles map to circles and arcs through that
   transformation. A full-circle grid's rings close naturally; a sector
   grid's rings are open arcs that end at the sector boundary rays.
+- Every dialect is compiled to the corner coordinates on the Gamma plane
+  and a contour vertex is interpolated linearly along the straight
+  Gamma-plane chord between two adjacent corners. On the polar and
+  cartesian-gamma grids that chord is the grid edge itself; on the z-plane
+  dialect the z-space edge maps to an arc, so on a coarse z grid a vertex
+  sits slightly off the straight z-space edge (finer rows/columns shrink
+  it).
 
 ## Pitfalls
 
@@ -134,8 +162,12 @@ A smith round of the spec looks like:
   yields no ring and the script skips it.
 - The peak ring sits 0.05 below the grid max on purpose: a ring exactly at
   the max degenerates to a single grid point.
-- The CSV must be a complete rectangular grid (every rho x phi cell
-  present); the phi axis may cover the full circle or any contiguous
-  sector.
+- Match `--grid` to how the sweep was run: a rectangular x/y sweep fed
+  as polar is read as rho x phi degrees and draws a wrong chart without any
+  error (y values get degree-converted) - the reader cannot tell the two
+  shapes apart.
+- The CSV must be a complete rectangular table (every column value x every
+  row value present); the polar phi axis may cover the full circle or any
+  contiguous sector, and a polar rho = 0 column must repeat one value.
 - Script labels and JSON output are pure ASCII by design (the repo content
   rule); keep custom labels ASCII too.
