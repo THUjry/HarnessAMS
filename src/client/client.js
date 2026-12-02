@@ -2227,7 +2227,11 @@ window.__ModuleLoader__.load({
       // Remote-node default (2026-12-01 user ask): once the machine row is
       // established (remote mode) and the dsh-ssh list is known, a still-unset
       // machine_id stages the list's first host as the default — one shot per
-      // mount, so a deliberately cleared row keeps its red "not selected".
+      // draft, so a deliberately cleared row keeps its red "not selected".
+      // The shot re-arms with the draft reset below: a project switch
+      // re-targets THIS instance (its initial draft may even be the previous
+      // project's snapshot with machine_id already picked), and that outgoing
+      // draft must not spend the incoming project's shot.
       const machineDefaultDone = useRef(false)
       useEffect(() => {
         if (machineDefaultDone.current || !draft || !machines.length) return
@@ -2278,6 +2282,7 @@ window.__ModuleLoader__.load({
         if (!adopt) {
           setSettings(null); setDraft(null); setSettingsError(null); setRun(null); setStartError(null); setEnvRun(null)
           lastServerRef.current = null
+          machineDefaultDone.current = false
         }
         if (!sessionId) return
         refetchSettings()

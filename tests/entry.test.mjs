@@ -246,6 +246,7 @@ test('client half: single tab — two-entry strip (project overview + this sessi
   assert.ok(src.includes('setCheckAllRunId'), 'the check-all auto-save is gated on the run id this click started')
   assert.ok(src.includes('setCheckAllPending(true); void startRun()'), 'check-all-and-save rides the same startRun funnel as one-click self-check')
   assert.ok(src.includes('machineDefaultDone'), 'a still-unset machine_id stages the first dsh-ssh host as the default')
+  assert.ok(src.includes('machineDefaultDone.current = false'), 'the prefill shot re-arms when the panel re-targets a different project')
   assert.ok(src.includes("'pset.machineUnselected'"), 'an unselected remote node shows the red not-selected mark in the status cell')
   // The check sub-view keeps its contract (per-session)
   assert.ok(/id: 'check', labelKey: 'tasks\.viewCheck'/.test(src), 'TASK_VIEWS must carry the check view')
