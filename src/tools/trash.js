@@ -78,14 +78,16 @@ function resolveEntry(trash, name) {
 }
 
 // Move paths into the trash. Each entry is <trash>/<stamp>_<basename>/ holding
-// the moved item (under its own basename) plus .trash_meta.json.
+// the moved item (under its own basename) plus .trash_meta.json. Relative
+// paths resolve against opts.anchor (the tool face passes the session
+// project root) — path.resolve would otherwise pick the host process cwd.
 export function trashPaths(paths, opts = {}) {
   const trash = rootOf(opts)
   fs.mkdirSync(trash, { recursive: true })
   const rootReal = fs.realpathSync(trash)
   const lines = []
   for (const raw of paths) {
-    const abs = path.resolve(String(raw))
+    const abs = path.resolve(opts?.anchor ?? '.', String(raw))
     if (!fs.existsSync(abs)) throw new Error(`path does not exist: ${abs}`)
     const base = path.basename(abs)
     if (!base) throw new Error(`cannot trash a filesystem root: ${abs}`)
@@ -131,8 +133,10 @@ export function listTrash(opts = {}) {
   return items
 }
 
-// Restore an entry back into destDir. Entries hold the item under its own
-// basename inside the entry; flat entries moved the item AS the entry (its
+// Restore an entry back into destDir (relative dirs and the '.' default
+// resolve against opts.anchor, the session project root). Entries hold the
+// item under its own basename inside the entry; flat entries moved the item
+// AS the entry (its
 // children sit at the top level), so anything else restores the whole entry
 // directory. The destination name strips the leading <date>_<time> stamp (some
 // entries cut at the FIRST underscore, leaving 'HHMMSS_name' behind).
@@ -140,7 +144,7 @@ export function restoreEntry(name, destDir = '.', opts = {}) {
   const trash = rootOf(opts)
   if (!fs.existsSync(trash)) throw new Error(`no such trash entry: ${name}`)
   const entry = resolveEntry(trash, name)
-  const dest = path.resolve(String(destDir ?? '.'))
+  const dest = path.resolve(opts?.anchor ?? '.', String(destDir ?? '.'))
   const stripped = /^\d{8}_\d{6}_(.+)$/.exec(name)?.[1]
     ?? (name.includes('_') ? name.split('_').slice(1).join('_') : name)
   const inner = fs.readdirSync(entry)
@@ -200,7 +204,8 @@ export function safeTrashTool(ctx) {
     description: 'Project trash (safety by default): move paths into the owning project\'s '
       + '.harnessams/trash instead of deleting, then list, restore, explicitly purge an entry, '
       + 'or empty the whole trash (restore/purge take an entry name exactly as list reports it; '
-      + 'names are fenced inside the trash directory).',
+      + 'names are fenced inside the trash directory; relative paths resolve against the '
+      + 'project root).',
     parameters: {
       action: { type: 'string', required: true, enum: ['trash', 'list', 'restore', 'purge', 'empty'],
         description: 'trash | list | restore | purge | empty' },
@@ -214,7 +219,7 @@ export function safeTrashTool(ctx) {
       const sid = effectiveSessionId(ctx, exec?.agent)
       const p = resolveProjectTool(ctx?.workspaceRegistry, sid, args.project)
       if (p.error) return { ok: false, error: p.error }
-      const opts = { trashDir: trashDir(p.project.path) }
+      const opts = { trashDir: trashDir(p.project.path), anchor: p.project.path }
       if (args.action === 'list') {
         const entries = listTrash(opts)
         return { ok: true, entries, output: JSON.stringify(entries, null, 2) }

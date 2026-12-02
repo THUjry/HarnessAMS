@@ -145,3 +145,29 @@ test('trash: legacy layout (item moved AS the entry, meta inside) restores whole
     fs.rmSync(box, { recursive: true, force: true })
   }
 })
+
+test('trash: relative paths and the restore dest anchor to the project root, not the host cwd', () => {
+  const box = sandbox()
+  try {
+    const trash = path.join(box, '.trash')
+    const proj = path.join(box, 'proj')
+    fs.mkdirSync(path.join(proj, 'Cascade', 'orders'), { recursive: true })
+    fs.writeFileSync(path.join(proj, 'Cascade', 'orders', 'O01'), 'stale')
+
+    const lines = trashPaths(['Cascade/orders/O01'], { trashDir: trash, anchor: proj })
+    assert.equal(lines.length, 1)
+    assert.ok(!fs.existsSync(path.join(proj, 'Cascade', 'orders', 'O01')))
+
+    const entries = listTrash({ trashDir: trash })
+    assert.equal(entries.length, 1)
+    assert.equal(entries[0].original_path, path.join(proj, 'Cascade', 'orders', 'O01'))
+
+    // no explicit dest: the '.' default anchors to the project root too
+    const line = restoreEntry(entries[0].name, undefined, { trashDir: trash, anchor: proj })
+    assert.match(line, /^restored -> /)
+    assert.equal(fs.readFileSync(path.join(proj, 'O01'), 'utf8'), 'stale')
+    assert.ok(!fs.existsSync(path.join(process.cwd(), 'Cascade')))
+  } finally {
+    fs.rmSync(box, { recursive: true, force: true })
+  }
+})
