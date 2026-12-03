@@ -177,6 +177,15 @@ export function apply(ctx) {
 }
 
 async function readBodyJson(req, limit = 1 << 20) {
+  // A declared Content-Type must be JSON. A browser's cross-site no-cors POST
+  // can only send text/plain, so this closes the classic CSRF shape on top of
+  // the Fetch-Metadata fence; header-less clients (curl, tests) still pass.
+  const ct = req.headers['content-type']
+  if (typeof ct === 'string' && ct.trim() && !/^application\/json\s*(;|$)/i.test(ct.trim())) {
+    const e = new Error('unsupported media type (expected application/json)')
+    e.status = 415
+    throw e
+  }
   const chunks = []
   let size = 0
   for await (const c of req) {
@@ -187,18 +196,19 @@ async function readBodyJson(req, limit = 1 << 20) {
   return JSON.parse(Buffer.concat(chunks).toString('utf8'))
 }
 
-// Shared same-origin fence for the untokened POST routes that touch the host
-// desktop (open-local launches a viewer, remote-browse/mkdir writes remotely,
-// pick-directory pops a modal OS dialog): these routes carry no host token by
-// design, so reject Fetch-Metadata that says the request came from another
-// site (a cross-site no-cors text/plain POST can still carry a JSON body;
-// sec-fetch-site sees through it). Non-browser clients (curl, tests) send no
-// sec-fetch-site and pass. Returns the rejection message or null.
+// Shared same-origin fence for the untokened write routes. They carry no host
+// token by design, so reject Fetch-Metadata that says the request came from
+// another site (a cross-site no-cors text/plain POST can still carry a JSON
+// body; sec-fetch-site sees through it) and any Origin that is not this host —
+// including the literal "null" an opaque origin sends (sandboxed iframe,
+// file:, data:). Non-browser clients (curl, tests) send neither header and
+// pass. Returns the rejection message or null.
 function sameOriginError(req) {
   const sfs = req.headers['sec-fetch-site']
   if (typeof sfs === 'string' && sfs !== 'same-origin' && sfs !== 'none') return 'cross-site requests are not accepted'
   const origin = req.headers.origin
-  if (typeof origin === 'string' && origin !== 'null') {
+  if (typeof origin === 'string') {
+    if (origin === 'null') return 'cross-origin requests are not accepted'
     const host = req.headers.host
     let originHost = null
     try { originHost = new URL(origin).host } catch { /* unparseable -> rejected below */ }
@@ -235,6 +245,12 @@ async function handle(req, res, ctx) {
     // AGENTS.md sync — all project-local file writes; the one remote write is
     // the browser's mkdir, a single validated ASCII directory name through
     // the dsh-ssh exec funnel).
+    // Every write route is untokened, so the same-origin fence runs ONCE here,
+    // before any body is read or any project is resolved (2026-12-03 review:
+    // four routes — session-config, tool, project-init, global-config — each
+    // forgot their own copy).
+    const guard = sameOriginError(req)
+    if (guard) { json(403, { error: guard }); return }
     if (req.method === 'PUT' && route === '/api/session-config') {
       // merge-write ONE session's entry ({ sessionId, state }) — never a stale
       // full-file clobber of sibling sessions
@@ -242,7 +258,7 @@ async function handle(req, res, ctx) {
       const { project, reason } = sessionProject(ctx.workspaceRegistry, sessionId)
       if (!project) { json(404, { error: reason ?? 'no project for session' }); return }
       let body
-      try { body = await readBodyJson(req) } catch (e) { json(400, { error: `bad JSON body: ${e.message}` }); return }
+      try { body = await readBodyJson(req) } catch (e) { json(e.status ?? 400, { error: `bad JSON body: ${e.message}` }); return }
       const w = await writeSessionConfig(project.path, body?.sessionId, body?.state)
       if (w.error) { json(400, { error: w.error }); return }
       json(200, { ok: true, project, sessions: w.sessions })
@@ -255,7 +271,7 @@ async function handle(req, res, ctx) {
       // then the harnessams_selfcheck action runner executes. Passing settings
       // stages a config write before the action (the table's confirm button).
       let body
-      try { body = await readBodyJson(req) } catch (e) { json(400, { error: `bad JSON body: ${e.message}` }); return }
+      try { body = await readBodyJson(req) } catch (e) { json(e.status ?? 400, { error: `bad JSON body: ${e.message}` }); return }
       const sessionId = body?.sessionId
       if (!sessionId || typeof sessionId !== 'string') { json(400, { error: 'missing sessionId' }); return }
       const { project, reason } = sessionProject(ctx.workspaceRegistry, sessionId)
@@ -289,10 +305,8 @@ async function handle(req, res, ctx) {
       // in-flight channel (KILL + close
       // best-effort, the remote command may orphan — the aborted response is
       // discarded, the client-side cancel is what the user sees).
-      const guard = sameOriginError(req)
-      if (guard) { json(403, { error: guard }); return }
       let body
-      try { body = await readBodyJson(req) } catch (e) { json(400, { error: `bad JSON body: ${e.message}` }); return }
+      try { body = await readBodyJson(req) } catch (e) { json(e.status ?? 400, { error: `bad JSON body: ${e.message}` }); return }
       const sessionId = body?.sessionId
       if (!sessionId || typeof sessionId !== 'string') { json(400, { error: 'missing sessionId' }); return }
       const key = body?.key
@@ -317,10 +331,8 @@ async function handle(req, res, ctx) {
       // ONLY the boolean rides, so a browser call cannot rewrite names or
       // commands (the config_automation tool stays the full config write
       // face). Same-origin guard like the other untokened POSTs.
-      const guard = sameOriginError(req)
-      if (guard) { json(403, { error: guard }); return }
       let body
-      try { body = await readBodyJson(req) } catch (e) { json(400, { error: `bad JSON body: ${e.message}` }); return }
+      try { body = await readBodyJson(req) } catch (e) { json(e.status ?? 400, { error: `bad JSON body: ${e.message}` }); return }
       const sessionId = body?.sessionId
       if (!sessionId || typeof sessionId !== 'string') { json(400, { error: 'missing sessionId' }); return }
       const key = body?.key
@@ -341,10 +353,8 @@ async function handle(req, res, ctx) {
       // diagnosis session (mode=session; the debug-phase record lands on the
       // memory entry, which is also how the auto_analysis hook reports).
       // Read-only on the store; same-origin guard like the other POSTs.
-      const guard = sameOriginError(req)
-      if (guard) { json(403, { error: guard }); return }
       let body
-      try { body = await readBodyJson(req) } catch (e) { json(400, { error: `bad JSON body: ${e.message}` }); return }
+      try { body = await readBodyJson(req) } catch (e) { json(e.status ?? 400, { error: `bad JSON body: ${e.message}` }); return }
       const sessionId = body?.sessionId
       if (!sessionId || typeof sessionId !== 'string') { json(400, { error: 'missing sessionId' }); return }
       const key = body?.key
@@ -367,10 +377,8 @@ async function handle(req, res, ctx) {
       // spawns or injects anything (mode=session stays the automation
       // sibling's shape; the failed-run delivery is diagnoseSteps' business).
       // Read-only on the store; same-origin guard like the sibling POSTs.
-      const guard = sameOriginError(req)
-      if (guard) { json(403, { error: guard }); return }
       let body
-      try { body = await readBodyJson(req) } catch (e) { json(400, { error: `bad JSON body: ${e.message}` }); return }
+      try { body = await readBodyJson(req) } catch (e) { json(e.status ?? 400, { error: `bad JSON body: ${e.message}` }); return }
       const sessionId = body?.sessionId
       if (!sessionId || typeof sessionId !== 'string') { json(400, { error: 'missing sessionId' }); return }
       const { project, reason } = sessionProject(ctx.workspaceRegistry, sessionId)
@@ -386,10 +394,8 @@ async function handle(req, res, ctx) {
       // files stay (the config_automation tool's delete action is the same
       // back end). Same-origin guard like the other untokened POSTs; a purely
       // local fs write, so no abort wiring.
-      const guard = sameOriginError(req)
-      if (guard) { json(403, { error: guard }); return }
       let body
-      try { body = await readBodyJson(req) } catch (e) { json(400, { error: `bad JSON body: ${e.message}` }); return }
+      try { body = await readBodyJson(req) } catch (e) { json(e.status ?? 400, { error: `bad JSON body: ${e.message}` }); return }
       const sessionId = body?.sessionId
       if (!sessionId || typeof sessionId !== 'string') { json(400, { error: 'missing sessionId' }); return }
       const key = body?.key
@@ -412,7 +418,7 @@ async function handle(req, res, ctx) {
       // legacy project-local roots). Idempotent; the client fires it once per
       // project per page load.
       let body
-      try { body = await readBodyJson(req) } catch (e) { json(400, { error: `bad JSON body: ${e.message}` }); return }
+      try { body = await readBodyJson(req) } catch (e) { json(e.status ?? 400, { error: `bad JSON body: ${e.message}` }); return }
       const sessionId = body?.sessionId
       if (!sessionId || typeof sessionId !== 'string') { json(400, { error: 'missing sessionId' }); return }
       const { project, reason } = sessionProject(ctx.workspaceRegistry, sessionId)
@@ -455,10 +461,8 @@ async function handle(req, res, ctx) {
       // fetches). The window opens on the DSH host's desktop — in-cluster/
       // headless hosts may have no default handler and the spawn error
       // surfaces inline.
-      const guard = sameOriginError(req)
-      if (guard) { json(403, { error: guard }); return }
       let body
-      try { body = await readBodyJson(req) } catch (e) { json(400, { error: `bad JSON body: ${e.message}` }); return }
+      try { body = await readBodyJson(req) } catch (e) { json(e.status ?? 400, { error: `bad JSON body: ${e.message}` }); return }
       const sessionId = body?.sessionId
       if (!sessionId || typeof sessionId !== 'string') { json(400, { error: 'missing sessionId' }); return }
       const { project, reason } = sessionProject(ctx.workspaceRegistry, sessionId)
@@ -496,10 +500,8 @@ async function handle(req, res, ctx) {
       // the dsh-ssh exec funnel; an existing name errors with "File exists"
       // instead of silently succeeding). Shared same-origin guard as
       // open-local (sameOriginError).
-      const guard = sameOriginError(req)
-      if (guard) { json(403, { error: guard }); return }
       let body
-      try { body = await readBodyJson(req) } catch (e) { json(400, { error: `bad JSON body: ${e.message}` }); return }
+      try { body = await readBodyJson(req) } catch (e) { json(e.status ?? 400, { error: `bad JSON body: ${e.message}` }); return }
       const sessionId = body?.sessionId
       if (!sessionId || typeof sessionId !== 'string') { json(400, { error: 'missing sessionId' }); return }
       const { project, reason } = sessionProject(ctx.workspaceRegistry, sessionId)
@@ -526,8 +528,6 @@ async function handle(req, res, ctx) {
       // disturbs the host desktop with a modal dialog accepts same-origin
       // fetches only. Not chained into the add-report flow anymore (the file
       // picker below replaced its folder detour); kept as a public route.
-      const guard = sameOriginError(req)
-      if (guard) { json(403, { error: guard }); return }
       const r = await pickDirectory(ctx)
       if (r.error) { json(r.code ?? 500, { error: r.error }); return }
       json(200, { ok: true, ...(r.canceled ? { canceled: true } : { path: r.path }) })
@@ -545,8 +545,6 @@ async function handle(req, res, ctx) {
       // self-made listing; a cancel is a 200 no-op. Same-origin guard as
       // pick-directory: same desktop-disturbing modal, same rule. No body,
       // no sessionId.
-      const guard = sameOriginError(req)
-      if (guard) { json(403, { error: guard }); return }
       // optional ctx seam (the openLauncher pattern): a plain-object test
       // harness injects spawnImpl; the real host ctx is a proxy that THROWS
       // on undeclared reads, so the probe is guarded and production always
@@ -567,7 +565,7 @@ async function handle(req, res, ctx) {
       // today the self-check freshness window the console's display settings
       // own. Body { selfcheck_fresh_min } (minutes, 1..1440).
       let body
-      try { body = await readBodyJson(req) } catch (e) { json(400, { error: `bad JSON body: ${e.message}` }); return }
+      try { body = await readBodyJson(req) } catch (e) { json(e.status ?? 400, { error: `bad JSON body: ${e.message}` }); return }
       const r = await setFreshMin(body?.selfcheck_fresh_min)
       if (r.error) { json(400, { error: r.error }); return }
       json(200, { ok: true, selfcheck_fresh_min: r.value })
