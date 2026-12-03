@@ -1051,19 +1051,22 @@ export function genReportFromSpec(projectDir, prepared, { configRoot } = {}) {
   const nowStamp = `${now.getUTCFullYear()}-${pad(now.getUTCMonth() + 1)}-${pad(now.getUTCDate())} `
     + `${pad(now.getUTCHours())}:${pad(now.getUTCMinutes())} UTC`
   const concl = conclusionsHtml(prepared.conclusions)
+  // Function replacers everywhere: a string replacement interprets `$&`,
+  // ``$` `` and `$'` as patterns, so a title or data blob carrying them was
+  // rewritten (2026-12-03 review).
   let html = HEAD
-    .replaceAll('__TITLE__', htmlEscape(title))
-    .replaceAll('__PLOTLY__', plotly.src)
+    .replaceAll('__TITLE__', () => htmlEscape(title))
+    .replaceAll('__PLOTLY__', () => plotly.src)
     .replaceAll('__PLOTLY_FALLBACK__', () => plotlyFallback)
-    .replaceAll('__CDN__', PLOTLY_CDN)
-    .replaceAll('__NOW__', nowStamp)
-    .replaceAll('__META__', prepared.metaLine ? ' | ' + htmlEscape(prepared.metaLine) : '')
-    .replaceAll('__CONCLUSIONS__', concl
+    .replaceAll('__CDN__', () => PLOTLY_CDN)
+    .replaceAll('__NOW__', () => nowStamp)
+    .replaceAll('__META__', () => (prepared.metaLine ? ' | ' + htmlEscape(prepared.metaLine) : ''))
+    .replaceAll('__CONCLUSIONS__', () => (concl
       ? `<div class="conclusions-box"><h2>Conclusions</h2>${concl}</div>`
-      : '')
+      : ''))
   html += FOOT_JS
-    .replaceAll('__TITLE__', htmlEscape(title))
-    .replaceAll('__ROUNDS__', roundsJs)
+    .replaceAll('__TITLE__', () => htmlEscape(title))
+    .replaceAll('__ROUNDS__', () => roundsJs)
   // hard rule: main HTML is utf-8-sig (BOM prevents single-byte-locale misreads)
   const reportPath = path.join(project, reportFile)
   fs.writeFileSync(reportPath, '\ufeff' + html, 'utf8')

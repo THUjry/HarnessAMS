@@ -151,7 +151,7 @@ test('gen_sweep_report e2e — spec renders at the project root, registers into 
     // trap: column names must come from the union, never points[0] alone
     await writeFile(path.join(simres, 'spec.json'), JSON.stringify({
       project_dir: proj,
-      title: 'proj & <demo>',
+      title: 'proj & <demo> $&', // $& must survive the placeholder replacement
       conclusions: '**bold** and `code` and a list:\n\n- item one',
       rounds: [
         {
@@ -217,6 +217,8 @@ test('gen_sweep_report e2e — spec renders at the project root, registers into 
     assert.ok(inline.includes('b<\\/script><script>alert(1)<\\/script>'), inline)
     assert.ok(!inline.includes('b</script>'), inline)
     assert.ok(inline.includes('proj &amp; &lt;demo&gt;'), 'project title is html-escaped in the manifest')
+    // a string replacement would read `$&` as "the matched placeholder"
+    assert.ok(html.includes('$&amp;'), 'a title carrying $& survives the placeholder replacement')
     const dataJs = await readFile(path.join(dataDir, 'Sim0_20260805_batch1.js'), 'utf8')
     assert.ok(dataJs.includes('b</script>'))
 
