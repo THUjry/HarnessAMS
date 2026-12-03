@@ -110,7 +110,13 @@ export function trashPaths(paths, opts = {}) {
       // The item is already inside the entry: never destroy it. Undo the move
       // when possible, drop the half-written meta tmp, and only remove the entry
       // when it is EMPTY (rmdir throws otherwise, and that is the kept case).
-      try { fs.rmSync(metaPath + '.tmp', { force: true }) } catch { /* no tmp */ }
+      // The tmp name carries pid+random (lib/io.js), so drop every
+      // `.trash_meta.json.*.tmp` the failed write may have left behind.
+      try {
+        for (const f of fs.readdirSync(entry)) {
+          if (/^\.trash_meta\.json\..*\.tmp$/.test(f)) fs.rmSync(path.join(entry, f), { force: true })
+        }
+      } catch { /* unreadable entry — the rmdir below decides */ }
       if (moved) {
         try { movePath(dest, abs) } catch { /* stays inside the entry, never destroyed */ }
       }
@@ -159,7 +165,7 @@ export function restoreEntry(name, destDir = '.', opts = {}) {
   const stripped = /^\d{8}_\d{6}_(.+)$/.exec(name)?.[1]
     ?? (name.includes('_') ? name.split('_').slice(1).join('_') : name)
   const inner = fs.readdirSync(entry)
-    .filter((f) => f !== '.trash_meta.json' && f !== '.trash_meta.json.tmp')
+    .filter((f) => f !== '.trash_meta.json' && !/^\.trash_meta\.json\..*\.tmp$/.test(f))
   let src, target
   if (inner.length === 1 && inner[0] === stripped) {
     src = path.join(entry, inner[0])

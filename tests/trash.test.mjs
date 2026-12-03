@@ -153,11 +153,10 @@ test('trash: a failed meta write restores the item instead of destroying it', ()
     const trash = path.join(box, '.trash')
     const file = path.join(box, 'keep.txt')
     fs.writeFileSync(file, 'do not lose me')
-    let n = 0
-    // call 1 = the item move, call 2 = the meta tmp->file rename (injected failure)
+    // every meta rename fails (the atomic writer retries transient EPERM, so a
+    // one-shot injection would just be retried into success)
     fs.renameSync = (src, dst) => {
-      n += 1
-      if (n === 2) {
+      if (String(dst).endsWith('.trash_meta.json')) {
         const e = new Error('EPERM: injected meta failure')
         e.code = 'EPERM'
         throw e
@@ -181,11 +180,9 @@ test('trash: when the meta write AND the rollback fail the item stays in the ent
     const trash = path.join(box, '.trash')
     const file = path.join(box, 'keep.txt')
     fs.writeFileSync(file, 'do not lose me either')
-    let n = 0
-    // call 1 = the item move, call 2 = meta rename, call 3 = the rollback move
+    // the meta rename AND the rollback move fail; the forward move succeeds
     fs.renameSync = (src, dst) => {
-      n += 1
-      if (n === 2 || n === 3) {
+      if (String(dst).endsWith('.trash_meta.json') || String(dst) === file) {
         const e = new Error('EPERM: injected failure')
         e.code = 'EPERM'
         throw e
