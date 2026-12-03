@@ -494,9 +494,25 @@ export async function deleteAutomation(workspacePath, { key }) {
 // clears it. Keyed by workspace path + automation key so distinct projects
 // (and distinct test fixtures) never collide.
 const RUN_MEMORY = new Map()
+// A terminal entry carries the whole result payload, so the table needs a
+// ceiling: without one every task ever run in the process stayed resident.
+const RUN_MEMORY_MAX = 100
 
 function runMemoryKey(workspacePath, key) {
-  return `${workspacePath}\u0000${key}`
+  // the same project spelled with another casing or separator variant is the
+  // same entry (Windows paths are not canonical)
+  const p = path.resolve(String(workspacePath ?? '.'))
+  return `${process.platform === 'win32' ? p.toLowerCase() : p}\u0000${key}`
+}
+
+function rememberRun(memKey, entry) {
+  RUN_MEMORY.delete(memKey)
+  RUN_MEMORY.set(memKey, entry)
+  for (const [k, v] of RUN_MEMORY) {
+    if (RUN_MEMORY.size <= RUN_MEMORY_MAX) break
+    if (v?.status === 'running') continue
+    RUN_MEMORY.delete(k)
+  }
 }
 
 // The light list-view projection (no result payload): { status, started_at,
@@ -676,7 +692,7 @@ export async function runAutomation(ctx, { project, key, signal, lang }) {
   // dialog and the progress-analysis prompt a live position (mutated in place
   // by syncProgress; the terminal write replaces the entry)
   const runToken = randomUUID()
-  RUN_MEMORY.set(memKey, {
+  rememberRun(memKey, {
     status: 'running', token: runToken, started_at: startedAt,
     mode: isLocal ? 'local' : 'remote', machine, key: k, name: entry.name,
     lang: langEff, total: entry.files.length, done: 0, current: entry.files[0] ?? null,
@@ -750,7 +766,7 @@ export async function runAutomation(ctx, { project, key, signal, lang }) {
     // run now owns; the token is what makes that judgement safe
     const cur = RUN_MEMORY.get(memKey)
     if (!(cur && cur.token !== runToken && cur.status === 'running')) {
-      RUN_MEMORY.set(memKey, {
+      rememberRun(memKey, {
         status: payload.status,
         started_at: startedAt,
         finished_at: payload.finished_at,
