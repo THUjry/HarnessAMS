@@ -886,6 +886,30 @@ test('runner: local_exec lines ride the local channel with the project injected'
   } finally { await rmrf(dir) }
 })
 
+test('runner: a second run of the same task while it is live gets 409', async () => {
+  const dir = await makeProject({ machineId: null })
+  try {
+    await addAutomation(dir, {
+      sessionId: 's-409', name: 'slow', mode: 'local',
+      commands: [{ file: 'slow.txt', content: 'local_exec {"command":"node -e 1"}' }],
+    })
+    const { automations } = await readAutomations(dir)
+    let release
+    const gate = new Promise((r) => { release = r })
+    const { ctx } = makeToolCtx({
+      local_exec: async () => { await gate; return { value: { ok: true } } },
+    })
+    const first = runAutomation(ctx, { project: { path: dir }, key: automations[0].key })
+    await sleep(60) // let the first run reach the tool call (status is live)
+    const second = await runAutomation(ctx, { project: { path: dir }, key: automations[0].key })
+    assert.equal(second.code, 409, JSON.stringify(second))
+    assert.match(second.error, /already running/)
+    release()
+    const done = await within(first, 5000, 'the first run must settle after the release')
+    assert.equal(done.status, 'done')
+  } finally { await rmrf(dir) }
+})
+
 test('runner: a local_exec line cannot point its sandbox outside the task project', async () => {
   const dir = await makeProject({ machineId: null })
   try {

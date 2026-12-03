@@ -48,6 +48,7 @@
 // is never empty out of the box.
 // (covered by tests/automation.test.mjs)
 import fs from 'node:fs'
+import { randomUUID } from 'node:crypto'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
 import { parseJsonBom, atomicWrite } from '../lib/io.js'
@@ -661,20 +662,31 @@ export async function runAutomation(ctx, { project, key, signal, lang }) {
   }
   const startedAt = new Date().toISOString()
   const langEff = lang === 'zh' ? 'zh' : 'en'
+  const memKey = runMemoryKey(project.path, k)
+  const live = RUN_MEMORY.get(memKey)
+  if (live?.status === 'running') {
+    return {
+      error: `automation "${entry.name}" is already running in this project — wait for it to finish (the sidebar status column is live) or stop it there`,
+      code: 409,
+    }
+  }
   // the in-memory status goes live only after the validations — a refused run
   // (bad key, unconfigured machine) leaves the task's previous status as-is.
   // total/done/current plus the partial-results snapshot give the status
   // dialog and the progress-analysis prompt a live position (mutated in place
   // by syncProgress; the terminal write replaces the entry)
-  RUN_MEMORY.set(runMemoryKey(project.path, k), {
-    status: 'running', started_at: startedAt,
+  const runToken = randomUUID()
+  RUN_MEMORY.set(memKey, {
+    status: 'running', token: runToken, started_at: startedAt,
     mode: isLocal ? 'local' : 'remote', machine, key: k, name: entry.name,
     lang: langEff, total: entry.files.length, done: 0, current: entry.files[0] ?? null,
   })
   const results = []
   const syncProgress = (done, current) => {
-    const mem = RUN_MEMORY.get(runMemoryKey(project.path, k))
-    if (mem && mem.status === 'running') {
+    const mem = RUN_MEMORY.get(memKey)
+    // the token keeps a superseded run (a raced duplicate, a test fixture)
+    // from mutating the entry that now belongs to another run
+    if (mem && mem.status === 'running' && mem.token === runToken) {
       mem.done = done
       mem.current = current
       mem.results = results.slice()
@@ -734,24 +746,29 @@ export async function runAutomation(ctx, { project, key, signal, lang }) {
       error: String(e?.message ?? e),
     }
   } finally {
-    RUN_MEMORY.set(runMemoryKey(project.path, k), {
-      status: payload.status,
-      started_at: startedAt,
-      finished_at: payload.finished_at,
-      mode: payload.mode,
-      machine: payload.machine,
-      key: k,
-      name: payload.name,
-      lang: langEff,
-      result: payload,
-    })
-    // the reserved post-run seam (2026-11-29): a FAILED run of an
-    // auto_analysis task spawns its diagnosis session automatically —
-    // fire-and-forget, the run has already settled and the record lands on
-    // the terminal entry for the dialog either way
-    if (payload.status === 'failed' && entry.auto_analysis === true) {
-      void analyzeAutomation(ctx, { project, key: k, mode: 'session', lang: langEff, trigger: 'auto' })
-        .catch(() => { /* best-effort by contract */ })
+    // a superseded run (a raced duplicate) must not settle the entry another
+    // run now owns; the token is what makes that judgement safe
+    const cur = RUN_MEMORY.get(memKey)
+    if (!(cur && cur.token !== runToken && cur.status === 'running')) {
+      RUN_MEMORY.set(memKey, {
+        status: payload.status,
+        started_at: startedAt,
+        finished_at: payload.finished_at,
+        mode: payload.mode,
+        machine: payload.machine,
+        key: k,
+        name: payload.name,
+        lang: langEff,
+        result: payload,
+      })
+      // the reserved post-run seam (2026-11-29): a FAILED run of an
+      // auto_analysis task spawns its diagnosis session automatically —
+      // fire-and-forget, the run has already settled and the record lands on
+      // the terminal entry for the dialog either way
+      if (payload.status === 'failed' && entry.auto_analysis === true) {
+        void analyzeAutomation(ctx, { project, key: k, mode: 'session', lang: langEff, trigger: 'auto' })
+          .catch(() => { /* best-effort by contract */ })
+      }
     }
   }
   return payload
