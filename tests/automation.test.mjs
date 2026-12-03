@@ -87,6 +87,13 @@ function makeSshCtx(handle) {
 const okExec = () => ({ value: { success: true, stdout: 'done', stderr: '', exitCode: 0 } })
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
+// Settle with `promise`; fail loud instead of hanging past a deadline.
+function within(promise, ms, message) {
+  let timer
+  const deadline = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(message)), ms) })
+  return Promise.race([promise, deadline]).finally(() => clearTimeout(timer))
+}
+
 // Local-mode tool-surface mock: get() answers the registry lookup (the demo
 // tools declare a `project` parameter, so the runner's project injection
 // fires), execute() records every batch call and answers from per-tool
@@ -266,15 +273,23 @@ test('runner: commands execute sequentially from disk on the project machine, re
     const key = automations[0].key
     let releaseFirst
     const gate = new Promise((r) => { releaseFirst = r })
+    let firstWentOut
+    const firstDispatch = new Promise((r) => { firstWentOut = r })
+    let released = false
+    const laterDispatches = [] // what `released` was when each later command went out
     const dispatched = []
     const { ctx, calls } = makeSshCtx(async (args) => {
       dispatched.push(args.command)
-      if (dispatched.length === 1) await gate
+      if (dispatched.length === 1) { firstWentOut(); await gate } else laterDispatches.push(released)
       return okExec()
     })
     const runP = runAutomation(ctx, { project: { path: dir }, key })
+    await within(firstDispatch, 10_000, 'the first command never went out')
+    // the first command is parked: the runner has had this beat to continue —
+    // the second must not have gone out meanwhile
     await sleep(20)
     assert.equal(dispatched.length, 1, 'the second command dispatches only after the first settles')
+    released = true
     releaseFirst()
     const r = await runP
     assert.equal(r.status, 'done')
@@ -282,6 +297,7 @@ test('runner: commands execute sequentially from disk on the project machine, re
     assert.equal(r.machine, 'node1')
     assert.deepEqual(r.results.map((x) => x.file), ['one.txt', 'two.txt'])
     assert.equal(r.results[0].ok, true)
+    assert.deepEqual(laterDispatches, [true], 'the second command dispatches only after the first settles')
     for (const c of calls) {
       assert.equal(c.name, 'ssh_exec')
       assert.equal(c.args.alias, 'node1', 'the project machine_id is the target')
@@ -353,9 +369,12 @@ test('runner: aborting the caller signal marks the run aborted with the uncertai
     ] })
     const { automations } = await readAutomations(dir)
     const ac = new AbortController()
-    const { ctx } = makeSshCtx(() => new Promise(() => {})) // never settles
+    let wentOut
+    const dispatched = new Promise((r) => { wentOut = r })
+    const { ctx } = makeSshCtx(() => { wentOut(); return new Promise(() => {}) }) // never settles
     const runP = runAutomation(ctx, { project: { path: dir }, key: automations[0].key, signal: ac.signal })
-    await sleep(20)
+    // abort MID-FLIGHT: the first command is out and hanging when the signal fires
+    await within(dispatched, 10_000, 'the first command never went out')
     ac.abort()
     const r = await runP
     assert.equal(r.status, 'aborted')

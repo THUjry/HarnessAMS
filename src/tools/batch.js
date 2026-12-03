@@ -116,8 +116,8 @@ function sleepAbortable(ms, signal) {
 // frame winning; a D-004 abort wakes the gaps at once (polling is read-only —
 // nothing to clean up). `waitSec` 0 keeps the single-snapshot contract.
 // `gapMs` overrides the cadence for ticks that cost no remote call.
-async function pollUntilTerminal({ waitSec, signal, isTerminal, tick, gapMs = WAIT_GAP_MS }) {
-  const deadline = Date.now() + waitSec * 1000
+async function pollUntilTerminal({ waitSec, signal, isTerminal, tick, gapMs = timing.waitGapMs }) {
+  const deadline = Date.now() + waitSec * timing.secMs
   let frame
   for (;;) {
     frame = await tick()
@@ -134,6 +134,16 @@ async function pollUntilTerminal({ waitSec, signal, isTerminal, tick, gapMs = WA
 // `submitting` state: the tick is a local job-file read (zero ssh), so it
 // runs tighter than the remote WAIT_GAP_MS.
 const BRIDGE_GAP_MS = 1_000
+
+// Wait-loop timing, live: the two re-poll gaps and the length of one wait_sec
+// second — the production cadence, replaceable so the test suite never sits
+// through real seconds (setBatchTimingForTest). The wait_sec cap stays.
+const timing = { waitGapMs: WAIT_GAP_MS, bridgeGapMs: BRIDGE_GAP_MS, secMs: 1000 }
+export function setBatchTimingForTest(t = {}) {
+  for (const k of ['waitGapMs', 'bridgeGapMs', 'secMs']) {
+    if (Number.isFinite(t[k]) && t[k] > 0) timing[k] = t[k]
+  }
+}
 
 // The session-level scan-size ceiling (D-004): the calling session's
 // "Max points per scan" field, defaulting to 100. Fail-open — a missing
@@ -1001,7 +1011,7 @@ export function batchTools(ctx) {
               })
             }
             job = await pollUntilTerminal({
-              waitSec, signal: turnSignal, gapMs: BRIDGE_GAP_MS,
+              waitSec, signal: turnSignal, gapMs: timing.bridgeGapMs,
               isTerminal: (j) => j?.state !== 'submitting',
               tick: () => readJob(runDir) ?? job,
             })
@@ -1027,7 +1037,7 @@ export function batchTools(ctx) {
                 + '(local file reads only) or read its milestones with job_output',
             }
           }
-          waitSec = Math.max(0, waitSec - (Date.now() - bridgedAt) / 1000)
+          waitSec = Math.max(0, waitSec - (Date.now() - bridgedAt) / timing.secMs)
         }
         const jobId = args.job_id || job?.job_id
         if (!jobId) throw new Error('no job record: <run_dir>/.batch_job.json is absent and no job_id was passed '

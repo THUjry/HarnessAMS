@@ -41,13 +41,25 @@ export async function registerRoutes(ctx = {}) {
   return routes[0].handler
 }
 
-// The route handler fire-and-forgets its async work — drive it on macrotasks
-// until a status code lands, then parse the JSON body.
+// The route handler fire-and-forgets its async work — drive it turn by turn
+// until a status code lands: the first turns run back to back (setImmediate,
+// nothing sleeps for real), a handler that takes longer then waits on short
+// sleeps instead of spinning. "Never responded" needs BOTH the turn budget
+// and a full second, so a handler that waits on a real timer is not cut short.
+const FAST_TURNS = 20
+export async function settleRoute(res, what) {
+  const t0 = Date.now()
+  for (let turns = 0; res.code === 0 && (turns < 2000 || Date.now() - t0 < 1000); turns++) {
+    await new Promise((r) => (turns < FAST_TURNS ? setImmediate(r) : setTimeout(r, 2)))
+  }
+  assert.ok(res.code, `route never responded: ${what}`)
+  return res
+}
+
 export async function callRoute(handler, req) {
   const res = fakeRes()
   handler(req, res)
-  for (let i = 0; i < 200 && res.code === 0; i++) await new Promise((r) => setTimeout(r, 5))
-  assert.ok(res.code, `route never responded: ${req.method} ${req.url}`)
+  await settleRoute(res, `${req.method} ${req.url}`)
   return { code: res.code, body: res.body ? JSON.parse(res.body) : null }
 }
 

@@ -24,6 +24,7 @@ import { toolDefinitions } from '../src/index.js'
 import { makeTool } from '../src/tool.js'
 import { syncAgentsMd } from '../src/core/agentsmd.js'
 import { buildSshCommand, buildSubmitCommand, nextSimDir, parsePollOutput, pluginAssets, pluginScripts, simScriptsDir } from '../src/core/batch.js'
+import { setBatchTimingForTest } from '../src/tools/batch.js'
 import { callTool } from '../src/channel/remote.js'
 import { getPollFrame, resetPollFramesForTest } from '../src/core/pollframes.js'
 import {
@@ -31,6 +32,12 @@ import {
 } from '../src/core/bgsubmit.js'
 
 const OLD_SIM_SCRIPTS = process.env.HARNESSAMS_SIM_SCRIPTS_DIR
+
+// The wait_sec loops run on real seconds and 5 s / 1 s gaps; this file shrinks
+// one wait_sec second to 60 ms and both gaps to 10 ms — the loops' logic does
+// not depend on how long they are. Polls that wait on REAL async work (the
+// detached local worker) ask for more wait_sec instead.
+setBatchTimingForTest({ secMs: 60, waitGapMs: 10, bridgeGapMs: 10 })
 
 function tmp(prefix) {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix))
@@ -974,8 +981,10 @@ test('scheduler=local: detached worker + local poll, zero ssh (in-cluster projec
     assert.ok(fs.existsSync(path.join(run, '.batch_local.out')))
     assert.ok(fs.existsSync(path.join(run, '.batch_local.err')))
 
-    // wait_sec re-polls the local ladder until the worker's progress lands
-    const poll = await tool(ctx, 'batch_poll').execute({ run_dir: run, wait_sec: 1 }, {})
+    // wait_sec re-polls the local ladder until the worker's progress lands;
+    // the detached worker is real async work, so its polls carry a real-time
+    // budget (30 shortened seconds ≈ the original 1 s) at the short gap
+    const poll = await tool(ctx, 'batch_poll').execute({ run_dir: run, wait_sec: 30 }, {})
     assert.equal(poll.ok, true)
     assert.equal(poll.scheduler, 'local')
     assert.equal(poll.state, 'completed')
@@ -997,7 +1006,7 @@ test('scheduler=local: detached worker + local poll, zero ssh (in-cluster projec
     ].join('\n'))
     const crashRun = makeRunDir({ under: proj })
     await tool(ctx, 'batch_submit').execute({ run_dir: crashRun, worker: 'spectre/spectre_sweep_worker.py', scheduler: 'local' }, {})
-    const crashed = await tool(ctx, 'batch_poll').execute({ run_dir: crashRun, wait_sec: 1 }, {})
+    const crashed = await tool(ctx, 'batch_poll').execute({ run_dir: crashRun, wait_sec: 30 }, {})
     assert.equal(crashed.state, 'failed')
     assert.equal(crashed.completed, 0)
     assert.match(crashed.errlog_tail, /unrecognized arguments --nope/)
@@ -1013,7 +1022,7 @@ test('scheduler=local: detached worker + local poll, zero ssh (in-cluster projec
     ].join('\n'))
     const midRun = makeRunDir({ under: proj })
     await tool(ctx, 'batch_submit').execute({ run_dir: midRun, worker: 'spectre/spectre_sweep_worker.py', scheduler: 'local' }, {})
-    const died = await tool(ctx, 'batch_poll').execute({ run_dir: midRun, wait_sec: 1 }, {})
+    const died = await tool(ctx, 'batch_poll').execute({ run_dir: midRun, wait_sec: 30 }, {})
     assert.equal(died.state, 'failed')
     assert.equal(died.completed, 1)
 
@@ -1861,8 +1870,13 @@ test('batch_poll wait_sec bridges a live submitting record with local reads, the
     const res = await tool(ctx, 'batch_submit').execute({ run_dir: run, ...BG_SUBMIT_ARGS }, BG_EXEC)
     // a blocking poll on the provisional record: local file reads only...
     const t0 = Date.now()
-    const poll = tool(ctx, 'batch_poll').execute({ run_dir: run, wait_sec: 10 }, { callId: 'poll-bridge' })
-    await new Promise((r) => setTimeout(r, 1500))
+    const poll = tool(ctx, 'batch_poll').execute({ run_dir: run, wait_sec: 100 }, { callId: 'poll-bridge' })
+    // the bridge is up from dispatch and lasts as long as the record stays
+    // provisional: the card reads the submitting frame, and no remote call has
+    // gone out — observed once the frame exists, not after a fixed sleep
+    for (let i = 0; i < 500 && getPollFrame('poll-bridge')?.frame.state !== 'submitting'; i++) {
+      await new Promise((r) => setTimeout(r, 2))
+    }
     assert.equal(getPollFrame('poll-bridge')?.frame.state, 'submitting', 'the card reads the submitting frame with zero exec')
     assert.equal(remotePolls(ctx).length, 0, 'no remote poll during the bridge')
     // ...until the record completes: the SAME call continues into the remote poll

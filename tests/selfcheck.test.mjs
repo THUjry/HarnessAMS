@@ -30,7 +30,7 @@ import { fileURLToPath } from 'node:url'
 import { apply, toolDefinitions } from '../src/index.js'
 import { makeTool } from '../src/tool.js'
 import { defaultSettings, readSettings, readConfig, validateSettings, writeSettings, configPath, healFromGlobalMemory, initProjectStorage, declarePlotlyUrl, defaultSimScriptsDir } from '../src/core/settings.js'
-import { startSelfcheck, stopSelfcheck, getSelfcheck, buildSelfcheckPrompt, buildSelfcheckAnalyzePrompt, analyzeSelfcheck, GOLDEN_DIR, autoPinToolchain, healProjectScriptsAt } from '../src/core/selfcheck.js'
+import { startSelfcheck, stopSelfcheck, getSelfcheck, buildSelfcheckPrompt, buildSelfcheckAnalyzePrompt, analyzeSelfcheck, GOLDEN_DIR, autoPinToolchain, healProjectScriptsAt, setSelfcheckTimingForTest } from '../src/core/selfcheck.js'
 import { localPythonPresence } from '../src/core/checks.js'
 import { getNodePins, getLocalFacts, readGlobalStore, setFreshMin, updateNodePins, updateLocalFacts } from '../src/core/globalstore.js'
 import { reconcileSettings, overlaySettingsAt } from '../src/core/reconcile.js'
@@ -47,6 +47,11 @@ const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 // ~/.dsh/harnessams.json (node memory, freshness window). Per-test overrides
 // point at their own tmp file for isolation between suites.
 process.env.HARNESSAMS_GLOBAL_STORE = path.join(os.tmpdir(), 'hams-globalstore-selfcheck-' + process.pid + '.json')
+
+// The poll and worker-start-gate loops run at the production cadence (5 s /
+// 2 s); the suite shrinks both to a few milliseconds — the loops' logic does
+// not depend on how long the gaps are.
+setSelfcheckTimingForTest({ pollMs: 15, gateMs: 15 })
 
 // ---------------------------------------------------------------------------
 // Shared helpers
@@ -140,6 +145,7 @@ function makeHarness({ scenario = {} }) {
   let pollCalls = 0
   let hangUsed = false
   let gateProbes = 0
+  let probes = 0
 
   const ctx = {} // filled below (toolDefinitions(ctx) needs ctx first for closures)
   const batchTools = new Map()
@@ -206,6 +212,8 @@ function makeHarness({ scenario = {} }) {
       // the self-check's 2 s worker-start gate (scheduler=ssh chains): script
       // the not-yet rounds (exit 1 — "file absent", not a failure), the
       // dead-channel shape (no exit code at all), or the pass-through
+      probes += 1
+      if (scenario.onGateProbe) await scenario.onGateProbe(probes)
       if (scenario.gateChannelFail) {
         return { success: false, exitCode: null, timedOut: false, stdout: '', stderr: 'channel gone', durationMs: 1 }
       }
@@ -465,6 +473,19 @@ async function waitArtifactsGone(runDir, timeoutMs = 5_000) {
     if (!left.length) return left
     if (Date.now() - t0 > timeoutMs) return left
     await new Promise((r) => setTimeout(r, 20))
+  }
+}
+
+// Wait for a condition instead of sleeping a fixed beat: a fixed sleep bets
+// on the machine's speed, a bounded poll checks the fact itself. Returns the
+// condition's truthy value, or null when the deadline passes first.
+async function until(cond, { timeoutMs = 10_000, stepMs = 10 } = {}) {
+  const t0 = Date.now()
+  for (;;) {
+    const v = await cond()
+    if (v) return v
+    if (Date.now() - t0 > timeoutMs) return null
+    await new Promise((r) => setTimeout(r, stepMs))
   }
 }
 
@@ -1705,14 +1726,13 @@ test('flow: a green remote run auto-pins the measured toolchain and remembers th
   // then carries no null pins.
   const f = await startFlow({ scenario: { telemetry: true }, settings: REMOTE_LSF })
   try {
-    const run = await waitDone(f.start.runId, f.projectPath)
+    await waitDone(f.start.runId, f.projectPath)
     // the auto-pin + AGENTS.md sync are finalize's ASYNC tail: status flips to
     // 'done' first, the pins land milliseconds later — poll the view for them
-    let pinnedRun = run
-    for (let i = 0; i < 50 && pinnedRun.summary.toolchain_pinned !== true; i++) {
-      await new Promise((res) => setTimeout(res, 100))
-      pinnedRun = getSelfcheck(f.start.runId, f.projectPath)
-    }
+    const pinnedRun = (await until(() => {
+      const view = getSelfcheck(f.start.runId, f.projectPath)
+      return view?.summary.toolchain_pinned === true ? view : null
+    })) ?? getSelfcheck(f.start.runId, f.projectPath)
     assert.equal(pinnedRun.summary.ok, true)
     assert.equal(pinnedRun.summary.toolchain_pinned, true, 'the measured toolchain must pin at finalize')
     const pinned = (await readSettings(f.projectPath)).settings
@@ -1720,22 +1740,16 @@ test('flow: a green remote run auto-pins the measured toolchain and remembers th
     assert.equal(pinned.remote_spectre_cmd, PIN_SPECTRE)
     // the node memory lands AFTER the toolchain_pinned flag flips (the
     // finalize tail's own order) — poll it, same discipline as the flag
-    let mem = null
-    for (let i = 0; i < 50 && !mem; i++) {
-      mem = await getNodePins('node1')
-      if (!mem) await new Promise((res) => setTimeout(res, 100))
-    }
+    const mem = await until(() => getNodePins('node1'))
     assert.ok(mem, 'the node memory must land at finalize')
     assert.equal(mem.remote_python, PIN_PY)
     assert.equal(mem.remote_spectre_cmd, PIN_SPECTRE)
     // the yaml sync is the tail's tail — it lands after the pins; poll for it
-    let md = ''
-    for (let i = 0; i < 50; i++) {
-      md = await fsp.readFile(path.join(f.projectPath, 'AGENTS.md'), 'utf8').catch(() => '')
-      if (md.includes(`  remote_python: "${PIN_PY}"`)) break
-      await new Promise((res) => setTimeout(res, 100))
-    }
-    assert.ok(md.includes(`  remote_python: "${PIN_PY}"`), 'the auto-pinned interpreter reaches the yaml')
+    const md = await until(async () => {
+      const text = await fsp.readFile(path.join(f.projectPath, 'AGENTS.md'), 'utf8').catch(() => '')
+      return text.includes(`  remote_python: "${PIN_PY}"`) ? text : null
+    })
+    assert.ok(md?.includes(`  remote_python: "${PIN_PY}"`), 'the auto-pinned interpreter reaches the yaml')
     assert.ok(md.includes(`  remote_spectre_cmd: "${PIN_SPECTRE}"`), 'the auto-pinned spectre reaches the yaml')
   } finally {
     await updateNodePins('node1', {}).catch(() => {}) // keep the suite store clean for later flows
@@ -1807,7 +1821,10 @@ test('buildSelfcheckPrompt: english body, artifacts pointer, answer-language lin
   assert.match(p, /Answer in Chinese\./)
 })
 
-test('buildSelfcheckAnalyzePrompt: debug reuses the diagnosis prompt verbatim; progress/summary shapes', () => {
+test('buildSelfcheckAnalyzePrompt: debug reuses the diagnosis prompt verbatim; progress/summary shapes', (t) => {
+  // both builders stamp the build time: pin the clock so "verbatim" compares
+  // the words, not two wall-clock milliseconds
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-11-30T00:00:30.000Z') })
   const failed = [{ section: 'remote', item: 'remote parse + verify (python)', ok: false, ms: 42, result: 'no [selfcheck] marker', detail: '', warn: null }]
   const scope = { mode: 'remote', cluster_env: 'out-of-cluster', simulator: 'none', scheduler: null,
     compute_local: 'python', compute_remote: 'python', machine: { id: 'node1', name: 'node1', host: '192.0.2.10' } }
@@ -1872,10 +1889,16 @@ test('persist serialization: status file stays valid JSON through a run and matc
       }
       await new Promise((r) => setTimeout(r, 2))
     }
-    // let the final queued write drain, then the file must equal the verdict
-    await new Promise((r) => setTimeout(r, 300))
-    const disk = JSON.parse(fs.readFileSync(file, 'utf8'))
-    assert.equal(disk.status, 'done')
+    // let the final queued write land, then the file must equal the verdict
+    const disk = await until(() => {
+      let raw
+      try { raw = fs.readFileSync(file) } catch { return null /* not published yet */ }
+      try {
+        const doc = JSON.parse(raw.toString('utf8'))
+        return doc.status === 'done' ? doc : null
+      } catch (e) { corrupt = corrupt ?? e; return null }
+    })
+    assert.equal(disk?.status, 'done')
     assert.equal(disk.summary.ok, true)
     assert.ifError(corrupt)
   } finally { f.restoreAll() }
@@ -1992,9 +2015,11 @@ test('selfcheck stop: cancelled finalize, bkill both LSF jobs, evidence kept, no
     const agentsBefore = fs.readFileSync(path.join(flow.projectPath, 'AGENTS.md'), 'utf8')
     assert.deepEqual(await stopSelfcheck(flow.start.runId, flow.projectPath), { ok: true, status: 'stopping' })
     // both submitted LSF jobs get a best-effort bkill through the exec funnel
-    await new Promise((r) => setTimeout(r, 60))
-    const bkills = flow.ctx.__execLog.filter((c) => c.name === 'ssh_exec' && c.arguments.command.includes('bkill '))
-    assert.equal(bkills.length, 2, 'one bkill per topology')
+    const bkills = await until(() => {
+      const k = flow.ctx.__execLog.filter((c) => c.name === 'ssh_exec' && c.arguments.command.includes('bkill '))
+      return k.length >= 2 ? k : null
+    })
+    assert.equal(bkills?.length, 2, 'one bkill per topology')
     assert.match(bkills[0].arguments.command, /bkill \\"4242\\"/)
     flow.ctx.__resolveHang() // release the parked poll; the next gate cancels
     const run = await waitStatus(flow.start.runId, flow.projectPath, 'cancelled')
@@ -2049,20 +2074,20 @@ test('flow: spectre + remote scheduler=ssh — the 2 s worker-start gate waits, 
   // directly every 2 s (the user-approved ssh_exec bypass) before handing
   // over to batch_poll — and the ssh chain polls to a TERMINAL state,
   // never a one-round break that leaves the run undecided
-  const f = await startFlow({
+  let f
+  // the gate writes the wait onto its step row between two probes: read the
+  // row from inside the NEXT probe instead of racing it from outside
+  const gateRows = []
+  f = await startFlow({
     settings: { run_mode: 'remote', machine_id: 'node1', remote_root: '/home/op/sim', scheduler: 'ssh' },
-    scenario: { gateProbes: 2 },
+    scenario: { gateProbes: 2, onGateProbe: (n) => { if (n > 1 && f) gateRows.push(getSelfcheck(f.start.runId, f.projectPath)) } },
   })
   try {
     assert.ok(f.start.runId, f.start.error)
-    let sawWaiting = false
-    for (let i = 0; i < 40 && !sawWaiting; i++) {
-      await new Promise((r) => setTimeout(r, 250))
-      const mid = getSelfcheck(f.start.runId, f.projectPath)
-      sawWaiting = mid.steps.some((s) => /waiting for worker start/.test(String(s.result)))
-    }
-    assert.ok(sawWaiting, 'the gate step row shows the wait (live status, not a silent hole)')
     const run = await waitDone(f.start.runId, f.projectPath)
+    assert.ok(gateRows.length, 'the gate probes again after a not-yet round')
+    assert.ok(gateRows.some((view) => view.steps.some((s) => /waiting for worker start/.test(String(s.result)))),
+      'the gate step row shows the wait (live status, not a silent hole)')
     assert.equal(run.summary.ok, true, JSON.stringify(run.steps.map((s) => [s.item, s.ok, s.result, s.detail])))
     const poll = run.steps.find((s) => s.item.includes('batch_poll') && s.attempt !== 'fallback')
     assert.equal(poll.ok, true)

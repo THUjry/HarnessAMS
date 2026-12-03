@@ -95,6 +95,14 @@ const POLL_BUDGET_MS = 10 * 60_000
 // 2 s instead, then hands over to the poll loop.
 const GATE_INTERVAL_MS = 2_000
 const GATE_CHANNEL_FAILURES = 3
+// The two wait intervals above, live: the production cadence, replaceable so
+// the test suite never sits through it (setSelfcheckTimingForTest). The
+// budgets and the 3-strike gate count stay fixed.
+const timing = { pollMs: POLL_INTERVAL_MS, gateMs: GATE_INTERVAL_MS }
+export function setSelfcheckTimingForTest({ pollMs, gateMs } = {}) {
+  if (Number.isFinite(pollMs) && pollMs > 0) timing.pollMs = pollMs
+  if (Number.isFinite(gateMs) && gateMs > 0) timing.gateMs = gateMs
+}
 
 // In-memory run registry (id -> run). Bounded; the authoritative record is the
 // per-run selfcheck_run.json under <project>/.harnessams/selfcheck/<id>/, so a
@@ -879,7 +887,7 @@ async function pollBatchToTerminal(run, ctx, { runDir, machineId, label, stepRef
       void persistRun(run)
     }
     if (state === 'completed' || state === 'failed' || last.isError) break
-    await new Promise((res) => setTimeout(res, POLL_INTERVAL_MS))
+    await new Promise((res) => setTimeout(res, timing.pollMs))
   }
   return { state, last }
 }
@@ -1076,7 +1084,7 @@ async function waitForWorkerProgress(run, step, topo, staging) {
       step.result = `waiting for worker start: ${topo} (${Math.ceil((deadline - Date.now()) / 1000)}s budget left)`
       void persistRun(run)
     }
-    await new Promise((res) => setTimeout(res, GATE_INTERVAL_MS))
+    await new Promise((res) => setTimeout(res, timing.gateMs))
   }
   return { ok: false, detail: `${topo}: the worker never wrote a progress marker under ${dir} within ${Math.round(POLL_BUDGET_MS / 60_000)} min — inspect the run dir directly (tail ssh_worker.log / errlog.txt; the gate watches sweep_progress.json and .hams_ssh_done)` }
 }

@@ -20,7 +20,7 @@ import { writeSessionConfig, readSessionConfigs } from '../src/core/project.js'
 import { mimeFor, resolveReportFile } from '../src/server/dashboard.js'
 import { resolveOpenableFile, openWithDefaultApp } from '../src/channel/openlocal.js'
 import { pickDirectory, pickFile, browseDir } from '../src/channel/picker.js'
-import { registerRoutes, callGet, fakeRes, clientSrc } from './helpers.mjs'
+import { registerRoutes, callGet, fakeRes, clientSrc, settleRoute } from './helpers.mjs'
 
 const SID = 'session-dash1111-2222-3332-4444-555555555555'
 
@@ -183,7 +183,7 @@ test('openlocal: resolveOpenableFile enforces the viewable fence', async () => {
   }
 })
 
-test('openlocal: openWithDefaultApp composes the platform arg vector and surfaces launcher failure', async () => {
+test('openlocal: openWithDefaultApp composes the platform arg vector and surfaces launcher failure', async (t) => {
   const launches = []
   const okCtx = { openLauncher: async (file, args) => { launches.push({ file, args }); return { ok: true } } }
   const r = await openWithDefaultApp(okCtx, 'C:\\proj\\demo r.html')
@@ -197,8 +197,15 @@ test('openlocal: openWithDefaultApp composes the platform arg vector and surface
   assert.deepEqual(launches[0], expect)
 
   // no injected launcher -> the REAL spawn runs on a missing file (nothing
-  // opens): the value contract still holds — ok or error, never a throw
-  const bare = await openWithDefaultApp({}, path.join(tmpdir(), 'hams-open-missing-file.html'))
+  // opens): the value contract still holds — ok or error, never a throw.
+  // The opener's 15 s hung-opener guard is fast-forwarded: on win32 `start`
+  // never settles for a missing file, so the REAL guard would burn its whole
+  // window per call.
+  const missing = path.join(tmpdir(), 'hams-open-missing-file.html')
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const bareRun = openWithDefaultApp({}, missing)
+  t.mock.timers.tick(15_000)
+  const bare = await bareRun
   assert.ok(bare && (bare.ok === true || typeof bare.error === 'string'), JSON.stringify(bare))
 
   // the REAL cordis ctx is a proxy that THROWS on reads of undeclared
@@ -207,8 +214,11 @@ test('openlocal: openWithDefaultApp composes the platform arg vector and surface
   const throwingCtx = new Proxy({}, {
     get: (t, k) => { throw new Error(`cannot get property "${String(k)}" without inject`) },
   })
-  const proxied = await openWithDefaultApp(throwingCtx, path.join(tmpdir(), 'hams-open-missing-file.html'))
+  const proxiedRun = openWithDefaultApp(throwingCtx, missing)
+  t.mock.timers.tick(15_000)
+  const proxied = await proxiedRun
   assert.ok(proxied && (proxied.ok === true || typeof proxied.error === 'string'), JSON.stringify(proxied))
+  t.mock.timers.reset()
 
   // an erroring / throwing launcher surfaces in the returned value
   const r2 = await openWithDefaultApp({ openLauncher: async () => ({ error: 'open failed on win32: spawn ENOENT xdg-open' }) }, '/tmp/x.html')
@@ -239,8 +249,7 @@ test('openlocal: POST /api/open-local guards origin, fences the path, launches t
     const call = async (payload, headers) => {
       const res = fakeRes()
       handler(post(payload, headers), res)
-      for (let i = 0; i < 200 && res.code === 0; i++) await new Promise((r) => setTimeout(r, 5))
-      assert.ok(res.code, `route never responded: ${JSON.stringify(payload)}`)
+      await settleRoute(res, `open-local ${JSON.stringify(payload)}`)
       return { code: res.code, body: res.body ? JSON.parse(res.body) : null }
     }
 
@@ -299,7 +308,7 @@ test('openlocal: POST /api/open-local guards origin, fences the path, launches t
     const failing = await registerRoutes({ workspaceRegistry: { list: () => [{ id: 'w-dash', path: ws, title: 'dash', sessionIds: [SID] }] }, openLauncher: async () => ({ error: 'open failed on win32: spawn ENOENT xdg-open' }) })
     const res2 = fakeRes()
     failing(post({ sessionId: SID, path: htmlPath }, {}), res2)
-    for (let i = 0; i < 200 && res2.code === 0; i++) await new Promise((r) => setTimeout(r, 5))
+    await settleRoute(res2, 'open-local with a failing launcher')
     assert.equal(res2.code, 500)
     assert.match(JSON.parse(res2.body).error, /open failed/)
   } finally {
@@ -364,8 +373,7 @@ test('pickdir: POST /api/pick-directory picks, cancels, guards origin, falls bac
     const res = fakeRes()
     hdl({ method: 'POST', url, headers,
       async *[Symbol.asyncIterator]() { yield Buffer.from('{}') } }, res)
-    for (let i = 0; 200 > i && res.code === 0; i++) await new Promise((r) => setTimeout(r, 5))
-    assert.ok(res.code, `route never responded: ${url}`)
+    await settleRoute(res, url)
     return { code: res.code, body: res.body ? JSON.parse(res.body) : null }
   }
   const url = 'http://127.0.0.1/harnessams/api/pick-directory'
@@ -547,8 +555,7 @@ test('picker: POST /api/pick-file picks, cancels, guards origin, enforces the ht
     const res = fakeRes()
     hdl({ method: 'POST', url, headers,
       async *[Symbol.asyncIterator]() { yield Buffer.from('{}') } }, res)
-    for (let i = 0; 200 > i && res.code === 0; i++) await new Promise((r) => setTimeout(r, 5))
-    assert.ok(res.code, `route never responded: ${url}`)
+    await settleRoute(res, url)
     return { code: res.code, body: res.body ? JSON.parse(res.body) : null }
   }
   const url = 'http://127.0.0.1/harnessams/api/pick-file'
