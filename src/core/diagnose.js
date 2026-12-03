@@ -31,7 +31,7 @@ const cap = (s, n) => {
 // fields are dropped so a client cannot bloat or shape the prompt freely.
 export function sanitizeFailed(failed) {
   const list = Array.isArray(failed) ? failed.filter((x) => x && typeof x === 'object') : []
-  return list.slice(0, MAX_FAILED_ENTRIES).map((x) => {
+  const out = list.slice(0, MAX_FAILED_ENTRIES).map((x) => {
     const out = { item: cap(x.item, 120), ok: false, ms: Number(x.ms) || 0 }
     if (x.cmd) out.cmd = cap(x.cmd, 500)
     if (x.result) out.result = cap(x.result, MAX_TEXT_CHARS)
@@ -46,6 +46,13 @@ export function sanitizeFailed(failed) {
     }
     return out
   })
+  // The prompt promises the failures are "verbatim", so the drop must be
+  // visible: carry the count as a non-enumerable tag (the array keeps its
+  // shape for every existing reader).
+  if (list.length > out.length) {
+    Object.defineProperty(out, 'dropped', { value: list.length - out.length, enumerable: false })
+  }
+  return out
 }
 
 // Create the diagnosis session and deliver the prompt. Lazy-degrading access

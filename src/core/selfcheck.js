@@ -116,22 +116,31 @@ const MAX_RUNS = 8
 const runningBySession = new Map() // sessionId -> runId while running
 const RUN_RECORD = 'selfcheck_run.json'
 
-// Remove everything inside one run dir except the run record (and its .tmp).
+// Remove everything inside one run dir except the run record (and the tmp a
+// concurrent atomic write may be holding — its name is <record>.<pid>.<hex>.tmp).
 async function cleanRunArtifacts(runDir) {
   let entries = []
   try { entries = await fsp.readdir(runDir) } catch { return }
   await Promise.all(entries
-    .filter((n) => n !== RUN_RECORD && n !== RUN_RECORD + '.tmp')
+    .filter((n) => !n.startsWith(RUN_RECORD))
     .map((n) => fsp.rm(path.join(runDir, n), { recursive: true, force: true }).catch(() => {})))
 }
 
 // Clean every historical run's artifacts under the project (called at run
-// start, before the new run dir exists — so it never touches the live run).
+// start). A run that is still live owns its evidence: two sessions in the same
+// project used to delete each other's remote/ and point_meta.json, so the
+// earlier run's later steps read "no job record" (2026-12-03 review).
 async function cleanHistoricalArtifacts(projectPath) {
   const dir = path.join(projectPath, '.harnessams', 'selfcheck')
   let names = []
   try { names = (await fsp.readdir(dir)).filter((n) => n.startsWith('rc_')) } catch { return }
-  await Promise.all(names.map((n) => cleanRunArtifacts(path.join(dir, n))))
+  const live = new Set()
+  for (const run of store.values()) {
+    if (run?.status === 'running' && run.runDir) live.add(path.resolve(run.runDir))
+  }
+  await Promise.all(names
+    .filter((n) => !live.has(path.resolve(path.join(dir, n))))
+    .map((n) => cleanRunArtifacts(path.join(dir, n))))
 }
 
 // ---------------------------------------------------------------------------
@@ -249,7 +258,7 @@ export function buildSelfcheckPrompt({ scope, runDir, machine, remotePath, proje
   if (projectTitle) lines.push(`- Project: ${projectTitle}`)
   lines.push(`- Time: ${new Date().toISOString()}`)
   lines.push('')
-  lines.push('Failed steps (ok = false), verbatim from the self-check run:')
+  lines.push('Failed steps (ok = false), field-capped and at most the first 8 from the self-check run:')
   const entries = sanitizeFailed(failed.map((s) => ({
     item: `${s.section}/${s.item}`, ok: false, ms: s.ms,
     result: s.result, detail: s.detail, warn: s.warn,
@@ -260,6 +269,7 @@ export function buildSelfcheckPrompt({ scope, runDir, machine, remotePath, proje
     if (x.detail) lines.push(`   detail: ${x.detail}`)
     if (x.warn) lines.push(`   warning: ${x.warn}`)
   })
+  if (entries.dropped > 0) lines.push(`(+${entries.dropped} more failed steps not shown — see selfcheck_run.json)`)
   lines.push('')
   lines.push('Instructions:')
   lines.push('- READ-ONLY diagnosis: do not create, modify, move, or delete anything.')
@@ -998,8 +1008,15 @@ async function runVerifyStep(run, prerequisiteOk) {
     const parts = []
     let ok = true
     for (const topo of TOPOS) {
-      const json = await runVerifyLocal(lang, topo, path.join(run.runDir, topo), localChainPython(run._priv.settings))
-      const sum = verifySummary(topo, json)
+      // collect-all, like the parse step: one topo's failure must not deny the
+      // other its verification row
+      let sum
+      try {
+        const json = await runVerifyLocal(lang, topo, path.join(run.runDir, topo), localChainPython(run._priv.settings))
+        sum = verifySummary(topo, json)
+      } catch (e) {
+        sum = { ok: false, text: `${topo}: verify failed (${String(e?.message ?? e)})` }
+      }
       if (!sum.ok) ok = false
       parts.push(sum.text)
     }
@@ -1515,8 +1532,11 @@ function finalize(run) {
   // D-002 order: (1) reconcile json ← AGENTS.md — a hand-edit made DURING the
   // run would otherwise be clobbered by this re-render (non-pin keys keep the
   // edit; pin keys keep the measurement below, D-006); (2) auto-pin the
-  // measured toolchain + the remote numpy tri-state; (3) measure and persist
-  // the local python facts; (4) re-render.
+  // measured toolchain + the remote numpy tri-state; (3) render ONCE right
+  // after the pins; (4) measure the local python facts; (5) re-render.
+  // Step 3 exists because the local-facts probe spawns python twice with a
+  // 15 s budget each: on a loaded host the pinned yaml used to wait ~30 s for
+  // a measurement that does not feed the pin keys at all (2026-12-03).
   void (async () => {
     try {
       const rec = await reconcileSettings(run._priv.project.path).catch(() => null)
@@ -1524,8 +1544,10 @@ function finalize(run) {
       await autoPinToolchain(run)
       void persistRun(run)
     } catch { /* best-effort: the honest nulls simply stay */ }
-    await persistLocalFacts(run).catch(() => { /* best-effort: existing facts stand */ })
-    await syncAgentsMd(run._priv.ctx, { project: run._priv.project, settings: run._priv.settings })
+    const sync = () => syncAgentsMd(run._priv.ctx, { project: run._priv.project, settings: run._priv.settings })
       .catch(() => { /* best-effort at finalize; the save button can always re-sync */ })
+    await sync()
+    await persistLocalFacts(run).catch(() => { /* best-effort: existing facts stand */ })
+    await sync()
   })()
 }

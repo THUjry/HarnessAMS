@@ -125,8 +125,19 @@ def verify(run_dir, topo, tolerance):
             re_v, im_v = vout_series[idx]
             mag = math.hypot(re_v, im_v if im_v is not None else 0.0)
             theory = theory_mag(topo, freq, r, c)
-            rel = abs(mag - theory) / theory
             n += 1
+            # A NaN/Inf sample used to make `rel > point_max` false, so the
+            # point "passed" silently; a zero theory (f = 0 on the HPF) raised
+            # ZeroDivisionError out of the CLI contract — both now fail the
+            # point instead of escaping.
+            if not (math.isfinite(mag) and math.isfinite(theory)):
+                point_max = math.inf
+                worst_freq = freq
+                continue
+            if theory <= 0:
+                rel = 0.0 if abs(mag) <= tolerance else math.inf
+            else:
+                rel = abs(mag - theory) / theory
             if rel > point_max:
                 point_max = rel
                 worst_freq = freq

@@ -69,15 +69,22 @@ function applyLayer(params, raw) {
 // as readSettings); an off-spec file falls back per-key. BOM-tolerant (a
 // zh-CN Windows hand-edit must not brick the fallback chain).
 export async function readCheckParams(workspacePath) {
+  const file = checkParamsPath(workspacePath)
   let raw = null
+  let unreadable = false
   try {
-    raw = parseJsonBom(await fsp.readFile(checkParamsPath(workspacePath), 'utf8'))
+    raw = parseJsonBom(await fsp.readFile(file, 'utf8'))
   } catch (e) {
-    if (e.code !== 'ENOENT') throw e
+    // fail-open by contract (the header comment above): a hand-edited file
+    // with a stray comma used to throw a SyntaxError out of the whole chain.
+    // The warning keeps the degradation visible instead of silent.
+    if (e.code !== 'ENOENT') unreadable = true
   }
   const params = defaultCheckParams()
   applyLayer(params, raw)
-  return raw ? { params } : { params, defaults: true }
+  const out = raw ? { params } : { params, defaults: true }
+  if (unreadable) out.warning = `check_params.json is unreadable or corrupt (${file}) — built-in defaults apply`
+  return out
 }
 
 // Validate a full object (used for the per-session table in project.js). Returns { params } or { error }.

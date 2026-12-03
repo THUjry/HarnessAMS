@@ -25,6 +25,12 @@ export function siValue(text) {
   const s = String(text).trim()
   const n = Number(s)
   if (s !== '' && Number.isFinite(n)) return n
+  // 'M' is mega and 'm' is milli (the py twin's rule, aligned with the
+  // common_units frequency table): lowercasing first read 10M as 0.01.
+  if (s.endsWith('M')) {
+    const v = Number(s.slice(0, -1))
+    if (Number.isFinite(v)) return v * 1e6
+  }
   const low = s.toLowerCase()
   for (const [suffix, factor] of SI_SUFFIX) {
     if (low.endsWith(suffix)) {
@@ -94,7 +100,17 @@ export function verifyRun(runDir, topo, tolerance = 0.01) {
       const [reV, imV] = voutSeries[idx]
       const mag = Math.hypot(reV, imV ?? 0)
       const theory = theoryMag(topo, freq, r, c)
-      const rel = Math.abs(mag - theory) / theory
+      // A NaN/Inf sample (a malformed CSV cell) used to make `rel > pointMax`
+      // false → the point "passed" silently. Any non-finite pair fails it.
+      if (!Number.isFinite(mag) || !Number.isFinite(theory)) {
+        pointMax = Infinity
+        worstFreq = freq
+        n += 1
+        continue
+      }
+      // theory == 0 happens at f = 0 for the HPF: compare magnitudes in
+      // absolute terms instead of dividing (the py twin's rule)
+      const rel = theory > 0 ? Math.abs(mag - theory) / theory : (Math.abs(mag) <= tolerance ? 0 : Infinity)
       n += 1
       if (rel > pointMax) { pointMax = rel; worstFreq = freq }
     }
