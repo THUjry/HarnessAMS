@@ -555,7 +555,11 @@ async function launchLsfJob(channel, { plan, remoteDir, remotePython, overwrite,
   // bjobs block decides which "no marker yet" cases are worth a word.
   const jobState = classifyBjobsState(post.stdout || '')
   if (!post.ok) {
-    warnings.push(`post-submit check could not run: ${(post.stderr || post.text).slice(0, 300)}`)
+    // A lost run dir exits 9 with no output; a deadline or a dropped
+    // connection leaves no exit code worth quoting — name what happened.
+    const detail = (post.stderr || post.text || '').trim()
+      || (post.timedOut ? 'timed out' : `exit ${post.exitCode}`)
+    warnings.push(`post-submit check could not run: ${detail.slice(0, 300)}`)
   }
   if (post.stdout.includes('__ERRLOG__')) {
     warnings.push('remote errlog.txt exists — the worker failed to start (use batch_poll for details)')

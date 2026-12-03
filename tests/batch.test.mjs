@@ -23,7 +23,7 @@ import path from 'node:path'
 import { toolDefinitions } from '../src/index.js'
 import { makeTool } from '../src/tool.js'
 import { syncAgentsMd } from '../src/core/agentsmd.js'
-import { buildSshCommand, buildSubmitCommand, nextSimDir, parsePollOutput, pluginAssets, pluginScripts, simScriptsDir } from '../src/core/batch.js'
+import { buildSshCommand, buildSubmitCommand, nextSimDir, parsePollOutput, pluginAssets, pluginScripts, postSubmitCommand, simScriptsDir } from '../src/core/batch.js'
 import { setBatchTimingForTest } from '../src/tools/batch.js'
 import { callTool } from '../src/channel/remote.js'
 import { getPollFrame, resetPollFramesForTest } from '../src/core/pollframes.js'
@@ -481,6 +481,19 @@ test('batch_submit classifies a queued (PEND) job as expected — state queued, 
     fs.rmSync(base, { recursive: true, force: true })
     fs.rmSync(root, { recursive: true, force: true })
   }
+})
+
+// The post-submit check's shell status says whether the check RAN, never what
+// it found: a queued job has no .worker_started yet, and that absence is read
+// off the markers — so the command must not end on the marker probe (whose
+// `test -f` is non-zero precisely in that normal case) and must still go
+// non-zero on a lost run dir.
+test('postSubmitCommand: a missing .worker_started is not a failed check; only a lost run dir is', () => {
+  const cmd = postSubmitCommand('/home/op/sim/batch1', '777')
+  assert.ok(cmd.startsWith('cd "/home/op/sim/batch1" || exit 9; sleep 1; bjobs -noheader -o \'jobid stat\' "777" 2>&1; '), cmd)
+  assert.ok(cmd.endsWith('test -f errlog.txt && echo __ERRLOG__; test -f .worker_started && echo __STARTED__; true'), cmd)
+  // nothing in the tail may leave the probe's status as the command status
+  assert.ok(!cmd.includes('&& sleep 1'), cmd)
 })
 
 // The second-hop (ProxyJump) policy — a dsh-ssh entry without a

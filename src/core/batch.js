@@ -270,9 +270,14 @@ export function parseJobId(text) {
   return m ? m[1] : null
 }
 
+// The shell status reports whether the check RAN, never what it found: both
+// probes are `test -f && echo`, so a queued job (no .worker_started yet — the
+// normal state right after bsub) would otherwise exit 1 and read as "could not
+// run". The findings ride the markers; only a lost run dir is a non-zero status
+// (9, the same code pollCommand uses).
 export function postSubmitCommand(remoteDir, jobId) {
-  return `cd ${shq(remoteDir)} && sleep 1; bjobs -noheader -o 'jobid stat' ${shq(jobId)} 2>&1; `
-    + 'test -f errlog.txt && echo __ERRLOG__; test -f .worker_started && echo __STARTED__'
+  return `cd ${shq(remoteDir)} || exit 9; sleep 1; bjobs -noheader -o 'jobid stat' ${shq(jobId)} 2>&1; `
+    + 'test -f errlog.txt && echo __ERRLOG__; test -f .worker_started && echo __STARTED__; true'
 }
 
 // Terminal poll states: once seen, no further polling helps — batch_poll's
