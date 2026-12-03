@@ -138,7 +138,12 @@ function spliceSection(existing, section) {
   const begin = existing.indexOf(BEGIN)
   if (begin >= 0) {
     const end = existing.indexOf(END, begin)
+    // A BEGIN with no END is a truncated block (a hand-edit, a crashed
+    // write): replace from BEGIN to the end of the file. Prepending a fresh
+    // block instead left the orphan BEGIN behind, and parseFacts then read the
+    // first BEGIN..first END span — the stale half (2026-12-03 review).
     if (end >= 0) return existing.slice(0, begin) + section + existing.slice(end + END.length)
+    return existing.slice(0, begin) + section + '\n'
   }
   const body = String(existing ?? '')
   return body.trim() ? section + '\n\n' + body : section + '\n'
