@@ -137,10 +137,10 @@ export function apply(ctx) {
   }, 'harnessams tools')
   ctx.effect(() => {
     // always-on rules on the tool waterfall (src/core/safetyrules.js):
-    // raw shell ssh from bash/pwsh, PDK strings in read/ssh_download, the
-    // dsh-ssh.json string in any command or path (deny), PDK strings in
-    // an ssh_exec command (ask)
-    if (ctx.logger?.info) ctx.logger.info('[harnessams] safety gate active (bash/pwsh ssh, PDK reads/downloads, dsh-ssh.json denied; ssh_exec PDK ask)')
+    // raw shell ssh from bash/pwsh/local_exec, PDK strings in read/ssh_download
+    // and local_exec (deny), the dsh-ssh.json string in any command or path
+    // (deny), PDK strings in bash/pwsh and ssh_exec commands (ask)
+    if (ctx.logger?.info) ctx.logger.info('[harnessams] safety gate active (raw ssh + PDK reads/downloads + dsh-ssh.json denied; bash/pwsh/ssh_exec PDK ask)')
     else console.log('[harnessams] safety gate active')
     return registerSafetyGate(ctx)
   }, 'harnessams safety gate')
