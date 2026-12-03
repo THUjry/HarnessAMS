@@ -18,6 +18,7 @@
 // the host's dsh-auth-* cookies to this port too. The listener ignores them
 // and never logs request headers. File resolution is the Dashboard's own
 // (resolveReportFile: the report's directory is the boundary, realpath-checked).
+// (covered by tests/dashorigin.test.mjs — the listener; tests/dashboard.test.mjs — the /api/dash-base handout)
 import http from 'node:http'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import fsp from 'node:fs/promises'
