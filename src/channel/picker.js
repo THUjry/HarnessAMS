@@ -108,12 +108,20 @@ async function runDialogProcess(spawnImpl, cmd, args, { timeoutMs = PICK_TIMEOUT
   return await new Promise((resolve) => {
     let settled = false
     let deadlineFired = false
-    const finish = (r) => { if (settled) return; settled = true; clearTimeout(timer); resolve(r) }
+    let fallback = null
+    // the fallback guard dies with the outcome, same as the deadline it arms
+    const finish = (r) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      clearTimeout(fallback)
+      resolve(r)
+    }
     const timer = setTimeout(() => {
       deadlineFired = true
       kill(spawnImpl, child.pid)
       child.once('exit', () => finish({ error: 'file picker timed out', code: 500 }))
-      setTimeout(() => finish({ error: 'file picker timed out', code: 500 }), 5_000)
+      fallback = setTimeout(() => finish({ error: 'file picker timed out', code: 500 }), 5_000)
     }, Math.max(1, timeoutMs))
     child.once('error', (e) => finish({ error: `file picker failed to start: ${String(e?.message ?? e)}`, code: 500 }))
     child.once('exit', (code) => {

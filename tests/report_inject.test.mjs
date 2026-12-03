@@ -168,10 +168,15 @@ test('gen_sweep_report e2e — spec renders at the project root, registers into 
     }), 'utf8')
 
     const tool = makeTool(genReportTools(registryCtx(ws)).find((d) => d.name === 'gen_sweep_report'))
+    const liveTimers = () => process.getActiveResourcesInfo().filter((r) => r === 'Timeout').length
+    const timersBefore = liveTimers()
     const res = await tool.execute({ spec: path.join(simres, 'spec.json') }, { agent: { id: SID_A } })
     assert.equal(res.ok, true)
     assert.equal(res.registered, true)
     assert.equal(res.session, SID_A)
+    // every per-chart guard timer dies with the chart it guarded: an export
+    // whose charts all settled leaves no more live timers than it found
+    assert.equal(liveTimers(), timersBefore, 'a settled chart export leaves no guard timer behind')
     // layout: report at the PROJECT ROOT, its data JS in a directory of
     // its own under SimResults/ (named after the HTML file)
     assert.match(res.report_path, /projX[\\/]projX_report\.html$/)

@@ -37,10 +37,24 @@ export function readJsonBom(file) {
 // Atomic write (tmp + rename): a reader never sees a half-written file, and a
 // crashed writer leaves at most a stray .tmp beside the target. The async and
 // sync twins both exist because live call sites use both styles.
+// On Windows a rename over a file some other handle holds open (a concurrent
+// reader, a virus scanner) fails with EPERM/EACCES — a transient state, so
+// the async twin retries the rename on a short backoff before reporting it.
+const RENAME_RETRY_MS = [5, 10, 20, 40, 80, 160, 320, 640, 1000]
+const RENAME_TRANSIENT = new Set(['EPERM', 'EACCES', 'EBUSY'])
+
 export async function atomicWrite(file, text) {
   const tmp = file + '.tmp'
   await fsp.writeFile(tmp, text, 'utf8')
-  await fsp.rename(tmp, file)
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await fsp.rename(tmp, file)
+    } catch (e) {
+      const transient = process.platform === 'win32' && RENAME_TRANSIENT.has(e?.code)
+      if (!transient || attempt >= RENAME_RETRY_MS.length) throw e
+      await new Promise((resolve) => setTimeout(resolve, RENAME_RETRY_MS[attempt]))
+    }
+  }
 }
 
 export function atomicWriteSync(file, text) {

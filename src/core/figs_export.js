@@ -18,11 +18,14 @@ import path from 'node:path'
 const EXPORT_WIDTH = 1280
 const CHART_TIMEOUT_MS = 20_000
 
+// The guard timer dies with the race whichever way the chart settles — a
+// settled chart never leaves its timer live for the rest of the window.
 function withTimeout(p, ms, what) {
-  return Promise.race([
-    p,
-    new Promise((_, rej) => setTimeout(() => rej(new Error(`${what} timed out after ${ms}ms`)), ms)),
-  ])
+  let timer
+  const gate = new Promise((_, rej) => {
+    timer = setTimeout(() => rej(new Error(`${what} timed out after ${ms}ms`)), ms)
+  })
+  return Promise.race([p, gate]).finally(() => clearTimeout(timer))
 }
 
 // Decode a plotly toImage data URL (SVG output is URL-encoded; PNG would be

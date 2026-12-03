@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { mkdtemp, writeFile, rm, readFile } from 'node:fs/promises'
+import { mkdtemp, writeFile, rm, readFile, open } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { execFileAsync, readJsonTolerant, readJsonBom, atomicWrite, atomicWriteSync } from '../src/lib/io.js'
 import { PKG_ROOT, dshHome } from '../src/lib/paths.js'
@@ -38,6 +38,26 @@ test('io: BOM-tolerant reads, atomic writes, promisified exec', async () => {
   // the promisified execFile: a spawned child's stdout resolves on the promise
   const r = await execFileAsync(process.execPath, ['-e', 'process.stdout.write("ok")'])
   assert.equal(r.stdout, 'ok')
+})
+
+test('io: atomicWrite waits out a reader that holds the target open (win32 rename retry)',
+  { skip: process.platform !== 'win32' && 'posix renames over an open file' }, async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'hams-lib-rename-'))
+    try {
+      const f = path.join(dir, 'held.json')
+      await writeFile(f, 'old\n')
+      // a reader holds the target the way every fs read does (no delete
+      // sharing) and lets go shortly: the write must land once it is gone
+      const held = await open(f, 'r')
+      const release = setTimeout(() => { held.close().catch(() => {}) }, 100)
+      try {
+        await atomicWrite(f, 'new\n')
+        assert.equal(await readFile(f, 'utf8'), 'new\n')
+      } finally {
+        clearTimeout(release)
+        await held.close().catch(() => { /* the release already closed it */ })
+      }
+    } finally { await rm(dir, { recursive: true, force: true }) }
 })
 
 test('paths: PKG_ROOT is the package root (src/) and dshHome honors DSH_HOME', () => {

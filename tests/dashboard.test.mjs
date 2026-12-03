@@ -487,10 +487,15 @@ test('picker: a hung dialog is killed tree-wide at the deadline', async () => {
     dialog = fakeChild(null) // never exits on its own: a stuck modal
     return dialog
   }
+  const liveTimers = () => process.getActiveResourcesInfo().filter((x) => x === 'Timeout').length
+  const before = liveTimers()
   const r = await pickFile({ timeoutMs: 80 }, { platform: 'win32', spawnImpl })
   assert.equal(r.code, 500)
   assert.match(r.error, /timed out/)
   assert.deepEqual(kills, [['/PID', '4242', '/T', '/F']])
+  // the outcome settles on the killed child's exit: the fallback guard the
+  // deadline armed dies with it, leaving no timer behind
+  assert.equal(liveTimers(), before, 'a settled dialog leaves no guard timer behind')
 })
 
 test('picker: the linux arm tries zenity then kdialog; a missing binary falls through', async () => {
