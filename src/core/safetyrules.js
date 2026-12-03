@@ -11,9 +11,11 @@
 //      channel (credential handling, logging, connection reuse); the dsh-ssh
 //      tools are the only sanctioned remote route.
 //   2. PDK reads: a `read` file_path containing "PDK" (case-insensitive).
-//   3. PDK moves: an `ssh_download` remotePath/localPath, or a `local_exec`
-//      command (the local host shell — the one local surface that could
-//      reach PDK content), containing "PDK".
+//   3. PDK moves: an `ssh_download` remotePath/localPath, a `local_exec`
+//      command, or a `bash`/`pwsh` command — the local host shells are the
+//      one local surface that could reach PDK content (cat/type/grep), so all
+//      three carry the string. bash/pwsh are an ask, not a deny: a session has
+//      an approval responder and a path-only command is a one-click approve.
 //   4. remote PDK touch: an `ssh_exec` command containing "PDK" — an ask,
 //      not a deny. ssh_exec is the sanctioned remote channel and has
 //      legitimate path-only uses (verify a dir, count files, check a
@@ -61,7 +63,11 @@
 // raw ssh, PDK or credential strings either.
 // (covered by tests/safetyrules.test.mjs)
 
-const SSH_TOKEN = /(^|[^A-Za-z0-9_.-])ssh(\s|["']|$)/
+// Case-insensitive on purpose: Windows command names are, so `SSH node6 …` in
+// pwsh is the same binary. `ssh.exe` is the same binary too — the boundary
+// classes still keep `dsh-ssh`, `ssh-keygen`, `sshpass`, `ssh_exec` and
+// `x.ssh` out.
+const SSH_TOKEN = /(^|[^A-Za-z0-9_.-])ssh(\.exe)?(\s|["']|$)/i
 const PDK_TOKEN = /pdk/i
 const DSHSSH_TOKEN = /dsh-ssh\.json/i
 
@@ -119,6 +125,13 @@ const RULES = [
   { tool: 'ssh_download', field: 'remotePath', pattern: PDK_TOKEN, reason: PDK_DENY_REASON },
   { tool: 'ssh_download', field: 'localPath',  pattern: PDK_TOKEN, reason: PDK_DENY_REASON },
   { tool: 'local_exec',   field: 'command',    pattern: PDK_TOKEN, reason: PDK_DENY_REASON },
+  // The host shells reach PDK content exactly like local_exec (cat/type/grep),
+  // so they carry the same ask: a session has an approval responder, and a
+  // path-only command can be approved in one click.
+  { tool: 'bash', field: 'command', pattern: PDK_TOKEN, action: 'ask',
+    reason: PDK_ASK_REASON, displayReason: PDK_ASK_DISPLAY },
+  { tool: 'pwsh', field: 'command', pattern: PDK_TOKEN, action: 'ask',
+    reason: PDK_ASK_REASON, displayReason: PDK_ASK_DISPLAY },
   { tool: 'ssh_exec', field: 'command', pattern: PDK_TOKEN, action: 'ask',
     reason: PDK_ASK_REASON, displayReason: PDK_ASK_DISPLAY },
   { tool: 'bash',         field: 'command',    pattern: DSHSSH_TOKEN, reason: DSHSSH_DENY_REASON },

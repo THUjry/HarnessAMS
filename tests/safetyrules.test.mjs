@@ -30,6 +30,12 @@ test('safetyrules: a standalone ssh token in a bash/pwsh command is denied in ev
     './ssh node6 hostname',
     'grep ssh dsh-ssh-config.txt',
     'echo use ssh tools instead',
+    // Windows command names are case-insensitive and ssh.exe is the same binary
+    'SSH node6 hostname',
+    'Ssh -n node6 hostname',
+    '"SSH" node6 hostname',
+    'ssh.exe node6 hostname',
+    'C:\\Windows\\System32\\OpenSSH\\ssh.exe node6 hostname',
   ]
   for (const command of commands) {
     for (const name of ['bash', 'pwsh']) {
@@ -158,7 +164,14 @@ test('safetyrules: calls outside the rules, and malformed call shapes, pass thro
   assert.equal(decideSafety(call('bash', undefined)), null)
   assert.equal(decideSafety({ name: 'bash', arguments: 'not-an-object' }), null)
   assert.equal(decideSafety(call('bash', {})), null)
-  assert.equal(decideSafety(call('bash', { command: 'type D:/pdk/sky130A/lib.lib' })), null)
+  // a PDK string in a host shell is an ASK (the session approves once), never
+  // a silent pass — the same surface local_exec is denied on
+  const pdkBash = decideSafety(call('bash', { command: 'type D:/pdk/sky130A/lib.lib' }))
+  assert.equal(pdkBash?.kind, 'ask')
+  assert.equal(pdkBash.reason, PDK_ASK_REASON)
+  assert.deepEqual(pdkBash.displayReason, PDK_ASK_DISPLAY)
+  const pdkPwsh = decideSafety(call('pwsh', { command: 'Get-Content D:/PDK/sky130A/models/sky130.scs' }))
+  assert.equal(pdkPwsh?.kind, 'ask')
   assert.equal(decideSafety(call('write', { file_path: 'D:/proj/PDK/notes.md' })), null)
   assert.equal(decideSafety(call('ssh_exec', { alias: 'node6', command: 'hostname' })), null)
   assert.equal(decideSafety(call('ssh_upload', { alias: 'node6', localPath: 'D:/proj/PDK/x', remotePath: '/tmp/x' })), null)
