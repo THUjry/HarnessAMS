@@ -1,8 +1,8 @@
 // Digital assets: the single shared plotly.min.js, served from the plugin package
-// under /harnessams/assets/. Whitelist-by-lookup (no path traversal), immutable
-// caching with a size-based ETag — files never change in place (they ship in the
-// tarball), so content-addressed busting on upgrade happens via the package
-// version instead.
+// under /harnessams/assets/. Whitelist-by-lookup (no path traversal), daily
+// revalidation (max-age=86400, must-revalidate) with a content+time ETag — the
+// URL is not versioned and an upgrade replaces the bytes under it, so a year of
+// immutable would pin the old copy; unchanged bytes still answer 304.
 import fs from 'node:fs'
 import path from 'node:path'
 
