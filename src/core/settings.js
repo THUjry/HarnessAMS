@@ -112,19 +112,28 @@ export function defaultSettings() {
 
 // ---- workspace section: resolved defaults at creation -----------------------
 // sim_scripts_dir points at the SmartAnaSim scripts tree (the worker source for
-// batch_submit). In a dev checkout that is the sibling HarnessAMS-SmartAnaSim
-// package (PKG_ROOT is <plugin>/src, so the sibling sits TWO levels up); in an
-// installed layout the sibling dsh-harnessams-smart-ana-sim package (the real
-// npm name — an earlier "dsh-harnessams-sim" probe never matched). A candidate
-// only counts as a scripts root when it carries the batch worker (a bare
-// directory can be a stale-layout leftover); keep the dev-shaped default when
-// none is usable (hand-editable). Note path.join folds '..' away, hence the
-// explicit double parent.
-export function packagedScriptsCandidates() {
-  return [
-    path.join(PKG_ROOT, '..', '..', 'HarnessAMS-SmartAnaSim', 'scripts'),
-    path.join(PKG_ROOT, '..', '..', 'dsh-harnessams-smart-ana-sim', 'scripts'),
-  ]
+// batch_submit). The two shipped layouts nest this package one level apart, so
+// the sibling sits at a different DEPTH in each:
+//   dev checkout — PKG_ROOT is <repo>/HarnessAMS/src, so the sibling repo
+//                  HarnessAMS-SmartAnaSim is TWO levels up;
+//   installed    — PKG_ROOT is <profile>/node_modules/dsh-harnessams, so the
+//                  sibling package dsh-harnessams-smart-ana-sim (the real npm
+//                  name — an earlier "dsh-harnessams-sim" probe never matched)
+//                  is ONE level up, not two.
+// Probing one depth for both names misses the installed sibling entirely (the
+// probe lands on <profile>/ instead of node_modules). Both depths are offered,
+// the layout's own shape first; a candidate only counts as a scripts root when
+// it carries the batch worker (a bare directory can be a stale-layout
+// leftover), and the first candidate is the hand-editable default when none is
+// usable. Note path.join folds '..' away, hence the explicit parents.
+function isInstalledLayout(pkgRoot) {
+  return path.basename(path.dirname(pkgRoot)) === 'node_modules'
+}
+
+export function packagedScriptsCandidates(pkgRoot = PKG_ROOT) {
+  const dev = path.join(pkgRoot, '..', '..', 'HarnessAMS-SmartAnaSim', 'scripts')
+  const installed = path.join(pkgRoot, '..', 'dsh-harnessams-smart-ana-sim', 'scripts')
+  return isInstalledLayout(pkgRoot) ? [installed, dev] : [dev, installed]
 }
 
 // The batch channel's worker entry: the file every usable scripts root must

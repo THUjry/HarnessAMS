@@ -29,7 +29,7 @@ import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
 import { apply, toolDefinitions } from '../src/index.js'
 import { makeTool } from '../src/tool.js'
-import { defaultSettings, readSettings, readConfig, validateSettings, writeSettings, configPath, healFromGlobalMemory, initProjectStorage, declarePlotlyUrl, defaultSimScriptsDir, chooseScriptsRoot, isUsableScriptsRoot, resolveScriptsSourceInfo } from '../src/core/settings.js'
+import { defaultSettings, readSettings, readConfig, validateSettings, writeSettings, configPath, healFromGlobalMemory, initProjectStorage, declarePlotlyUrl, defaultSimScriptsDir, chooseScriptsRoot, isUsableScriptsRoot, packagedScriptsCandidates, resolveScriptsSourceInfo } from '../src/core/settings.js'
 import { startSelfcheck, stopSelfcheck, getSelfcheck, buildSelfcheckPrompt, buildSelfcheckAnalyzePrompt, analyzeSelfcheck, GOLDEN_DIR, autoPinToolchain, healProjectScriptsAt, setSelfcheckTimingForTest } from '../src/core/selfcheck.js'
 import { localPythonPresence } from '../src/core/checks.js'
 import { getNodePins, getLocalFacts, readGlobalStore, setFreshMin, updateNodePins, updateLocalFacts } from '../src/core/globalstore.js'
@@ -1225,6 +1225,37 @@ test('worker scripts root: the worker file decides usability; an unusable config
     else process.env.HARNESSAMS_SIM_SCRIPTS_DIR = prevScripts
     await fsp.rm(tmp, { recursive: true, force: true })
   }
+})
+
+test('worker scripts root: the packaged sibling sits at each layout\'s own depth', async () => {
+  const tmp = await tmpDir()
+  const plantWorker = (root) => {
+    fs.mkdirSync(path.join(root, 'spectre'), { recursive: true })
+    fs.writeFileSync(path.join(root, 'spectre', 'spectre_sweep_worker.py'), '# worker\n')
+  }
+  try {
+    // installed layout: <profile>/node_modules/dsh-harnessams — the sibling
+    // package is ONE level up, not two
+    const instPkg = path.join(tmp, 'profile', 'node_modules', 'dsh-harnessams')
+    fs.mkdirSync(instPkg, { recursive: true })
+    const instSibling = path.join(tmp, 'profile', 'node_modules', 'dsh-harnessams-smart-ana-sim', 'scripts')
+    plantWorker(instSibling)
+    const instCandidates = packagedScriptsCandidates(instPkg)
+    assert.equal(path.resolve(instCandidates[0]), path.resolve(instSibling))
+    assert.equal(isUsableScriptsRoot(instCandidates[0]), true, 'the installed shape probes node_modules, not its parent')
+
+    // dev checkout: <repo>/HarnessAMS/src — the sibling repo is TWO levels up
+    const devPkg = path.join(tmp, 'repo', 'HarnessAMS', 'src')
+    fs.mkdirSync(devPkg, { recursive: true })
+    const devSibling = path.join(tmp, 'repo', 'HarnessAMS-SmartAnaSim', 'scripts')
+    plantWorker(devSibling)
+    const devCandidates = packagedScriptsCandidates(devPkg)
+    assert.equal(path.resolve(devCandidates[0]), path.resolve(devSibling))
+    assert.equal(isUsableScriptsRoot(devCandidates[0]), true)
+
+    // the wrong-depth probe stays a non-root even next to a real one
+    assert.equal(isUsableScriptsRoot(path.join(tmp, 'profile', 'HarnessAMS-SmartAnaSim', 'scripts')), false)
+  } finally { await fsp.rm(tmp, { recursive: true, force: true }) }
 })
 
 test('autoPin: a green run pins the MEASURED toolchain and remembers the node', async () => {
