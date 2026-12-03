@@ -482,8 +482,24 @@ export async function writeSettings(workspacePath, settings) {
   const fresh = !fs.existsSync(dir)
   if (fresh) await initProjectStorage(workspacePath, { settings })
   const cur = await readConfig(workspacePath)
+  // Surgical on the RAW file: parseConfig only knows the declared keys, so
+  // rebuilding from it dropped unknown top-level/workspace keys the user had
+  // put there (the sibling declarePlotlyUrl already did it this way).
+  let base = {}
+  try {
+    const raw = parseJsonBom(await fsp.readFile(finalPath, 'utf8'))
+    if (raw && typeof raw === 'object' && !Array.isArray(raw)) base = raw
+  } catch { /* missing or corrupt — the normalized shape below stands */ }
+  const ws = base.workspace && typeof base.workspace === 'object' && !Array.isArray(base.workspace)
+    ? base.workspace
+    : cur.config.workspace
   await fsp.mkdir(dir, { recursive: true })
-  await atomicWrite(finalPath, JSON.stringify({ version: 1, workspace: cur.config.workspace, settings }, null, 2) + '\n')
+  await atomicWrite(finalPath, JSON.stringify({
+    ...base,
+    version: typeof base.version === 'number' ? base.version : 1,
+    workspace: ws,
+    settings,
+  }, null, 2) + '\n')
   return settings
 }
 
