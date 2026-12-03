@@ -886,6 +886,22 @@ test('runner: local_exec lines ride the local channel with the project injected'
   } finally { await rmrf(dir) }
 })
 
+test('runner: a local_exec line cannot point its sandbox outside the task project', async () => {
+  const dir = await makeProject({ machineId: null })
+  try {
+    await addAutomation(dir, {
+      sessionId: 's-lexf', name: 'sandbox escape', mode: 'local',
+      commands: [{ file: 'esc.txt', content: 'local_exec {"command":"echo hi","project":"C:\\\\"}' }],
+    })
+    const { automations } = await readAutomations(dir)
+    const { ctx, calls } = makeToolCtx({ local_exec: () => ({ value: { ok: true } }) })
+    const r = await runAutomation(ctx, { project: { path: dir }, key: automations[0].key })
+    assert.equal(r.status, 'failed')
+    assert.equal(calls.length, 0, 'the widened sandbox never reaches the tool')
+    assert.match(r.results[0].error, /must be the automation task's project/)
+  } finally { await rmrf(dir) }
+})
+
 test('store: auto_analysis — default off, update keeps when omitted, lenient read coerces', async () => {
   const dir = await makeProject()
   try {

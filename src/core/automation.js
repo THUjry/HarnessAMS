@@ -562,6 +562,16 @@ async function runLocalCommandFile(ctx, project, file, content, meta, signal) {
         rec.error = `local command arguments are not valid JSON: ${String(e?.message ?? e)}`
       }
     }
+    if (args && rec.tool === 'local_exec' && typeof args.project === 'string' && args.project.trim()) {
+      // local_exec turns `project` into its workdir AND its sandbox root, so a
+      // command line must not widen it: only the task's own project is legal
+      // (2026-12-03 review — a line could pin the sandbox to C:\\ otherwise).
+      if (path.resolve(project.path, args.project) !== path.resolve(project.path)) {
+        rec.ok = false
+        rec.error = 'local_exec project must be the automation task\'s project — the sandbox root is not overridable'
+        args = null
+      }
+    }
     if (args) {
       if (!('project' in args) && declaresProjectParam(ctx, rec.tool)) {
         args = { ...args, project: project.path }
