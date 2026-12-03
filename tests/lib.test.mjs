@@ -60,6 +60,20 @@ test('io: atomicWrite waits out a reader that holds the target open (win32 renam
     } finally { await rm(dir, { recursive: true, force: true }) }
 })
 
+test('io: concurrent writes of one target never interleave and leave no tmp', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'hams-lib-conc-'))
+  try {
+    const f = path.join(dir, 'shared.json')
+    // 12 writers, each with a distinct payload: the file must end as one of
+    // them verbatim (a shared fixed tmp name used to splice two payloads)
+    const payloads = Array.from({ length: 12 }, (_, i) => `{"n":${i},"pad":"${'x'.repeat(200 + i)}"}\n`)
+    await Promise.all(payloads.map((p) => atomicWrite(f, p)))
+    const final = await readFile(f, 'utf8')
+    assert.ok(payloads.includes(final), 'the target must hold exactly one writer payload')
+    assert.deepEqual(fs.readdirSync(dir).filter((n) => n.endsWith('.tmp')), [], 'no tmp residue')
+  } finally { await rm(dir, { recursive: true, force: true }) }
+})
+
 test('paths: PKG_ROOT is the package root (src/) and dshHome honors DSH_HOME', () => {
   // src/lib/paths.js -> its parent is src/ (this package's npm root: the only
   // layout where index.js, package.json and the layer folders sit together);

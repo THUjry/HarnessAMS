@@ -22,7 +22,7 @@
 // atomic, idempotent, and small.
 import fsp from 'node:fs/promises'
 import path from 'node:path'
-import { atomicWrite } from '../lib/io.js'
+import { atomicWrite, withFileLock } from '../lib/io.js'
 import { dshHome } from '../lib/paths.js'
 
 const DEFAULT_FRESH_MIN = 30
@@ -118,24 +118,28 @@ export async function updateNodePins(nodeKey, { host, remote_python, remote_spec
   if (!nodeKey || typeof nodeKey !== 'string') return { error: 'node key required' }
   const python = remote_python ?? null
   const spectre = remote_spectre_cmd ?? null
-  const store = await readGlobalStore()
-  if (!python && !spectre) {
-    if (store.nodes[nodeKey]) {
-      delete store.nodes[nodeKey]
-      await writeStore(store)
+  // read-modify-write under a per-file lock: the atomic write alone still let
+  // two concurrent updaters overwrite each other's node entry
+  return withFileLock(storePath(), async () => {
+    const store = await readGlobalStore()
+    if (!python && !spectre) {
+      if (store.nodes[nodeKey]) {
+        delete store.nodes[nodeKey]
+        await writeStore(store)
+      }
+      return { ok: true, removed: true }
     }
-    return { ok: true, removed: true }
-  }
-  const prev = store.nodes[nodeKey]
-  store.nodes[nodeKey] = {
-    host: typeof host === 'string' && host.trim() ? host.slice(0, 200) : prev?.host ?? null,
-    remote_python: python,
-    remote_spectre_cmd: spectre,
-    remote_python_numpy: numpyState(remote_python_numpy) ?? prev?.remote_python_numpy ?? null,
-    updatedAt: new Date().toISOString(),
-  }
-  await writeStore(store)
-  return { ok: true }
+    const prev = store.nodes[nodeKey]
+    store.nodes[nodeKey] = {
+      host: typeof host === 'string' && host.trim() ? host.slice(0, 200) : prev?.host ?? null,
+      remote_python: python,
+      remote_spectre_cmd: spectre,
+      remote_python_numpy: numpyState(remote_python_numpy) ?? prev?.remote_python_numpy ?? null,
+      updatedAt: new Date().toISOString(),
+    }
+    await writeStore(store)
+    return { ok: true }
+  })
 }
 
 // This host's remembered python facts (the local_python_* prefill source —
@@ -155,10 +159,12 @@ export async function updateLocalFacts({ local_python_version, local_python_path
     local_python_numpy: numpyState(local_python_numpy),
     updatedAt: new Date().toISOString(),
   }
-  const store = await readGlobalStore()
-  store.local = facts.local_python_version || facts.local_python_path || facts.local_python_numpy ? facts : null
-  await writeStore(store)
-  return { ok: true }
+  return withFileLock(storePath(), async () => {
+    const store = await readGlobalStore()
+    store.local = facts.local_python_version || facts.local_python_path || facts.local_python_numpy ? facts : null
+    await writeStore(store)
+    return { ok: true }
+  })
 }
 
 export async function getFreshMin() {
@@ -170,8 +176,10 @@ export async function setFreshMin(minutes) {
   if (!Number.isFinite(m) || m < 1 || m > 1440) {
     return { error: 'selfcheck_fresh_min must be a number of minutes within 1..1440' }
   }
-  const store = await readGlobalStore()
-  store.display.selfcheck_fresh_min = Math.round(m)
-  await writeStore(store)
-  return { ok: true, value: store.display.selfcheck_fresh_min }
+  return withFileLock(storePath(), async () => {
+    const store = await readGlobalStore()
+    store.display.selfcheck_fresh_min = Math.round(m)
+    await writeStore(store)
+    return { ok: true, value: store.display.selfcheck_fresh_min }
+  })
 }
