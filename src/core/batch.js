@@ -248,6 +248,11 @@ export function buildSshCommand({ remoteDir, python, workerPath, workerArgs, ove
     'exec 9>.hams_ssh.lock; flock 9;',
     inLock,
     shq(python), shq(workerPath), ...args.map(shq), `&& ${done}`,
+    // A dead worker (bad interpreter path, import failure, a cd that went
+    // wrong) otherwise leaves no errlog and no meta, so the poll could never
+    // reach a terminal state. The failure line rides the existing __ERR__
+    // channel, which the terminal verdict reads.
+    '|| printf \'worker exited non-zero (ssh scheduler)\\n\' >> errlog.txt',
   ].join(' ')
   return [
     'cd', shq(remoteDir), '|| exit 9;',
@@ -321,14 +326,29 @@ export function parsePollOutput(text, { total } = {}) {
   const jobState = classifyBjobsState(bjob)
   const progressTotal = Number(progress?.total_points) || Number(total) || 0
   const completed = meta
+  // Terminal verdict order (2026-12-03 review):
+  //  - failure first: `completed` is only the point_meta.json count, and every
+  //    failed/partial point writes one, so a fully failed sweep used to report
+  //    `completed`;
+  //  - `partial` before `running`: any landed point used to satisfy the
+  //    running arm, so partial was reachable only with zero points on disk;
+  //  - errlog counts as failure only while the run is unfinished (an
+  //    overwrite replay reuses the run dir and a stale errlog must not
+  //    override a green progress file);
+  //  - an empty bjobs block ("No job found" / the job was cleaned out of the
+  //    queue) counts as finished once the run left any trace (a point or a
+  //    progress file) — otherwise it stays unknown so a mistyped job id never
+  //    reads as done.
+  const finished = progress?.status === 'completed' || (progressTotal > 0 && completed >= progressTotal)
+  const failure = progress?.status === 'failed' || jobState === 'failed' || (!!errlog && !finished)
+  const queueGone = jobState === '' && (completed > 0 || progress !== null)
+  const queueDone = jobState === 'done' || queueGone
   let state = 'unknown'
-  if (progressTotal && completed >= progressTotal) state = 'completed'
-  else if (progress?.status === 'completed') state = 'completed'
-  else if (progress?.status === 'failed' || jobState === 'failed') state = 'failed'
+  if (failure) state = 'failed'
+  else if (finished) state = 'completed'
   else if (jobState === 'queued') state = 'queued'
+  else if (queueDone && progressTotal && completed < progressTotal) state = 'partial'
   else if (jobState === 'running' || (completed > 0 && progressTotal && completed < progressTotal)) state = 'running'
-  else if (jobState === 'done' && progressTotal && completed < progressTotal) state = 'partial'
-  else if (errlog) state = 'failed'
   return {
     state,
     job_state: jobState || 'unknown',

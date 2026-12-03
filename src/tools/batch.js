@@ -380,7 +380,9 @@ function planRemoteSubmit(args, runDir, projectPath, target, settings, remotePyt
     remoteWorker = workerRaw.replace(/\\/g, '/')
   } else {
     workerRel = sanitizeRel(workerRaw)
-    const localWorker = path.join(submitScriptsRoot(args.sim_scripts_dir, runDir), ...workerRel.split('/'))
+    // Project-anchored like the upload root below: resolving a relative
+    // workspace.sim_scripts_dir against runDir went looking in the run tree.
+    const localWorker = path.join(submitScriptsRoot(args.sim_scripts_dir, projectPath), ...workerRel.split('/'))
     if (!fs.existsSync(localWorker)) {
       throw new Error(`worker script not found under the project sim_scripts_dir: ${workerRel} `
         + '(fix the worker scripts root in the project settings table — the Overview settings UI or the '

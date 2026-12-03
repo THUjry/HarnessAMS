@@ -78,13 +78,13 @@ const HOSTS = [
   { alias: 'lab9', host: '192.0.2.99', port: 22, user: 'op', auth: 'key', keyReady: true, proxyJump: [] },
 ]
 
-function pollValue({ meta = 2, total = 2, status = 'completed', bjobs = '777 RUN' } = {}) {
-  const prog = JSON.stringify({
+function pollValue({ meta = 2, total = 2, status = 'completed', bjobs = '777 RUN', errlog = '' } = {}) {
+  const prog = status === null ? '' : JSON.stringify({
     status, total_points: total, completed: meta, succeeded: meta, failed: 0,
     simulator: 'spectre', compute_node: 'node3',
   })
   const stdout = `__BJOB__\n${bjobs}\n__META__\n${meta}\n__DIRS__\n${meta}\n`
-    + `__PROG__\n${prog}\n__ERR__\n`
+    + `__PROG__\n${prog}\n__ERR__\n${errlog}`
   return { success: true, exitCode: 0, timedOut: false, stdout, stderr: '', durationMs: 3 }
 }
 
@@ -656,6 +656,30 @@ test('poll output parsing: job states and shell splices', () => {
   assert.equal(empty.state, 'completed')
   const running = parsePollOutput(pollValue({ meta: 1, total: 2, status: 'running' }).stdout, { total: 2 })
   assert.equal(running.state, 'running')
+
+  // failure first: every failed point still writes a point_meta.json, so the
+  // meta count alone used to report a fully failed sweep as completed
+  const allFailed = parsePollOutput(
+    pollValue({ meta: 3, total: 3, status: 'failed', bjobs: '777 EXIT' }).stdout, { total: 3 })
+  assert.equal(allFailed.state, 'failed', JSON.stringify(allFailed))
+  assert.equal(allFailed.failed, 0) // the parser keeps the worker's own counts
+  // partial is terminal even after points landed (it used to lose to `running`)
+  const partial = parsePollOutput(
+    pollValue({ meta: 2, total: 3, status: 'running', bjobs: '777 DONE' }).stdout, { total: 3 })
+  assert.equal(partial.state, 'partial', JSON.stringify(partial))
+  // a queue that forgot the job id counts as finished only when the run left
+  // a trace — a mistyped id with nothing on disk stays unknown
+  const goneTrace = parsePollOutput(
+    pollValue({ meta: 2, total: 3, status: 'running', bjobs: 'No job found' }).stdout, { total: 3 })
+  assert.equal(goneTrace.state, 'partial', JSON.stringify(goneTrace))
+  const goneBare = parsePollOutput(
+    '__BJOB__\nNo job found\n__META__\n0\n__DIRS__\n0\n__PROG__\n__ERR__\n', { total: 3 })
+  assert.equal(goneBare.state, 'unknown', JSON.stringify(goneBare))
+  // a stale errlog from an overwrite replay must not override a green progress
+  const staleErr = parsePollOutput(
+    pollValue({ meta: 2, total: 2, status: 'completed', errlog: '[old] worker exited non-zero' }).stdout,
+    { total: 2 })
+  assert.equal(staleErr.state, 'completed', JSON.stringify(staleErr))
   // A progress file written WITHOUT a trailing newline
   // makes the shell splice `cat sweep_progress.json` straight into `echo __ERR__`
   // (`}__ERR__`). The section split must tolerate the missing boundary newline
@@ -700,6 +724,9 @@ test('submit/ssh commands carry the replay idempotency guards (and bsub -m)', ()
   assert.ok((ssh.match(/\.hams_ssh_done/g) ?? []).length >= 3, 'done marker checked twice + touched')
   assert.ok(ssh.includes('flock 9'), 'ssh also serializes replays behind a live run')
   assert.ok(ssh.includes('&& touch .hams_ssh_done'), 'marker written only on worker success')
+  // a dead worker writes an errlog line: without it the poll has no terminal
+  // signal for an ssh launch that never produced a point
+  assert.match(ssh, />> errlog\.txt/, 'the ssh launch records a non-zero exit in errlog.txt')
   assert.ok(!submit.includes('rm -f .hams_submitted'), 'plain submit never clears markers')
 
   // overwrite=true: a finished batch re-runs — stale markers are
