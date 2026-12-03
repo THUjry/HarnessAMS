@@ -183,6 +183,7 @@ window.__ModuleLoader__.load({
         'dash.openSys': '打开',
         'dash.openSysTitle': '在系统默认浏览器中打开报告（本地文件，可离线渲染）',
         'dash.openFailed': '打开失败：{err}',
+        'dash.persistFailed': '报告列表未能保存，已按服务端最新状态刷新',
         'dash.empty': '尚未添加报告 — 浏览本地磁盘加入已有的 HTML 报告。',
         'dash.addFirst': '+ 添加报告',
         'dash.currentDir': '当前目录',
@@ -222,6 +223,7 @@ window.__ModuleLoader__.load({
         'check.unconfirmedHint': '本会话未确认参数表——预检按缺省表把关；确认后本会话即刻生效',
         'check.loadFailed': '读取检查参数失败：{msg}',
         'check.saveFailed': '保存失败：{msg}',
+        'check.persistFailed': '会话配置未能写入（已回读服务端状态）',
         'check.badPair': '“{p}”须为正数且下限 < 上限',
         'check.badMultPair': '“{p}”须为正整数且下限 < 上限',
         'check.badNfWarn': '“{p}”须为正整数',
@@ -481,6 +483,7 @@ window.__ModuleLoader__.load({
         'dash.openSys': 'Open',
         'dash.openSysTitle': 'Open the report with the system default browser (local file, renders offline)',
         'dash.openFailed': 'Open failed: {err}',
+        'dash.persistFailed': 'the report list could not be saved — reloaded from the server',
         'dash.empty': 'No report added yet — browse the local disk to add an existing HTML report.',
         'dash.addFirst': '+ Add report',
         'dash.currentDir': 'Current directory',
@@ -520,6 +523,7 @@ window.__ModuleLoader__.load({
         'check.unconfirmedHint': 'This session has not confirmed its table — the pre-check runs on the defaults; confirming takes effect for this session immediately',
         'check.loadFailed': 'Failed to load check parameters: {msg}',
         'check.saveFailed': 'Failed to save: {msg}',
+        'check.persistFailed': 'the session config write failed (server state reloaded)',
         'check.badMultPair': '"{p}" must be two positive integers, min < max',
         'check.badNfWarn': '"{p}" must be a positive integer',
         'check.badPair': '"{p}" must be positive numbers with min < max',
@@ -713,10 +717,21 @@ window.__ModuleLoader__.load({
 
     // ---------- shared helpers ----------
 
-    async function fetchJson(url, opts) {
-      const r = await fetch(url, opts)
-      const body = await r.json().catch(() => ({}))
+    // A non-JSON 200 used to be swallowed into {} — the caller then read
+    // undefined fields as if the request had succeeded (a login page served
+    // with 200 left the self-check stuck "running" with no run id). Both the
+    // status and the parse now fail loudly, and every call has a deadline.
+    async function fetchJson(url, opts = {}) {
+      const { timeoutMs = 30_000, ...init } = opts
+      if (!init.signal && typeof AbortSignal !== 'undefined' && AbortSignal.timeout) {
+        init.signal = AbortSignal.timeout(timeoutMs)
+      }
+      const r = await fetch(url, init)
+      const text = await r.text().catch(() => '')
+      let body = null
+      try { body = text ? JSON.parse(text) : {} } catch { body = null }
       if (!r.ok) throw new Error(body?.error ?? url + ' -> ' + r.status)
+      if (body === null) throw new Error(url + ' -> unparseable response (' + r.status + ')')
       return body
     }
 
@@ -727,6 +742,9 @@ window.__ModuleLoader__.load({
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
+      // the self-check start does its setup (reconcile, staging, probes)
+      // before it returns the run id — this is the one long request
+      timeoutMs: 120_000,
     })
 
     class Boundary extends React.Component {
@@ -1582,7 +1600,7 @@ window.__ModuleLoader__.load({
           assets?.plotly?.available
             ? h('span', { className: 'hams-badge hams-badge-good' }, tr('assets.plotlyOk', { size: fmtBytes(assets.plotly.bytes) }))
             : h('span', { className: 'hams-badge hams-badge-bad' }, tr('assets.plotlyMissing')),
-          h('a', { className: 'hams-link hams-dim', href: '/harnessams/assets/THIRD_PARTY_NOTICES.md', target: '_blank' }, tr('assets.notices')),
+          h('a', { className: 'hams-link hams-dim', href: '/harnessams/assets/THIRD_PARTY_NOTICES.md', target: '_blank', rel: 'noopener noreferrer' }, tr('assets.notices')),
         ),
         assets?.packages?.length > 0 && h('table', { className: 'hams-table' },
           h('thead', null, h('tr', null,
@@ -2404,6 +2422,11 @@ window.__ModuleLoader__.load({
         const settingsArg = pendingSettings()
         try {
           const r = await callToolRoute({ sessionId, action: 'run', lang: effectiveLang(), settings: settingsArg })
+          // no run id = the server refused quietly (or answered a login page):
+          // entering "running" without an id polls nothing forever
+          if (!r || typeof r.run_id !== 'string' || !r.run_id) {
+            throw new Error(String(r?.error ?? 'the self-check did not return a run id'))
+          }
           commitOk(r)
           refetchSettings()
           setCheckAllRunId(r.run_id)
@@ -3335,6 +3358,17 @@ window.__ModuleLoader__.load({
           return saved
         } catch (e) {
           setError(String(e.message ?? e))
+          // Failure = align with the server: re-read the store instead of
+          // keeping the optimistic entry. Rolling back to the closure snapshot
+          // would be worse — it predates any report gen_sweep_report injected
+          // while this PUT was in flight (the very bug the single write channel
+          // fixed on 2026-11-26).
+          try {
+            const fresh = await fetchJson(API + '/session-config?sessionId=' + encodeURIComponent(sessionId))
+            const cur = cloneSessionConfig(fresh?.sessions?.[sessionId])
+            setConfig(cur)
+            sessionConfigState.set(sessionId, cur)
+          } catch { /* the server is unreachable: keep what is on screen */ }
           return null
         } finally {
           persistingRef.current = false
@@ -3521,20 +3555,25 @@ window.__ModuleLoader__.load({
         }
       }, [current?.id, sessionId])
 
+      // null = the write failed and persistConfig already re-aligned the state
+      // with the server: say so instead of leaving a ghost entry on screen
+      const persistReportChange = (mutator) => {
+        void updateConfig(mutator).then((saved) => { if (!saved) setError(tr('dash.persistFailed')) })
+      }
       const addReport = (absPath, name) => {
         // same-path dedupe (the server merges by resolved path on its next
         // write; adding twice would leave the client id dangling and the
         // selection would snap back to the newest report)
         const dup = (config?.reports ?? []).find((r) => r && r.path === absPath)
         if (dup) {
-          updateConfig((c) => ({ ...c, dashboard_selected: dup.id }))
+          persistReportChange((c) => ({ ...c, dashboard_selected: dup.id }))
           return
         }
         // Client-generated id (same shape the server assigns) so adding +
         // selecting the new report is one persist round-trip.
         const id = 'r-' + Math.random().toString(36).slice(2, 10)
         const base = absPath.split(/[\\/]/).pop() || absPath
-        updateConfig((c) => ({
+        persistReportChange((c) => ({
           ...c,
           reports: [...(c.reports ?? []), { id, name: name || base, path: absPath }],
           dashboard_selected: id,
@@ -3570,7 +3609,7 @@ window.__ModuleLoader__.load({
           setDialogCwd(null); setDialogOpen(true) // silent fallback
         }).finally(() => { addBusy.current = false })
       }
-      const removeCurrent = () => updateConfig((c) => {
+      const removeCurrent = () => persistReportChange((c) => {
         const rest = (c.reports ?? []).filter((r) => r.id !== selectedId)
         const newest = [...rest].sort((a, b) =>
           (Date.parse(b.added_at ?? '') || 0) - (Date.parse(a.added_at ?? '') || 0))[0]
@@ -3806,7 +3845,13 @@ window.__ModuleLoader__.load({
         setSaving(true)
         try {
           const saved = await updateConfig((c) => ({ ...c, check_params: next }))
-          const confirmed = saved?.check_params ?? next
+          // null = the PUT failed (persistConfig already re-aligned the state
+          // with the server): do NOT pretend the values were accepted
+          if (!saved) {
+            setSaveError(tr('check.saveFailed', { msg: tr('check.persistFailed') }))
+            return
+          }
+          const confirmed = saved.check_params ?? next
           setHasOwn(true)
           setParams(confirmed)
           setDraft(toDraft(confirmed))
@@ -4077,7 +4122,7 @@ window.__ModuleLoader__.load({
       // new session is created under the CURRENT workspace).
       const knownLayoutKeys = new Set()
       try { for (const k of Object.keys(localStorage)) if (k.startsWith('dsh.sidebar-right.v1.')) knownLayoutKeys.add(k) } catch { /* private mode */ }
-      setInterval(() => {
+      const layoutPoll = setInterval(() => {
         let keys
         try { keys = Object.keys(localStorage).filter((k) => k.startsWith('dsh.sidebar-right.v1.')) } catch { return }
         for (const k of keys) {
@@ -4102,6 +4147,11 @@ window.__ModuleLoader__.load({
           check()
         }
       }, 1000)
+      // the poll dies with the plugin's effect chain (a reload used to stack
+      // another 1 s interval on top of the live one)
+      if (typeof ctx?.effect === 'function') {
+        ctx.effect(() => () => clearInterval(layoutPoll), 'dsh-harnessams.layout-poll')
+      }
       // Session tool cards: keyed by wire tool name, exact match (a typo never
       // renders), so all three names must be listed verbatim — guarded by the
       // entry test against the registered tool-name set.
