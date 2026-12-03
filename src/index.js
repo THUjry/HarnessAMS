@@ -9,14 +9,20 @@
 //            the same tool a conversational agent calls in-chat (its `settings`
 //            argument is the single config write face, workspace_config.json).
 //            The remote working-directory browser (GET /api/remote-browse) and
-//            the dashboard report viewer (/dash/<sessionId>/…) are separate
-//            read surfaces; the browser's one write — creating a validated
+//            the dashboard report viewer (its own listener on a separate
+//            origin, server/dashorigin.js; GET /api/dash-base hands out the
+//            base URL) are separate read surfaces; the browser's one write — creating a validated
 //            ASCII subdirectory (POST /api/remote-browse/mkdir) — rides the
 //            same dsh-ssh exec funnel as the self-check's remote probes.
-// Routes are not token-gated by the DSH web server (verified): only local
-// management reads/writes live here — no credentials, no remote-execution passthrough.
-// The Dashboard viewer is display-only: it serves session-registered local HTML
-// reports read-only (bounded by each report's own directory) and a one-level
+// On the web composition every route sits behind the DSH web server's cookie
+// authentication (the client is same-origin); the write routes add their own
+// same-origin fence (sameOriginError) for compositions without it. Only local
+// management reads/writes live here — no credentials, no remote-execution
+// passthrough.
+// The Dashboard viewer is display-only: session-registered local HTML
+// reports are served read-only (bounded by each report's own directory) by
+// the plugin's own listener on a separate origin (server/dashorigin.js — GET
+// /api/dash-base hands its origin + token to the client), plus a one-level
 // listing for the add-report picker (/api/browse — the dialog's FALLBACK path;
 // its primary local access is the plugin's own native FILE chooser at POST
 // /api/pick-file, 2026-11-26: system file dialog first, any failure silently
@@ -61,7 +67,8 @@ import { readCheckParams } from './core/checkparams.js'
 import { registerSafetyGate } from './core/safetyrules.js'
 import { remoteBrowse, remoteMkdir } from './server/remotebrowse.js'
 import { serveAsset, assetsStatus } from './server/assets.js'
-import { mimeFor, resolveReportFile } from './server/dashboard.js'
+import { resolveReportFile } from './server/dashboard.js'
+import { createDashOrigin } from './server/dashorigin.js'
 import { resolveOpenableFile, openWithDefaultApp } from './channel/openlocal.js'
 import { pickDirectory, pickFile, browseDir } from './channel/picker.js'
 import { seedProjectPlotly } from './core/report_render.js'
@@ -121,15 +128,20 @@ export function toolDefinitions(ctx = {}) {
 // config_automation + run_automation + local_exec (the automation trio).
 
 export function apply(ctx) {
+  // The report viewer's own listener (server/dashorigin.js): bound to the web
+  // server's address, started on first use by /api/dash-base, closed with the
+  // plugin. Nothing listens until a dashboard asks for it.
+  const dashOrigin = createDashOrigin({ registry: ctx.workspaceRegistry, host: ctx.webServer?.host })
   ctx.effect(() => {
     ctx.webServer.register({
       kind: 'prefix',
       path: '/harnessams',
-      handler: (req, res) => { void handle(req, res, ctx).catch((e) => { try { res.writeHead(500); res.end(JSON.stringify({ error: String(e) })) } catch { /* already responded */ } }) },
+      handler: (req, res) => { void handle(req, res, ctx, dashOrigin).catch((e) => { try { res.writeHead(500); res.end(JSON.stringify({ error: String(e) })) } catch { /* already responded */ } }) },
     }, 'harnessams routes')
     if (ctx.logger?.info) ctx.logger.info('[harnessams] routes mounted at /harnessams')
     else console.log('[harnessams] routes mounted at /harnessams')
   }, 'harnessams webserver routes')
+  ctx.effect(() => () => dashOrigin.close(), 'harnessams report viewer listener')
   ctx.effect(() => {
     const names = registerTools(ctx, toolDefinitions(ctx))
     if (ctx.logger?.info) ctx.logger.info('[harnessams] registered %d tools', names.size)
@@ -196,13 +208,13 @@ async function readBodyJson(req, limit = 1 << 20) {
   return JSON.parse(Buffer.concat(chunks).toString('utf8'))
 }
 
-// Shared same-origin fence for the untokened write routes. They carry no host
-// token by design, so reject Fetch-Metadata that says the request came from
-// another site (a cross-site no-cors text/plain POST can still carry a JSON
-// body; sec-fetch-site sees through it) and any Origin that is not this host —
-// including the literal "null" an opaque origin sends (sandboxed iframe,
-// file:, data:). Non-browser clients (curl, tests) send neither header and
-// pass. Returns the rejection message or null.
+// Shared same-origin fence for the write routes, on top of the web server's
+// cookie authentication: reject Fetch-Metadata that says the request came
+// from another site (a cross-site no-cors text/plain POST can still carry a
+// JSON body; sec-fetch-site sees through it) and any Origin that is not this
+// host — including the literal "null" an opaque origin sends (sandboxed
+// iframe, file:, data:). Non-browser clients (curl, tests) send neither
+// header and pass. Returns the rejection message or null.
 function sameOriginError(req) {
   const sfs = req.headers['sec-fetch-site']
   if (typeof sfs === 'string' && sfs !== 'same-origin' && sfs !== 'none') return 'cross-site requests are not accepted'
@@ -228,7 +240,7 @@ function remoteErrorStatus(msg) {
   return 502
 }
 
-async function handle(req, res, ctx) {
+async function handle(req, res, ctx, dashOrigin = null) {
   const url = new URL(req.url ?? '/', 'http://127.0.0.1')
   const route = url.pathname.replace(/^\/harnessams/, '') || '/'
   const json = (code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8' }); res.end(JSON.stringify(obj)) }
@@ -245,9 +257,9 @@ async function handle(req, res, ctx) {
     // AGENTS.md sync — all project-local file writes; the one remote write is
     // the browser's mkdir, a single validated ASCII directory name through
     // the dsh-ssh exec funnel).
-    // Every write route is untokened, so the same-origin fence runs ONCE here,
-    // before any body is read or any project is resolved (2026-12-03 review:
-    // four routes — session-config, tool, project-init, global-config — each
+    // Every write route passes the same-origin fence ONCE here, before any
+    // body is read or any project is resolved (2026-12-03 review: four
+    // routes — session-config, tool, project-init, global-config — each
     // forgot their own copy).
     const guard = sameOriginError(req)
     if (guard) { json(403, { error: guard }); return }
@@ -824,31 +836,31 @@ async function handle(req, res, ctx) {
     json(200, { ok: true, ...payload })
     return
   }
+  if (route === '/api/dash-base') {
+    // The report iframe's own origin (server/dashorigin.js): { origin, token }
+    // for the client to compose <origin>/<token>/dash/<sessionId>/<reportId>/.
+    // The token opens that listener and nothing else, and it reaches no one
+    // but this same-origin read behind the web server's cookie auth. The
+    // listener starts on first use. An https shell can embed a plain-http
+    // frame only from a loopback bind (a potentially trustworthy origin);
+    // any other https bind is mixed content, so say so instead of leaving a
+    // blank frame.
+    const loopback = /^(localhost|127\.0\.0\.1|::1|\[::1\])$/.test(String(ctx.webServer?.host ?? ''))
+    if (ctx.webServer?.protocol === 'https:' && !loopback) {
+      json(503, { error: 'the report viewer is unavailable on an https host bound to a non-loopback address (the viewer listener speaks plain http)' })
+      return
+    }
+    const base = dashOrigin ? await dashOrigin.start() : { error: 'report viewer listener unavailable' }
+    if (!base || base.error) { json(503, { error: base?.error ?? 'report viewer listener unavailable' }); return }
+    json(200, { ok: true, origin: base.origin, token: base.token })
+    return
+  }
   if (route.startsWith('/dash/')) {
-    // Session-attached dashboard reports: /dash/<sessionId>/<reportId>/<rel…> (empty
-    // rel = the report document itself). rel resolves against the report's own
-    // directory so the document's relative references (data/*.js, images) keep
-    // working; the ids are opaque lookups into the session stores, not paths.
-    const segs = route.slice('/dash/'.length).split('/').map((s) => {
-      try { return decodeURIComponent(s) } catch { return null }
-    })
-    if (segs.length < 2 || segs.slice(0, 2).some((s) => !s)) { json(400, { error: 'bad dashboard route (expected /dash/<sessionId>/<reportId>/<rel…>)' }); return }
-    const [sessionId, reportId] = segs
-    const rel = segs.slice(2).join('/')
-    const hit = await resolveReportFile(ctx.workspaceRegistry, sessionId, reportId, rel)
-    if (hit.error) { json(hit.code ?? 404, { error: hit.error }); return }
-    // read first, then size the response from the buffer: a stat-then-read race
-    // against an in-place rewrite would send a wrong Content-Length
-    const buf = await fsp.readFile(hit.abs).catch(() => null)
-    if (!buf) { json(404, { error: 'not found' }); return }
-    const headers = { 'Content-Type': mimeFor(hit.abs), 'Content-Length': buf.length }
-    // A registered report is arbitrary HTML running on the DSH origin. The
-    // sandbox directive drops the document to an opaque origin, so its scripts
-    // cannot reach the plugin's write routes (2026-12-03 review; verified
-    // usable by the parallel CSP experiment — plotly and data/*.js still load).
-    if (/\.html?$/i.test(hit.abs)) headers['Content-Security-Policy'] = 'sandbox allow-scripts'
-    res.writeHead(200, headers)
-    res.end(buf)
+    // Retired on this origin: a sandboxed report document cannot load one
+    // byte from the DSH origin (every request it makes is cross-site to the
+    // web server's fence). The viewer lives on the plugin's own listener —
+    // GET /api/dash-base — and the client composes that URL.
+    json(404, { error: 'report documents are served from the plugin\'s own viewer origin (GET /api/dash-base for its origin and token)' })
     return
   }
   json(404, { error: `unknown route: ${route} (the console lives in the DSH client UI — see the "HarnessAMS" sidebar entry; the self-check/config funnel is POST /api/tool)` })

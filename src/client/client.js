@@ -183,6 +183,7 @@ window.__ModuleLoader__.load({
         'dash.openSys': '打开',
         'dash.openSysTitle': '在系统默认浏览器中打开报告（本地文件，可离线渲染）',
         'dash.openFailed': '打开失败：{err}',
+        'dash.viewerUnavailable': '报告视图源不可用：{err}',
         'dash.persistFailed': '报告列表未能保存，已按服务端最新状态刷新',
         'dash.empty': '尚未添加报告 — 浏览本地磁盘加入已有的 HTML 报告。',
         'dash.addFirst': '+ 添加报告',
@@ -483,6 +484,7 @@ window.__ModuleLoader__.load({
         'dash.openSys': 'Open',
         'dash.openSysTitle': 'Open the report with the system default browser (local file, renders offline)',
         'dash.openFailed': 'Open failed: {err}',
+        'dash.viewerUnavailable': 'Report viewer unavailable: {err}',
         'dash.persistFailed': 'the report list could not be saved — reloaded from the server',
         'dash.empty': 'No report added yet — browse the local disk to add an existing HTML report.',
         'dash.addFirst': '+ Add report',
@@ -3493,18 +3495,20 @@ window.__ModuleLoader__.load({
 
     // Dashboard sub-view: the task's registered local HTML reports. The report
     // list + current selection live in the task store (reports[] /
-    // dashboard_selected); files are served read-only from
-    // /harnessams/dash/<taskId>/<reportId>/… with the report's own directory as
+    // dashboard_selected); files are served read-only from the plugin's own
+    // viewer origin (/<token>/dash/<sessionId>/<reportId>/…, server/dashorigin.js)
+    // with the report's own directory as
     // root, so the document's relative references (data/*.js, images) keep
     // working inside the iframe. Refresh remounts the iframe via the key/nonce
-    // (a plain location.reload is unreliable across same-origin documents).
+    // (a plain location.reload is unreliable across origins).
     // Auto-refresh: the sub-view polls the store (parent
     // effect) and this component polls the current report's /api/report-stat —
     // a regenerated document (mtime/size change) reloads through the nonce,
     // so an externally re-run gen_sweep_report shows up without a manual ↻.
     // Hybrid viewing (2026-11-26 ruling): the embedded iframe is back — the
-    // report HEAD's same-origin route step (/harnessams/assets/plotly.min.js)
-    // renders offline inside it, closing the gap that had retired it — and the
+    // report HEAD's route step (/harnessams/assets/plotly.min.js, served by
+    // the viewer's own origin too) renders offline inside it, closing the gap
+    // that had retired it — and the
     // ↗ button keeps opening the report with the OS default application as a
     // local file (full-screen file:// viewing; that server path also seeds the
     // project plotly copy and declares plotly_url in workspace_config.json).
@@ -3554,6 +3558,24 @@ window.__ModuleLoader__.load({
           document.removeEventListener('visibilitychange', onVisible)
         }
       }, [current?.id, sessionId])
+
+      // The report iframe's own origin: GET /api/dash-base answers the
+      // plugin's separate-origin listener ({ origin, token }). A sandboxed
+      // report document cannot load one byte from the DSH origin — the web
+      // server's request-source fence rejects every request it makes — so it
+      // is served from a port of its own. Fetched once per mount and again on
+      // every refresh (the refresh button is the retry after a failed fetch:
+      // the listener starts on first use); dashBase stays put meanwhile, so a
+      // healthy frame never flickers.
+      const [dashBase, setDashBase] = useState(null)
+      const [dashErr, setDashErr] = useState(null)
+      useEffect(() => {
+        let alive = true
+        fetchJson(API + '/dash-base')
+          .then((r) => { if (!alive) return; setDashErr(null); setDashBase(r.origin + '/' + r.token) })
+          .catch((e) => { if (alive) setDashErr(String(e.message ?? e)) })
+        return () => { alive = false }
+      }, [nonce])
 
       // null = the write failed and persistConfig already re-aligned the state
       // with the server: say so instead of leaving a ghost entry on screen
@@ -3615,7 +3637,11 @@ window.__ModuleLoader__.load({
           (Date.parse(b.added_at ?? '') || 0) - (Date.parse(a.added_at ?? '') || 0))[0]
         return { ...c, reports: rest, dashboard_selected: newest?.id ?? null }
       })
-      const dashUrl = current ? '/harnessams/dash/' + encodeURIComponent(sessionId) + '/' + encodeURIComponent(current.id) + '/' : null
+      // <origin>/<token>/dash/<sessionId>/<reportId>/ — the token leads the
+      // path on the viewer's own origin (null until /api/dash-base answered)
+      const dashUrl = current && dashBase
+        ? dashBase + '/dash/' + encodeURIComponent(sessionId) + '/' + encodeURIComponent(current.id) + '/'
+        : null
       // System-browser open: the report file is launched with the OS default
       // application (fenced server-side: viewable types, existing file,
       // quoting-safe characters); failures surface inline, never thrown.
@@ -3646,11 +3672,12 @@ window.__ModuleLoader__.load({
           h('button', { className: 'hams-btn hams-btn-sm', title: tr('dash.remove'), disabled: !current, onClick: removeCurrent }, '× ' + tr('dash.removeShort')),
           h('button', { className: 'hams-btn hams-btn-sm', title: tr('dash.openSysTitle'), disabled: !current, onClick: openInSystemBrowser }, '↗ ' + tr('dash.openSys'))),
         openErr && h('div', { className: 'hams-err' }, txt(tr('dash.openFailed', { err: openErr }))),
+        dashErr && h('div', { className: 'hams-err' }, txt(tr('dash.viewerUnavailable', { err: dashErr }))),
         current && h('iframe', {
           key: current.id + ':' + nonce,
           className: 'hams-dashframe',
           title: current.name,
-          src: dashUrl + '?_r=' + nonce,
+          src: dashUrl ? dashUrl + '?_r=' + nonce : undefined,
         }),
         !current && h('div', { className: 'hams-dash' },
           tr('dash.empty'), ' ',

@@ -29,14 +29,20 @@ export function fakeRes() {
 }
 
 // Register the plugin's prefix route against a partial ctx (workspaceRegistry,
-// tools shell, services via get, ...) and return the route handler.
-export async function registerRoutes(ctx = {}) {
+// tools shell, services via get, ...) and return the route handler. A
+// disposer an effect returns (the report viewer listener's close) is pushed
+// onto `disposers` for the tests that start one to run in their finally —
+// the default harness drops it, which is fine as long as nothing started.
+export async function registerRoutes(ctx = {}, disposers = []) {
   const routes = []
+  const { webServer, ...rest } = ctx
   await apply({
-    effect: (fn) => { fn() },
-    webServer: { register: (r) => routes.push(r) },
+    effect: (fn) => { const d = fn(); if (typeof d === 'function') disposers.push(d) },
+    // a test's own webServer stub (host, protocol, ...) keeps the harness's
+    // route capture unless it brings its own register
+    webServer: { register: (r) => routes.push(r), ...webServer },
     tools: { register: () => {} },
-    ...ctx,
+    ...rest,
   })
   return routes[0].handler
 }

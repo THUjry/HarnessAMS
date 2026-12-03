@@ -1,7 +1,9 @@
 // Unit tests for the Dashboard viewer surface: session-attached report store
 // (project.js reports[]/dashboard_selected inside sessions.json v2), report
 // file resolution + MIME (dashboard.js), the add-report directory browser,
-// the /api/report-stat auto-refresh endpoint, the system-browser open action
+// the /api/report-stat auto-refresh endpoint, the viewer-origin handout
+// (GET /api/dash-base — the report iframe is served by the listener tested
+// in dashorigin.test.mjs), the system-browser open action
 // (openlocal.js + POST /api/open-local; route-level, through the
 // apply()-registered handler), and the picking surface (picker.js: the
 // host-borrowed folder chooser POST /api/pick-directory, our own native FILE
@@ -20,7 +22,7 @@ import { writeSessionConfig, readSessionConfigs } from '../src/core/project.js'
 import { mimeFor, resolveReportFile } from '../src/server/dashboard.js'
 import { resolveOpenableFile, openWithDefaultApp } from '../src/channel/openlocal.js'
 import { pickDirectory, pickFile, browseDir } from '../src/channel/picker.js'
-import { registerRoutes, callGet, fakeRes, clientSrc, settleRoute } from './helpers.mjs'
+import { registerRoutes, callGet, fakeRes, clientSrc, settleRoute, assertDictKeys } from './helpers.mjs'
 
 const SID = 'session-dash1111-2222-3332-4444-555555555555'
 
@@ -125,8 +127,9 @@ test('dashboard: a symlinked sibling cannot serve a file outside the report dir'
   }
 })
 
-test('dashboard: the report document is served under a sandbox CSP', async () => {
-  const ws = await mkdtemp(path.join(tmpdir(), 'hams-dash-csp-'))
+test('dashboard: /api/dash-base hands out the viewer origin; the DSH-origin report URL is retired', async () => {
+  const ws = await mkdtemp(path.join(tmpdir(), 'hams-dash-base-'))
+  const disposers = []
   try {
     const analysis = path.join(ws, 'r', 'Analysis')
     await mkdir(path.join(analysis, 'data'), { recursive: true })
@@ -134,27 +137,61 @@ test('dashboard: the report document is served under a sandbox CSP', async () =>
     await writeFile(htmlPath, '<html></html>')
     await writeFile(path.join(analysis, 'data', 'Round1.js'), 'var ROUND_DATA = {};')
     await writeSessionConfig(ws, SID, { display: 'session', reports: [{ id: 'rep-1', path: htmlPath }], dashboard_selected: 'rep-1' })
-    const handler = await registerRoutes({ workspaceRegistry: { list: () => [{ path: ws }] } })
-    const serve = async (rel) => {
-      const res = {
-        code: 0, headers: null, body: '',
-        writeHead(code, headers) { this.code = code; this.headers = headers },
-        end(b) { this.body = String(b ?? '') },
-      }
-      handler({ method: 'GET', url: `/harnessams/dash/${SID}/rep-1/${rel}`, headers: {} }, res)
-      await settleRoute(res, 'dash')
-      return res
-    }
-    const doc = await serve('')
-    assert.equal(doc.code, 200)
-    assert.match(doc.headers['Content-Security-Policy'], /sandbox allow-scripts/)
-    // a data script is not a document: the header would be meaningless there
-    const data = await serve('data/Round1.js')
-    assert.equal(data.code, 200)
-    assert.equal(data.headers['Content-Security-Policy'], undefined)
+    const handler = await registerRoutes({
+      workspaceRegistry: { list: () => [{ path: ws }] },
+      webServer: { host: '127.0.0.1', protocol: 'http:' },
+    }, disposers)
+
+    const base = await callGet(handler, 'http://127.0.0.1/harnessams/api/dash-base')
+    assert.equal(base.code, 200)
+    assert.equal(base.body.ok, true)
+    assert.match(base.body.origin, /^http:\/\/127\.0\.0\.1:\d+$/)
+    assert.ok(base.body.token.length >= 24)
+    // the listener answers the composed URL exactly as the client builds it:
+    // the document sandboxed to an opaque origin, its data script as a script
+    const docUrl = `${base.body.origin}/${base.body.token}/dash/${SID}/rep-1/`
+    const doc = await fetch(docUrl)
+    assert.equal(doc.status, 200)
+    assert.match(doc.headers.get('content-security-policy'), /sandbox allow-scripts/)
+    await doc.text()
+    const data = await fetch(docUrl + 'data/Round1.js')
+    assert.equal(data.status, 200)
+    assert.equal(data.headers.get('content-security-policy'), null, 'a data script is not a document')
+    await data.text()
+
+    // the same-origin report URL is gone: it could never load a subresource
+    const old = await callGet(handler, `http://127.0.0.1/harnessams/dash/${SID}/rep-1/`)
+    assert.equal(old.code, 404)
+    assert.match(old.body.error, /api\/dash-base/)
   } finally {
+    for (const d of disposers) await d()
     await rm(ws, { recursive: true, force: true })
   }
+})
+
+test('dashboard: an https shell gets the viewer only on a loopback bind', async () => {
+  const disposers = []
+  try {
+    const lan = await registerRoutes({ webServer: { host: '192.0.2.10', protocol: 'https:' } }, disposers)
+    const refused = await callGet(lan, 'http://127.0.0.1/harnessams/api/dash-base')
+    assert.equal(refused.code, 503)
+    assert.match(refused.body.error, /https/)
+    const loop = await registerRoutes({ webServer: { host: '127.0.0.1', protocol: 'https:' } }, disposers)
+    const ok = await callGet(loop, 'http://127.0.0.1/harnessams/api/dash-base')
+    assert.equal(ok.code, 200)
+    assert.match(ok.body.origin, /^http:\/\/127\.0\.0\.1:\d+$/)
+  } finally {
+    for (const d of disposers) await d()
+  }
+})
+
+test('dashboard: the iframe URL is composed from the handed-out viewer origin (static contract)', async () => {
+  const src = await clientSrc()
+  assert.match(src, /fetchJson\(API \+ '\/dash-base'\)/)
+  assert.match(src, /\? dashBase \+ '\/dash\/' \+ encodeURIComponent\(sessionId\) \+ '\/' \+ encodeURIComponent\(current\.id\) \+ '\//)
+  assert.match(src, /src: dashUrl \? dashUrl \+ '\?_r=' \+ nonce : undefined/)
+  assert.ok(!src.includes("'/harnessams/dash/'"), 'no report URL on the DSH origin')
+  assertDictKeys(src, ['dash.viewerUnavailable'])
 })
 
 test('dashboard: /api/report-stat answers the report mtime+size for the auto-refresh poll', async () => {
