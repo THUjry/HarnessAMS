@@ -409,8 +409,14 @@ function buildRoundData(specRound, projectRoot, at) {
 // OUTPUT root (the design folder, D-008): spec.project_dir > the spec file's
 // parent's parent when the spec sits directly in <design>/SimResults/ > error.
 // Purely local — no project-root verification, no walk-up.
-function deriveProjectRoot(specFile, specObj) {
-  if (specObj.project_dir) return path.resolve(String(specObj.project_dir))
+function deriveProjectRoot(specFile, specObj, projectRoot = null) {
+  if (specObj.project_dir) {
+    const raw = String(specObj.project_dir)
+    // a relative project_dir anchors like `$file` does (the session project
+    // root), not at whatever directory the server process happens to run in
+    return path.isAbsolute(raw) ? path.resolve(raw)
+      : (projectRoot ? path.resolve(projectRoot, raw) : path.resolve(raw))
+  }
   const abs = path.resolve(specFile)
   if (path.basename(path.dirname(abs)) === 'SimResults') return path.dirname(path.dirname(abs))
   return null
@@ -464,14 +470,14 @@ export function genReportTools(ctx) {
         // identity (the report still renders, registration is skipped with a
         // reason) instead of throwing at the anchor — the store never gains a
         // child-id entry. The shared callerAnchor also serves register_report.
-        const project = deriveProjectRoot(specFile, spec)
+        const anchor = callerAnchor(ctx, exec, args.project)
+        if (anchor.anchorError) throw new Error(anchor.anchorError)
+        const { sid, configRoot, subagentUnresolved } = anchor
+        const project = deriveProjectRoot(specFile, spec, configRoot)
         if (!project) {
           throw new Error('cannot determine the output root (the design folder) — set project_dir in the spec, or place the spec '
             + 'directly inside <design>/SimResults/')
         }
-        const anchor = callerAnchor(ctx, exec, args.project)
-        if (anchor.anchorError) throw new Error(anchor.anchorError)
-        const { sid, configRoot, subagentUnresolved } = anchor
         if (!Array.isArray(spec.rounds) || !spec.rounds.length) {
           throw new Error('spec.rounds must be a non-empty array of {id, points, curves?}')
         }
