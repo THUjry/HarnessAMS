@@ -29,7 +29,7 @@ import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
 import { apply, toolDefinitions } from '../src/index.js'
 import { makeTool } from '../src/tool.js'
-import { defaultSettings, readSettings, readConfig, validateSettings, writeSettings, configPath, healFromGlobalMemory, initProjectStorage, declarePlotlyUrl, defaultSimScriptsDir } from '../src/core/settings.js'
+import { defaultSettings, readSettings, readConfig, validateSettings, writeSettings, configPath, healFromGlobalMemory, initProjectStorage, declarePlotlyUrl, defaultSimScriptsDir, chooseScriptsRoot, isUsableScriptsRoot, resolveScriptsSourceInfo } from '../src/core/settings.js'
 import { startSelfcheck, stopSelfcheck, getSelfcheck, buildSelfcheckPrompt, buildSelfcheckAnalyzePrompt, analyzeSelfcheck, GOLDEN_DIR, autoPinToolchain, healProjectScriptsAt, setSelfcheckTimingForTest } from '../src/core/selfcheck.js'
 import { localPythonPresence } from '../src/core/checks.js'
 import { getNodePins, getLocalFacts, readGlobalStore, setFreshMin, updateNodePins, updateLocalFacts } from '../src/core/globalstore.js'
@@ -1164,6 +1164,43 @@ test('project init (package-path-first): init stages nothing and flips nothing; 
     raw = JSON.parse(await fsp.readFile(configPath(ws), 'utf8'))
     assert.equal(raw.workspace.sim_scripts_dir, 'C:/custom/scripts')
   } finally { await fsp.rm(tmp, { recursive: true, force: true }) }
+})
+
+test('worker scripts root: the worker file decides usability; an unusable configured root takes a usable packaged candidate', async () => {
+  const tmp = await tmpDir()
+  const prevScripts = process.env.HARNESSAMS_SIM_SCRIPTS_DIR
+  delete process.env.HARNESSAMS_SIM_SCRIPTS_DIR
+  const plantWorker = (root) => {
+    fs.mkdirSync(path.join(root, 'spectre'), { recursive: true })
+    fs.writeFileSync(path.join(root, 'spectre', 'spectre_sweep_worker.py'), '# worker\n')
+  }
+  try {
+    const configured = path.join(tmp, 'configured')
+    const packagedA = path.join(tmp, 'pkg-a', 'scripts')
+    const packagedB = path.join(tmp, 'pkg-b', 'scripts')
+    fs.mkdirSync(configured, { recursive: true })
+    // a bare directory (the stale-layout leftover shape) is not a scripts root
+    assert.equal(isUsableScriptsRoot(configured), false)
+    assert.deepEqual(chooseScriptsRoot(configured, []), { root: configured, fallback: false })
+    // the first usable packaged candidate stands in for the unusable config
+    plantWorker(packagedA)
+    assert.equal(isUsableScriptsRoot(packagedA), true)
+    assert.deepEqual(chooseScriptsRoot(configured, [packagedA, packagedB]), { root: packagedA, fallback: true })
+    // a usable configured root wins (no fallback), even with a package around
+    plantWorker(configured)
+    assert.deepEqual(chooseScriptsRoot(configured, [packagedA]), { root: configured, fallback: false })
+    // a missing configured root still takes the first usable candidate
+    assert.deepEqual(chooseScriptsRoot(path.join(tmp, 'missing'), [packagedA]), { root: packagedA, fallback: true })
+    // an explicit env root is absolute: no standby root swaps it out
+    process.env.HARNESSAMS_SIM_SCRIPTS_DIR = configured
+    assert.deepEqual(resolveScriptsSourceInfo(tmp), {
+      root: configured, configured, fallback: false, source: 'env',
+    })
+  } finally {
+    if (prevScripts === undefined) delete process.env.HARNESSAMS_SIM_SCRIPTS_DIR
+    else process.env.HARNESSAMS_SIM_SCRIPTS_DIR = prevScripts
+    await fsp.rm(tmp, { recursive: true, force: true })
+  }
 })
 
 test('autoPin: a green run pins the MEASURED toolchain and remembers the node', async () => {

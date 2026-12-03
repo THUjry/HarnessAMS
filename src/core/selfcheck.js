@@ -55,7 +55,7 @@ import { DEFAULT_REMOTE_NODE, DEFAULT_REMOTE_PYTHON, readJob, simScriptsDir } fr
 import { remoteJoin, resolveRemoteDir } from '../lib/remotepath.js'
 import { execFileAsync, atomicWrite } from '../lib/io.js'
 import { PKG_ROOT } from '../lib/paths.js'
-import { healFromGlobalMemory, readSettings, resolveScriptsSource, defaultSimScriptsDir, validateSettings, writeSettings, PIN_KEYS, normalizePin, NUMPY_STATES } from './settings.js'
+import { healFromGlobalMemory, readSettings, configuredScriptsSource, configPath, defaultSimScriptsDir, resolveScriptsSourceInfo, validateSettings, writeSettings, PIN_KEYS, normalizePin, NUMPY_STATES } from './settings.js'
 import { reconcileSettings } from './reconcile.js'
 import { updateNodePins, updateLocalFacts } from './globalstore.js'
 import { localEnvFacts } from './checks.js'
@@ -77,8 +77,9 @@ export function parserScriptPath(anchor) {
   const p = path.join(simScriptsDir(anchor), 'spectre', 'spectre_psf_parse.py')
   if (!fs.existsSync(p)) {
     throw new Error(`spectre_psf_parse.py not found under the project sim_scripts_dir: ${p} `
-      + '(fix the worker scripts root in the project settings table — the Overview settings UI '
-      + 'or the harnessams_selfcheck settings argument)')
+      + `(fix workspace.sim_scripts_dir in ${configPath(path.resolve(anchor))} — hand-edit it, the Overview `
+      + 'settings table and the harnessams_selfcheck settings argument cannot write the workspace section — '
+      + 'or set HARNESSAMS_SIM_SCRIPTS_DIR)')
   }
   return p
 }
@@ -706,6 +707,13 @@ async function orchestrate(run) {
         c1.ok = true
         c1.result = `${required.join(', ')} registered`
       }
+      // A stale configured root stands in the packaged tree at read time; the
+      // run is green, but the step detail says which root it really used.
+      const scriptsInfo = resolveScriptsSourceInfo(run._priv.project.path)
+      if (scriptsInfo.fallback) {
+        c1.detail = `worker scripts root: ${scriptsInfo.configured} is not usable; using the packaged tree `
+          + `${scriptsInfo.root} (fix workspace.sim_scripts_dir in ${configPath(run._priv.project.path)})`
+      }
     } else {
       const c1 = addStep(run, { item: 'Parser script check', settingColumn: 'simulator' })
       c1.ms = 1
@@ -713,6 +721,11 @@ async function orchestrate(run) {
         const p = parserScriptPath(run._priv.project.path)
         c1.ok = true
         c1.result = `spectre_psf_parse.py under sim_scripts_dir (${path.basename(path.dirname(p))}/)`
+        const scriptsInfo = resolveScriptsSourceInfo(run._priv.project.path)
+        if (scriptsInfo.fallback) {
+          c1.detail = `worker scripts root: ${scriptsInfo.configured} is not usable; using the packaged tree `
+            + `${scriptsInfo.root} (fix workspace.sim_scripts_dir in ${configPath(run._priv.project.path)})`
+        }
       } catch (e) {
         toolsOk = false
         c1.ok = false
@@ -1037,7 +1050,9 @@ async function runVerifyStep(run, prerequisiteOk) {
 // packaged default root needs no copy; a custom external root is the user's
 // own. Returns what it did for observability.
 export async function healProjectScriptsAt(projectPath) {
-  const scriptsRoot = resolveScriptsSource(projectPath)
+  // the CONFIGURED root, not the effective one: a stale external path must not
+  // hide a project-local root that still needs its copy
+  const scriptsRoot = configuredScriptsSource(projectPath)
   if (!isProjectLocalScriptsRoot(projectPath, scriptsRoot)) {
     return { healed: false, scriptsRoot }
   }

@@ -23,7 +23,8 @@ import path from 'node:path'
 import { toolDefinitions } from '../src/index.js'
 import { makeTool } from '../src/tool.js'
 import { syncAgentsMd } from '../src/core/agentsmd.js'
-import { buildSshCommand, buildSubmitCommand, nextSimDir, parsePollOutput, pluginAssets, pluginScripts, postSubmitCommand, simScriptsDir } from '../src/core/batch.js'
+import { buildSshCommand, buildSubmitCommand, nextSimDir, parsePollOutput, pluginAssets, pluginScripts, postSubmitCommand, scriptsRootWarning, simScriptsDir } from '../src/core/batch.js'
+import { isUsableScriptsRoot, packagedScriptsCandidates } from '../src/core/settings.js'
 import { setBatchTimingForTest } from '../src/tools/batch.js'
 import { callTool } from '../src/channel/remote.js'
 import { getPollFrame, resetPollFramesForTest } from '../src/core/pollframes.js'
@@ -291,7 +292,12 @@ test('worker scripts root: env override resolves, bad values and pluginScripts l
   assert.equal(simScriptsDir(), SCRIPTS_ROOT)
 
   process.env.HARNESSAMS_SIM_SCRIPTS_DIR = path.join(SCRIPTS_ROOT, 'missing')
-  assert.throws(() => simScriptsDir(), /HARNESSAMS_SIM_SCRIPTS_DIR is not a directory/)
+  assert.throws(() => simScriptsDir(), /HARNESSAMS_SIM_SCRIPTS_DIR is not a usable worker scripts root/)
+  // an existing directory that lost the worker is just as unusable
+  const noWorker = tmp('hams-noworker-')
+  process.env.HARNESSAMS_SIM_SCRIPTS_DIR = noWorker
+  assert.throws(() => simScriptsDir(), /HARNESSAMS_SIM_SCRIPTS_DIR is not a usable worker scripts root/)
+  fs.rmSync(noWorker, { recursive: true, force: true })
   process.env.HARNESSAMS_SIM_SCRIPTS_DIR = SCRIPTS_ROOT
 
   // Upload manifest: relative POSIX layout, __pycache__/.pyc skipped, sorted.
@@ -319,6 +325,38 @@ test('worker scripts root: env override resolves, bad values and pluginScripts l
   assert.deepEqual(assets.map((a) => a.rel), ['numfallback.py'])
   assert.equal(assets[0].local, path.join(base, 'assets', 'numfallback.py'))
 })
+
+const PACKAGED_ROOT = packagedScriptsCandidates().find(isUsableScriptsRoot)
+
+test('worker scripts root: an unusable configured root stands in a usable packaged tree',
+  { skip: PACKAGED_ROOT ? false : 'no packaged scripts tree in this checkout' }, () => {
+    const prev = process.env.HARNESSAMS_SIM_SCRIPTS_DIR
+    delete process.env.HARNESSAMS_SIM_SCRIPTS_DIR
+    const dir = tmp('hams-stale-root-')
+    try {
+      const proj = path.join(dir, 'proj')
+      fs.mkdirSync(path.join(proj, '.harnessams'), { recursive: true })
+      const writeConfig = (root) => fs.writeFileSync(path.join(proj, '.harnessams', 'workspace_config.json'),
+        JSON.stringify({
+          version: 1,
+          workspace: { sim_scripts_dir: root, trash_dir: '.harnessams/trash' },
+          settings: {},
+        }, null, 2), 'utf8')
+      // the stale-layout shape: the configured path does not exist
+      const missing = path.join(dir, 'old-layout', 'scripts')
+      writeConfig(missing)
+      assert.equal(simScriptsDir(proj), path.resolve(PACKAGED_ROOT))
+      assert.match(scriptsRootWarning(proj), /using the packaged scripts tree/)
+      // a leftover directory without the worker is not a scripts root either
+      fs.mkdirSync(missing, { recursive: true })
+      assert.equal(simScriptsDir(proj), path.resolve(PACKAGED_ROOT))
+      assert.match(scriptsRootWarning(proj), /not a usable worker scripts root/)
+    } finally {
+      if (prev === undefined) delete process.env.HARNESSAMS_SIM_SCRIPTS_DIR
+      else process.env.HARNESSAMS_SIM_SCRIPTS_DIR = prev
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
 
 test('batch_submit resolves machine/root from the project settings and uploads the sibling assets bucket', async () => {
   const base = tmp('hams-fb-')

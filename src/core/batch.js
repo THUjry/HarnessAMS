@@ -25,7 +25,7 @@
 // and its shared modules resolve remotely.
 import fs from 'node:fs'
 import path from 'node:path'
-import { resolveScriptsSource } from './settings.js'
+import { configPath, isUsableScriptsRoot, resolveScriptsSourceInfo, SIM_WORKER_REL } from './settings.js'
 import { listPyTree, listAssets } from './scriptStage.js'
 import { shq } from '../channel/remote.js'
 import { normalizeRemoteRoot, sanitizeRel } from '../lib/remotepath.js'
@@ -34,19 +34,57 @@ import { atomicWriteSync } from '../lib/io.js'
 // Worker scripts root (see the header comment). `projectRoot` is the
 // session-resolved project root (D-002: no ancestor walk-up from a run
 // directory — the caller anchored the project through resolveProjectTool).
-// Resolution core is settings.resolveScriptsSource (the single
-// implementation, shared with the lazy healer); this side adds the existence
-// check + guidance — a wrong root would upload a partial tree whose remote
-// imports break, so failing early beats a confusing remote traceback.
+// Resolution core is settings.resolveScriptsSourceInfo (the single
+// implementation, shared with the numfallback probe): a configured root that
+// no longer carries the worker (a config written under an older install
+// layout) resolves to a usable packaged sibling with a warning instead of
+// wedging every submit. This side adds the final validation + guidance — a
+// wrong root would upload a partial tree whose remote imports break, so
+// failing early beats a confusing remote traceback.
+const warnedScriptsFallbacks = new Set()
+
+function warnScriptsFallback(info) {
+  const key = `${info.configured} -> ${info.root}`
+  if (warnedScriptsFallbacks.has(key)) return
+  warnedScriptsFallbacks.add(key)
+  console.warn(`[harnessams] workspace.sim_scripts_dir ${info.configured} is not a usable worker `
+    + `scripts root; using the packaged scripts tree ${info.root}`)
+}
+
 export function simScriptsDir(projectRoot = process.cwd()) {
-  const dir = resolveScriptsSource(projectRoot)
-  if (fs.existsSync(dir) && fs.statSync(dir).isDirectory()) return path.resolve(dir)
+  const info = resolveScriptsSourceInfo(projectRoot)
+  if (isUsableScriptsRoot(info.root)) {
+    if (info.fallback) warnScriptsFallback(info)
+    return path.resolve(info.root)
+  }
   const override = process.env.HARNESSAMS_SIM_SCRIPTS_DIR
-  throw new Error(override
-    ? `HARNESSAMS_SIM_SCRIPTS_DIR is not a directory: ${override}`
-    : `no worker scripts root: ${dir} does not exist — fix the worker scripts root in the `
-      + 'project settings table (the Overview settings UI or the harnessams_selfcheck settings argument) '
-      + 'or set HARNESSAMS_SIM_SCRIPTS_DIR')
+  if (override) {
+    throw new Error(`HARNESSAMS_SIM_SCRIPTS_DIR is not a usable worker scripts root: ${override} `
+      + `(missing ${SIM_WORKER_REL})`)
+  }
+  const why = fs.existsSync(info.configured)
+    ? `is not a worker scripts root (missing ${SIM_WORKER_REL})`
+    : 'does not exist'
+  throw new Error(`no usable worker scripts root: ${info.configured} ${why} — fix `
+    + `workspace.sim_scripts_dir in ${configPath(path.resolve(projectRoot))} (hand-edit it: the Overview `
+    + 'settings table and the harnessams_selfcheck settings argument cannot write the workspace section) '
+    + 'or set HARNESSAMS_SIM_SCRIPTS_DIR')
+}
+
+// The result warning for a submit that had to stand in a packaged root for an
+// unusable configured one. Null when the caller's own override is an existing
+// directory (that root is the submission's, not the project value) or when no
+// fallback happened.
+export function scriptsRootWarning(projectRoot, overrideArg = null) {
+  const given = typeof overrideArg === 'string' ? overrideArg.trim() : ''
+  if (given) {
+    try { if (fs.statSync(path.resolve(given)).isDirectory()) return null } catch { /* not a dir */ }
+  }
+  const info = resolveScriptsSourceInfo(projectRoot)
+  if (!info.fallback) return null
+  return `workspace.sim_scripts_dir ${info.configured} is not a usable worker scripts root; using the `
+    + `packaged scripts tree ${info.root} — fix workspace.sim_scripts_dir in `
+    + `${configPath(path.resolve(projectRoot))} (hand-edit) to make the root explicit`
 }
 
 // Every Python script under the worker scripts root (relative POSIX paths).

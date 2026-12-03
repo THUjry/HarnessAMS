@@ -63,7 +63,7 @@ import { setPollFrame, deletePollFrame } from '../core/pollframes.js'
 import {
   BgSubmitCancelled, clearLiveSubmit, isLiveSubmit, markLiveSubmit, withAliasSlot, withSubmitLock,
 } from '../core/bgsubmit.js'
-import { normalizePin } from '../core/settings.js'
+import { configPath, normalizePin } from '../core/settings.js'
 import { overlaySettingsAt } from '../core/reconcile.js'
 import { anchorToolPath, resolveProjectTool } from '../core/project.js'
 import { effectiveSessionId } from '../subagent.js'
@@ -71,7 +71,7 @@ import {
   DEFAULT_REMOTE_PYTHON, TERMINAL_POLL_STATES, buildSshCommand, buildSubmitCommand,
   classifyBjobsState, collectRunFiles,
   nextSimDir, parseJobId, parsePollOutput, pluginAssets, pluginScripts,
-  pollCommand, postSubmitCommand, readJob,
+  pollCommand, postSubmitCommand, readJob, scriptsRootWarning,
   submitScriptsRoot, templateUploadPlan, writeJob,
 } from '../core/batch.js'
 
@@ -385,8 +385,9 @@ function planRemoteSubmit(args, runDir, projectPath, target, settings, remotePyt
     const localWorker = path.join(submitScriptsRoot(args.sim_scripts_dir, projectPath), ...workerRel.split('/'))
     if (!fs.existsSync(localWorker)) {
       throw new Error(`worker script not found under the project sim_scripts_dir: ${workerRel} `
-        + '(fix the worker scripts root in the project settings table — the Overview settings UI or the '
-        + 'harnessams_selfcheck settings argument — or pass sim_scripts_dir)')
+        + `(fix workspace.sim_scripts_dir in ${configPath(path.resolve(projectPath))} — hand-edit it, the `
+        + 'Overview settings table and the harnessams_selfcheck settings argument cannot write the workspace '
+        + 'section — or pass sim_scripts_dir)')
     }
     remoteWorker = remoteJoin(scriptsRoot, workerRel)
   }
@@ -836,6 +837,11 @@ export function batchTools(ctx) {
         // (covered by tests/batch.test.mjs — the pre-check gate group; the engine
         // itself by tests/precheck.test.mjs in the SmartAnaSim repo)
         const preCheckWarnings = [...overlayWarnings]
+        // A configured scripts root that no longer carries the worker resolves
+        // to a packaged sibling (settings.resolveScriptsSourceInfo) — name the
+        // stand-in in the result rather than switching roots silently.
+        const scriptsWarning = scriptsRootWarning(projectPath, args.sim_scripts_dir)
+        if (scriptsWarning) preCheckWarnings.push(scriptsWarning)
         if (args.no_pre_check !== true) {
           if (!ctx.tools?.get?.('spectre_pre_check')) {
             preCheckWarnings.push('spectre_pre_check is not registered — netlist content checks skipped '

@@ -115,31 +115,81 @@ export function defaultSettings() {
 // batch_submit). In a dev checkout that is the sibling HarnessAMS-SmartAnaSim
 // package (PKG_ROOT is <plugin>/src, so the sibling sits TWO levels up); in an
 // installed layout the sibling dsh-harnessams-smart-ana-sim package (the real
-// npm name — an earlier "dsh-harnessams-sim" probe never matched) — probe both,
-// keep the dev-shaped default when neither exists (hand-editable). Note
-// path.join folds '..' away, hence the explicit double parent.
-export function defaultSimScriptsDir() {
-  const candidates = [
+// npm name — an earlier "dsh-harnessams-sim" probe never matched). A candidate
+// only counts as a scripts root when it carries the batch worker (a bare
+// directory can be a stale-layout leftover); keep the dev-shaped default when
+// none is usable (hand-editable). Note path.join folds '..' away, hence the
+// explicit double parent.
+export function packagedScriptsCandidates() {
+  return [
     path.join(PKG_ROOT, '..', '..', 'HarnessAMS-SmartAnaSim', 'scripts'),
     path.join(PKG_ROOT, '..', '..', 'dsh-harnessams-smart-ana-sim', 'scripts'),
   ]
+}
+
+// The batch channel's worker entry: the file every usable scripts root must
+// carry. Root resolution validates THIS file, not just the directory — a stale
+// install path can leave a directory behind while the worker moved with the
+// package.
+export const SIM_WORKER_REL = 'spectre/spectre_sweep_worker.py'
+
+export function isUsableScriptsRoot(root) {
+  if (typeof root !== 'string' || !root) return false
+  try {
+    return fs.statSync(path.join(path.resolve(root), ...SIM_WORKER_REL.split('/'))).isFile()
+  } catch { return false }
+}
+
+export function defaultSimScriptsDir() {
+  const candidates = packagedScriptsCandidates()
   for (const c of candidates) {
-    try { if (fs.statSync(c).isDirectory()) return path.resolve(c) } catch { /* probe next */ }
+    if (isUsableScriptsRoot(c)) return path.resolve(c)
   }
   return path.resolve(candidates[0])
 }
 
-// Source root for the scripts tree consumers (the batch channel's uploads,
-// the lazy healer, the numfallback probe): HARNESSAMS_SIM_SCRIPTS_DIR -> the
-// configured sim_scripts_dir. A fresh project carries the packaged default
-// (the SmartAnaSim sibling — dev checkout or npm layout); a legacy flipped
-// project or a hand-set root resolves itself. Resolution only; existence is
-// the consumer's problem (the batch worker check fails loud, the stager
-// fails open). `workspacePath` IS the project root (no walk-up since D-002).
-export function resolveScriptsSource(workspacePath) {
+// Root choice, pure (the tests exercise it with a fixture package layout):
+// a usable configured root wins; otherwise the first usable packaged
+// candidate stands in; otherwise the configured root comes back unchanged so
+// the consumer fails loud with the actionable guidance. `fallback` marks the
+// stand-in for the callers that warn.
+export function chooseScriptsRoot(configured, candidates) {
+  const dir = path.resolve(String(configured))
+  if (isUsableScriptsRoot(dir)) return { root: dir, fallback: false }
+  for (const c of candidates) {
+    if (isUsableScriptsRoot(c)) return { root: path.resolve(c), fallback: true }
+  }
+  return { root: dir, fallback: false }
+}
+
+// The CONFIGURED root (HARNESSAMS_SIM_SCRIPTS_DIR -> workspace.sim_scripts_dir)
+// without any stand-in. The lazy healer needs this raw value: it decides
+// whether the configured root is the project's own .harnessams tree, a
+// decision a fallback would erase. `workspacePath` IS the project root (no
+// walk-up since D-002).
+export function configuredScriptsSource(workspacePath) {
   const env = process.env.HARNESSAMS_SIM_SCRIPTS_DIR
   if (env) return path.resolve(env)
   return resolveWorkspacePathsAt(workspacePath).sim_scripts_dir
+}
+
+// Source root for the scripts tree consumers (the batch channel's uploads,
+// the numfallback probe): the configured root when it carries the worker, else
+// a usable packaged candidate (a config written under an older install layout
+// must not wedge the tools). The env override stays absolute — an explicit
+// HARNESSAMS_SIM_SCRIPTS_DIR never silently falls back (tests/custom trees).
+// `info` carries `configured` + `fallback` so callers can warn.
+export function resolveScriptsSourceInfo(workspacePath) {
+  const configured = configuredScriptsSource(workspacePath)
+  if (process.env.HARNESSAMS_SIM_SCRIPTS_DIR) {
+    return { root: configured, configured, fallback: false, source: 'env' }
+  }
+  const choice = chooseScriptsRoot(configured, packagedScriptsCandidates())
+  return { root: choice.root, configured, fallback: choice.fallback, source: 'config' }
+}
+
+export function resolveScriptsSource(workspacePath) {
+  return resolveScriptsSourceInfo(workspacePath).root
 }
 
 export function defaultWorkspaceSection() {
