@@ -47,6 +47,20 @@ function urlHost(host) {
   return host.includes(':') && !host.startsWith('[') ? `[${host}]` : host
 }
 
+// The Fetch standard's bad-port list: a listener bound to one of these is
+// unreachable from the browser (ERR_UNSAFE_PORT) and from fetch ("bad port"),
+// whatever answers behind it. Windows can draw from 1024 upward (this host:
+// 1024..15000), so an OS-chosen port can land inside the list; a draw like
+// that is rare but permanently breaks the viewer, so it is re-bound.
+const BLOCKED_PORTS = new Set([
+  1, 7, 9, 11, 13, 15, 17, 19, 20, 21, 22, 23, 25, 37, 42, 43, 53, 69, 77, 79,
+  87, 95, 101, 102, 103, 104, 109, 110, 111, 113, 115, 117, 119, 123, 135, 137,
+  139, 143, 161, 179, 389, 427, 465, 512, 513, 514, 515, 526, 530, 531, 532,
+  540, 548, 554, 556, 563, 587, 601, 636, 989, 990, 993, 995, 1719, 1720, 1723,
+  2049, 3659, 4045, 5060, 5061, 6000, 6566, 6665, 6666, 6667, 6668, 6669, 6697,
+  10080,
+])
+
 // createDashOrigin({ registry, host, token }) -> { start, close, token }.
 // start() is idempotent (concurrent callers share one listen) and answers
 // { origin, token } or { error } — never throws; close() is idempotent and
@@ -99,26 +113,38 @@ export function createDashOrigin({ registry, host = '127.0.0.1', token = randomB
   async function start() {
     if (ready) return ready
     ready = (async () => {
-      const srv = http.createServer((req, res) => {
-        void onRequest(req, res).catch(() => { try { plain(res, 500, 'internal error') } catch { /* already responded */ } })
-      })
-      server = srv
-      try {
-        await new Promise((resolve, reject) => {
-          srv.once('error', reject)
-          srv.listen(0, host, () => { srv.off('error', reject); resolve() })
+      // A blocked draw is re-bound; anything else is a real failure.
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const srv = http.createServer((req, res) => {
+          void onRequest(req, res).catch(() => { try { plain(res, 500, 'internal error') } catch { /* already responded */ } })
         })
-      } catch (e) {
-        server = null
-        ready = null
-        try { srv.close() } catch { /* never bound */ }
-        return { error: `report viewer listener failed to start on ${host}: ${String(e?.message ?? e)}` }
+        server = srv
+        try {
+          await new Promise((resolve, reject) => {
+            srv.once('error', reject)
+            srv.listen(0, host, () => { srv.off('error', reject); resolve() })
+          })
+        } catch (e) {
+          server = null
+          ready = null
+          try { srv.close() } catch { /* never bound */ }
+          return { error: `report viewer listener failed to start on ${host}: ${String(e?.message ?? e)}` }
+        }
+        // post-bind socket errors must stay value-shaped: an unlistened 'error'
+        // event would take the whole host down
+        srv.on('error', () => {})
+        const { port } = srv.address()
+        if (BLOCKED_PORTS.has(port)) {
+          server = null
+          srv.closeAllConnections?.()
+          await new Promise((resolve) => srv.close(() => resolve()))
+          continue
+        }
+        return { origin: `http://${urlHost(host)}:${port}`, token }
       }
-      // post-bind socket errors must stay value-shaped: an unlistened 'error'
-      // event would take the whole host down
-      srv.on('error', () => {})
-      const { port } = srv.address()
-      return { origin: `http://${urlHost(host)}:${port}`, token }
+      server = null
+      ready = null
+      return { error: `report viewer listener failed to start on ${host}: every drawn port is fetch-blocked` }
     })()
     return ready
   }
