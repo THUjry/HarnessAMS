@@ -841,7 +841,13 @@ async function handle(req, res, ctx) {
     // against an in-place rewrite would send a wrong Content-Length
     const buf = await fsp.readFile(hit.abs).catch(() => null)
     if (!buf) { json(404, { error: 'not found' }); return }
-    res.writeHead(200, { 'Content-Type': mimeFor(hit.abs), 'Content-Length': buf.length })
+    const headers = { 'Content-Type': mimeFor(hit.abs), 'Content-Length': buf.length }
+    // A registered report is arbitrary HTML running on the DSH origin. The
+    // sandbox directive drops the document to an opaque origin, so its scripts
+    // cannot reach the plugin's write routes (2026-12-03 review; verified
+    // usable by the parallel CSP experiment — plotly and data/*.js still load).
+    if (/\.html?$/i.test(hit.abs)) headers['Content-Security-Policy'] = 'sandbox allow-scripts'
+    res.writeHead(200, headers)
     res.end(buf)
     return
   }

@@ -59,7 +59,23 @@ export async function resolveReportFile(registry, sessionId, reportId, rel) {
     if (abs !== base && !abs.startsWith(base + path.sep)) {
       return { error: 'forbidden', code: 403 }
     }
-    return { abs }
+    // The prefix check only sees the lexical path: a symlink INSIDE the report
+    // directory could still point anywhere (2026-12-03 review). Resolve both
+    // sides and compare again, then require a regular file.
+    let realBase = base
+    let realAbs = abs
+    try {
+      realBase = await fsp.realpath(base)
+      realAbs = await fsp.realpath(abs)
+    } catch {
+      return { error: 'report file not found', code: 404 }
+    }
+    if (realAbs !== realBase && !realAbs.startsWith(realBase + path.sep)) {
+      return { error: 'forbidden', code: 403 }
+    }
+    const st = await fsp.stat(realAbs).catch(() => null)
+    if (!st || !st.isFile()) return { error: 'not a regular file', code: 404 }
+    return { abs: realAbs }
   }
   return { error: 'report not found (session or report id unknown, or the report was removed)', code: 404 }
 }

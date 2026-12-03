@@ -10,7 +10,7 @@
 // Run: bare `node --test` from the repo root.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, symlink } from 'node:fs'
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -96,6 +96,62 @@ test('dashboard: resolveReportFile finds the session store and bounds rel to the
     assert.equal(miss.code, 404)
     const noRegistry = await resolveReportFile(null, SID, 'rep-1', '')
     assert.equal(noRegistry.code, 503)
+  } finally {
+    await rm(ws, { recursive: true, force: true })
+  }
+})
+
+test('dashboard: a symlinked sibling cannot serve a file outside the report dir', async (t) => {
+  const ws = await mkdtemp(path.join(tmpdir(), 'hams-dash-link-'))
+  try {
+    const analysis = path.join(ws, 'r', 'Analysis')
+    await mkdir(analysis, { recursive: true })
+    const htmlPath = path.join(analysis, 'r.html')
+    await writeFile(htmlPath, '<html></html>')
+    const outside = path.join(ws, 'secret.txt')
+    await writeFile(outside, 'secret')
+    try {
+      await symlink(outside, path.join(analysis, 'leak.txt'))
+    } catch {
+      t.skip('symlink creation needs a privilege this host does not grant')
+      return
+    }
+    await writeSessionConfig(ws, SID, { display: 'session', reports: [{ id: 'rep-1', path: htmlPath }], dashboard_selected: 'rep-1' })
+    const registry = { list: () => [{ path: ws }] }
+    const hit = await resolveReportFile(registry, SID, 'rep-1', 'leak.txt')
+    assert.equal(hit.code, 403, JSON.stringify(hit))
+  } finally {
+    await rm(ws, { recursive: true, force: true })
+  }
+})
+
+test('dashboard: the report document is served under a sandbox CSP', async () => {
+  const ws = await mkdtemp(path.join(tmpdir(), 'hams-dash-csp-'))
+  try {
+    const analysis = path.join(ws, 'r', 'Analysis')
+    await mkdir(path.join(analysis, 'data'), { recursive: true })
+    const htmlPath = path.join(analysis, 'r.html')
+    await writeFile(htmlPath, '<html></html>')
+    await writeFile(path.join(analysis, 'data', 'Round1.js'), 'var ROUND_DATA = {};')
+    await writeSessionConfig(ws, SID, { display: 'session', reports: [{ id: 'rep-1', path: htmlPath }], dashboard_selected: 'rep-1' })
+    const handler = await registerRoutes({ workspaceRegistry: { list: () => [{ path: ws }] } })
+    const serve = async (rel) => {
+      const res = {
+        code: 0, headers: null, body: '',
+        writeHead(code, headers) { this.code = code; this.headers = headers },
+        end(b) { this.body = String(b ?? '') },
+      }
+      handler({ method: 'GET', url: `/harnessams/dash/${SID}/rep-1/${rel}`, headers: {} }, res)
+      await settleRoute(res, 'dash')
+      return res
+    }
+    const doc = await serve('')
+    assert.equal(doc.code, 200)
+    assert.match(doc.headers['Content-Security-Policy'], /sandbox allow-scripts/)
+    // a data script is not a document: the header would be meaningless there
+    const data = await serve('data/Round1.js')
+    assert.equal(data.code, 200)
+    assert.equal(data.headers['Content-Security-Policy'], undefined)
   } finally {
     await rm(ws, { recursive: true, force: true })
   }
