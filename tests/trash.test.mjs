@@ -146,6 +146,64 @@ test('trash: legacy layout (item moved AS the entry, meta inside) restores whole
   }
 })
 
+test('trash: a failed meta write restores the item instead of destroying it', () => {
+  const box = sandbox()
+  const real = fs.renameSync
+  try {
+    const trash = path.join(box, '.trash')
+    const file = path.join(box, 'keep.txt')
+    fs.writeFileSync(file, 'do not lose me')
+    let n = 0
+    // call 1 = the item move, call 2 = the meta tmp->file rename (injected failure)
+    fs.renameSync = (src, dst) => {
+      n += 1
+      if (n === 2) {
+        const e = new Error('EPERM: injected meta failure')
+        e.code = 'EPERM'
+        throw e
+      }
+      return real(src, dst)
+    }
+    assert.throws(() => trashPaths([file], { trashDir: trash }), /EPERM/)
+    fs.renameSync = real
+    assert.equal(fs.readFileSync(file, 'utf8'), 'do not lose me')
+    assert.equal(listTrash({ trashDir: trash }).length, 0)
+  } finally {
+    fs.renameSync = real
+    fs.rmSync(box, { recursive: true, force: true })
+  }
+})
+
+test('trash: when the meta write AND the rollback fail the item stays in the entry', () => {
+  const box = sandbox()
+  const real = fs.renameSync
+  try {
+    const trash = path.join(box, '.trash')
+    const file = path.join(box, 'keep.txt')
+    fs.writeFileSync(file, 'do not lose me either')
+    let n = 0
+    // call 1 = the item move, call 2 = meta rename, call 3 = the rollback move
+    fs.renameSync = (src, dst) => {
+      n += 1
+      if (n === 2 || n === 3) {
+        const e = new Error('EPERM: injected failure')
+        e.code = 'EPERM'
+        throw e
+      }
+      return real(src, dst)
+    }
+    assert.throws(() => trashPaths([file], { trashDir: trash }), /EPERM/)
+    fs.renameSync = real
+    assert.ok(!fs.existsSync(file))
+    const entries = listTrash({ trashDir: trash })
+    assert.equal(entries.length, 1)
+    assert.equal(fs.readFileSync(path.join(trash, entries[0].name, 'keep.txt'), 'utf8'), 'do not lose me either')
+  } finally {
+    fs.renameSync = real
+    fs.rmSync(box, { recursive: true, force: true })
+  }
+})
+
 test('trash: relative paths and the restore dest anchor to the project root, not the host cwd', () => {
   const box = sandbox()
   try {

@@ -99,11 +99,22 @@ export function trashPaths(paths, opts = {}) {
     let entry = path.join(trash, `${stamp}_${base}`)
     for (let i = 1; fs.existsSync(entry); i++) entry = path.join(trash, `${stamp}_${base}_x${i}`)
     fs.mkdirSync(entry)
+    const dest = path.join(entry, base)
+    const metaPath = path.join(entry, '.trash_meta.json')
+    let moved = false
     try {
-      movePath(abs, path.join(entry, base))
-      atomicWriteSync(path.join(entry, '.trash_meta.json'), JSON.stringify({ original_path: abs, trashed_at: stamp }, null, 2) + '\n')
+      movePath(abs, dest)
+      moved = true
+      atomicWriteSync(metaPath, JSON.stringify({ original_path: abs, trashed_at: stamp }, null, 2) + '\n')
     } catch (e) {
-      try { fs.rmSync(entry, { recursive: true, force: true }) } catch { /* best effort */ }
+      // The item is already inside the entry: never destroy it. Undo the move
+      // when possible, drop the half-written meta tmp, and only remove the entry
+      // when it is EMPTY (rmdir throws otherwise, and that is the kept case).
+      try { fs.rmSync(metaPath + '.tmp', { force: true }) } catch { /* no tmp */ }
+      if (moved) {
+        try { movePath(dest, abs) } catch { /* stays inside the entry, never destroyed */ }
+      }
+      try { fs.rmdirSync(entry) } catch { /* not empty: the item is still inside */ }
       throw e
     }
     lines.push(`trashed ${abs} -> ${entry}`)
