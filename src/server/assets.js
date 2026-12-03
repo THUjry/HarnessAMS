@@ -29,8 +29,17 @@ const VENDORED = [
 
 function load(name) {
   if (cache.has(name)) return cache.get(name)
-  const body = fs.readFileSync(ALLOWED.get(name))
-  const entry = { body, type: TYPES[path.extname(name)] ?? 'application/octet-stream', size: body.length }
+  const file = ALLOWED.get(name)
+  const body = fs.readFileSync(file)
+  const st = fs.statSync(file)
+  const entry = {
+    body,
+    type: TYPES[path.extname(name)] ?? 'application/octet-stream',
+    size: body.length,
+    // an in-place plugin upgrade keeps the file name: the validator must see
+    // the write date too, or a browser keeps the old plotly for a year
+    etag: '"' + body.length.toString(16) + '-' + Math.round(st.mtimeMs).toString(16) + '"',
+  }
   cache.set(name, entry)
   return entry
 }
@@ -40,18 +49,30 @@ export function serveAsset(req, res, name) {
   if (req.method !== 'GET' && req.method !== 'HEAD') {
     res.writeHead(405); res.end(); return
   }
-  const decoded = decodeURIComponent(name)
+  let decoded
+  try {
+    decoded = decodeURIComponent(name)
+  } catch {
+    // a malformed escape (%zz) is a client error, not a server crash
+    res.writeHead(400, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'malformed asset name' })); return
+  }
   if (!ALLOWED.has(decoded)) { res.writeHead(404, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'unknown asset' })); return }
   let entry
   try { entry = load(decoded) } catch (e) {
     res.writeHead(500, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: String(e?.message ?? e) })); return
   }
-  res.writeHead(200, {
+  const headers = {
     'Content-Type': entry.type,
     'Content-Length': entry.size,
-    'Cache-Control': 'public, max-age=31536000, immutable',
-    'ETag': '"' + entry.size + '"',
-  })
+    // revalidate daily instead of a year of `immutable`: the URL is not
+    // versioned, and an upgrade replaces the bytes under it
+    'Cache-Control': 'public, max-age=86400, must-revalidate',
+    'ETag': entry.etag,
+  }
+  if (req.headers?.['if-none-match'] === entry.etag) {
+    res.writeHead(304, headers); res.end(); return
+  }
+  res.writeHead(200, headers)
   if (req.method === 'HEAD') { res.end(); return }
   res.end(entry.body)
 }
