@@ -28,7 +28,8 @@ import { setBatchTimingForTest } from '../src/tools/batch.js'
 import { callTool } from '../src/channel/remote.js'
 import { getPollFrame, resetPollFramesForTest } from '../src/core/pollframes.js'
 import {
-  BG_SUBMIT_CONCURRENCY, clearLiveSubmit, isLiveSubmit, resetBgSubmitForTest, withAliasSlot, withSubmitLock,
+  BG_SUBMIT_CONCURRENCY, clearLiveSubmit, isLiveSubmit, markLiveSubmit, resetBgSubmitForTest,
+  withAliasSlot, withSubmitLock,
 } from '../src/core/bgsubmit.js'
 
 const OLD_SIM_SCRIPTS = process.env.HARNESSAMS_SIM_SCRIPTS_DIR
@@ -1883,6 +1884,28 @@ test('background submit: a foreground validation failure registers no job and le
   } finally {
     resetBgSubmitForTest()
     restoreEnv()
+  }
+})
+
+test('bgsubmit live records: only the owning submit clears, and Windows casing is one key', () => {
+  resetBgSubmitForTest()
+  try {
+    const run = path.join(os.tmpdir(), 'HamsLiveCase')
+    markLiveSubmit(run, { bgJobId: 'job-a' })
+    assert.equal(isLiveSubmit(run), true)
+    // a different submit's finally must not clear this one
+    clearLiveSubmit(run, 'job-b')
+    assert.equal(isLiveSubmit(run), true)
+    // the owner clears it
+    clearLiveSubmit(run, 'job-a')
+    assert.equal(isLiveSubmit(run), false)
+    // casing: the same directory spelled differently is the same key
+    markLiveSubmit(run, { bgJobId: 'job-c' })
+    assert.equal(isLiveSubmit(run.toLowerCase()), true)
+    clearLiveSubmit(run.toLowerCase(), 'job-c')
+    assert.equal(isLiveSubmit(run), false)
+  } finally {
+    resetBgSubmitForTest()
   }
 })
 

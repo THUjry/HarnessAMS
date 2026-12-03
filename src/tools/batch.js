@@ -639,7 +639,7 @@ function startBackgroundSubmit({
       markLiveSubmit(runDir, { bgJobId: handle.id })
       const done = runBackgroundSubmit({
         ctx, handle, signal: controller.signal, args, runDir, plan, target, scheduler, inCluster, remotePython,
-      }).finally(() => clearLiveSubmit(runDir))
+      }).finally(() => clearLiveSubmit(runDir, handle.id))
       return {
         cancel: (reason) => {
           if (!controller.signal.aborted) controller.abort(reason || 'background job killed')

@@ -126,7 +126,13 @@ export async function withAliasSlot(alias, fn, signal = null) {
   }
 }
 
-const liveKey = (runDir) => path.resolve(String(runDir))
+// Windows path casing is not canonical (D:\x vs d:\x are the same directory but
+// different strings), so the key folds case there — a mixed-case poll used to
+// read as "no live submit" and report a phantom host restart.
+const liveKey = (runDir) => {
+  const abs = path.resolve(String(runDir))
+  return process.platform === 'win32' ? abs.toLowerCase() : abs
+}
 
 export function markLiveSubmit(runDir, { bgJobId = null, startedAt = null } = {}) {
   live.set(liveKey(runDir), { bgJobId, startedAt })
@@ -136,8 +142,15 @@ export function isLiveSubmit(runDir) {
   return live.has(liveKey(runDir))
 }
 
-export function clearLiveSubmit(runDir) {
-  live.delete(liveKey(runDir))
+// Only the submit that OWNS the live entry may clear it: two overlapping
+// background submits of the same run_dir used to delete each other's record,
+// and the survivor was then reported as a stale mid-submit from a restart.
+export function clearLiveSubmit(runDir, bgJobId = null) {
+  const key = liveKey(runDir)
+  const cur = live.get(key)
+  if (!cur) return
+  if (bgJobId != null && cur.bgJobId != null && cur.bgJobId !== bgJobId) return
+  live.delete(key)
 }
 
 // Test seam: the tables are module state; tests reset them between cases.
