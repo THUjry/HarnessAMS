@@ -133,13 +133,18 @@ export function apply(ctx) {
   // plugin. Nothing listens until a dashboard asks for it.
   const dashOrigin = createDashOrigin({ registry: ctx.workspaceRegistry, host: ctx.webServer?.host })
   ctx.effect(() => {
-    ctx.webServer.register({
+    // register(route) is single-argument and returns the route disposer; the
+    // effect must hand it up, or a remount reuses the stale route entry and
+    // throws "duplicate prefix route" (and, before that throw, serves through
+    // a handler whose fiber is already disposed).
+    const disposeRoute = ctx.webServer.register({
       kind: 'prefix',
       path: '/harnessams',
       handler: (req, res) => { void handle(req, res, ctx, dashOrigin).catch((e) => { try { res.writeHead(500); res.end(JSON.stringify({ error: String(e) })) } catch { /* already responded */ } }) },
-    }, 'harnessams routes')
+    })
     if (ctx.logger?.info) ctx.logger.info('[harnessams] routes mounted at /harnessams')
     else console.log('[harnessams] routes mounted at /harnessams')
+    return disposeRoute
   }, 'harnessams webserver routes')
   ctx.effect(() => () => dashOrigin.close(), 'harnessams report viewer listener')
   ctx.effect(() => {

@@ -389,9 +389,21 @@ function makeHarness({ scenario = {} }) {
     },
   }
 
+  const disposers = []
   Object.assign(ctx, {
-    effect: (fn) => { fn() },
-    webServer: { register: () => {} },
+    // host shape: an effect's return value is its disposer; collect them so a
+    // teardown/remount is drivable from a test
+    effect: (fn) => { const d = fn(); if (typeof d === 'function') disposers.push(d); return d },
+    // host shape: duplicate (kind, path) throws; the return value is the
+    // disposer removing the route
+    webServer: {
+      routes: new Map(),
+      register(route) {
+        if (this.routes.has(route.path)) throw new Error(`webserver: duplicate ${route.kind} route "${route.path}"`)
+        this.routes.set(route.path, route)
+        return () => { this.routes.delete(route.path) }
+      },
+    },
     tools,
     shell: {
       resolve: (req) => ({ onExpiry: 'kill', stdoutMaxBytes: 1 << 20, ...req,
@@ -423,6 +435,7 @@ function makeHarness({ scenario = {} }) {
     __downloads: downloads,
     __localCommands: localCommands,
     __scCalls: scCalls,
+    __disposers: disposers,
     __waitHang: async () => { while (!hangStarted) await new Promise((r) => setTimeout(r, 10)) },
     __resolveHang: () => { const r = hangResolve; hangResolve = null; r?.() },
   })
@@ -919,6 +932,17 @@ test('verify: three channels agree; a >1% drift fails', async () => {
 
 const driveRoute = (routes, req) => callRoute(routes[0].handler, req)
 
+test('routes: the mount effect hands up the register disposer so a remount re-registers', async () => {
+  const ctx = makeHarness({})
+  await apply(ctx)
+  assert.ok(ctx.webServer.routes.has('/harnessams'), 'the mount is in the route table')
+  for (const dispose of ctx.__disposers) dispose()
+  assert.equal(ctx.webServer.routes.has('/harnessams'), false, 'teardown removes the route')
+  // a stranded route would make this second mount throw "duplicate prefix route"
+  await apply(ctx)
+  assert.ok(ctx.webServer.routes.has('/harnessams'), 'the remount lands')
+})
+
 test('routes: GET project-settings defaults + the /api/tool funnel + guards', async () => {
   const tmp = await tmpDir()
   const projectPath = path.join(tmp, 'proj')
@@ -926,7 +950,7 @@ test('routes: GET project-settings defaults + the /api/tool funnel + guards', as
   const ctx = makeHarness({})
   ctx.workspaceRegistry.list = () => [{ id: 'ws1', path: projectPath, title: 'P', sessionIds: ['s1'] }]
   const routes = []
-  ctx.webServer.register = (r) => routes.push(r)
+  ctx.webServer.register = (r) => { routes.push(r); return () => {} }
   await apply(ctx)
 
   const ok = await driveRoute(routes, getReq('/harnessams/api/project-settings?sessionId=s1'))
@@ -1008,7 +1032,7 @@ test('routes: /api/selfcheck/analyze — the phase prompt from the run record; c
   const ctx = makeHarness({})
   ctx.workspaceRegistry.list = () => [{ id: 'ws1', path: projectPath, title: 'P', sessionIds: ['s1'] }]
   const routes = []
-  ctx.webServer.register = (r) => routes.push(r)
+  ctx.webServer.register = (r) => { routes.push(r); return () => {} }
   await apply(ctx)
   // run records on disk (the client's live run may be long gone — the disk
   // record serves action=status and the analyze route alike)
@@ -1398,7 +1422,7 @@ test('routes: project-init + global-config + project facts', async () => {
     const ctx = makeHarness({})
     ctx.workspaceRegistry.list = () => [{ id: 'ws1', path: projectPath, title: 'P', sessionIds: ['s1'] }]
     const routes = []
-    ctx.webServer.register = (r) => routes.push(r)
+    ctx.webServer.register = (r) => { routes.push(r); return () => {} }
     await apply(ctx)
     const postInit = () => driveRoute(routes, {
       method: 'POST', url: '/harnessams/api/project-init', headers: {},
