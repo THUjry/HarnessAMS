@@ -479,7 +479,11 @@ async function waitArtifactsGone(runDir, timeoutMs = 5_000) {
 // Wait for a condition instead of sleeping a fixed beat: a fixed sleep bets
 // on the machine's speed, a bounded poll checks the fact itself. Returns the
 // condition's truthy value, or null when the deadline passes first.
-async function until(cond, { timeoutMs = 10_000, stepMs = 10 } = {}) {
+// The finalize tail (reconcile -> pin -> local-facts probe -> yaml sync) runs
+// behind the run's verdict; under a loaded parallel suite its python probe can
+// take seconds, so the poll budget is generous on purpose (2026-12-03 review:
+// the 10 s budget flaked ~1 run in 4 on the yaml-sync assertion).
+async function until(cond, { timeoutMs = 30_000, stepMs = 10 } = {}) {
   const t0 = Date.now()
   for (;;) {
     const v = await cond()
