@@ -147,7 +147,7 @@ export function selfcheckTools(ctx) {
         description: 'run | status | stop | env | save_agentsmd' },
       settings: { type: 'object',
         description: 'Settings payload (partial merges), written before the action' },
-      run_id: { type: 'string', description: 'Run id for action=status' },
+      run_id: { type: 'string', description: 'Run id for action=status or stop' },
       lang: { type: 'string', enum: ['zh', 'en'], description: 'Diagnosis session language' },
       project: { type: 'string', description: 'Workspace override (default: calling session)' },
     },
@@ -156,7 +156,10 @@ export function selfcheckTools(ctx) {
       // delegated subagent resolves to its topmost user-visible ancestor, so
       // a delegation-run self-check lands on the user session's project and
       // dedup (runningBySession) spans the whole delegation tree.
-      const sessionId = args.session_id || effectiveSessionId(ctx, exec?.agent)
+      // the session identity comes from the calling agent only: `session_id`
+      // is not a declared parameter (the batch channel passes it through its
+      // own internal call shape)
+      const sessionId = effectiveSessionId(ctx, exec?.agent)
       const p = resolveProjectTool(ctx.workspaceRegistry, sessionId, args.project)
       if (p.error) return { ok: false, error: p.error }
       return runSelfcheckAction(ctx, {
