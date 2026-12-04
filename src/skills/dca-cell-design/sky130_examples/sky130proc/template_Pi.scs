@@ -13,7 +13,7 @@
 // advisory -- ACTUAL SIMULATION RESULTS ARE AUTHORITATIVE.
 simulator lang=spectre
 simulatorOptions options temp=@@temperature@@ reltol=200u
-include "sky130_fd_pr__nfet_01v8_lvt.scs" // bundled example model -- in a real project point at the transcribed-library copy
+include "../sky130_fd_pr__nfet_01v8_lvt.scs" // one level up: the worker runs this netlist from its NN/ point dir, the model file stays at the run root -- keep the depth in a real project's transcribed-library copy too
 
 parameters temperature=27 SW=@@SW@@ cpf=@@cpf@@
 
