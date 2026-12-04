@@ -1419,24 +1419,31 @@ async function remoteGoldenChain(run) {
 // A green run pins the toolchain it MEASURED and remembers it per node
 // (2026-11-25, D-006/D-003): the worker's sweep_progress.json telemetry is
 // what the job really ran under — sys.executable and the resolved spectre —
-// never a guess, and it equals an explicit pin anyway (the worker runs under
-// it). Writing it refreshes the settings + the plugin-global node memory, so
-// the yaml the finalize sync renders carries no null pins and the next
-// project on the same node starts pinned. Without telemetry (an older worker,
-// simulator=none) nothing is written — the honest nulls stay.
+// never a guess. An EXPLICIT pin stays as configured (it may be a launcher
+// whose sys.executable is the binary behind it); the measurement fills the
+// nulls and refreshes the plugin-global node memory, so the yaml the finalize
+// sync renders carries no null pins and the next project on the same node
+// starts pinned. Without telemetry (an older worker, simulator=none) nothing
+// is written — the honest nulls stay.
 export async function autoPinToolchain(run) {
   const tel = run._priv.toolchainTelemetry
   run.summary.toolchain_pinned = false
   if (!run.summary.ok || !tel) return
+  const stored = run._priv.settings
   const patch = {}
-  if (tel.python && normalizePin(tel.python, 'remote_python').value) patch.remote_python = tel.python
-  if (tel.spectre && normalizePin(tel.spectre, 'remote_spectre_cmd').value) patch.remote_spectre_cmd = tel.spectre
+  // Explicit pins are authoritative — the telemetry only fills nulls. A
+  // configured pin may legitimately name a launcher (a wrapper that repairs
+  // the interpreter's environment), while sys.executable reports the real
+  // binary behind it; overwriting the pin with that path would silently swap
+  // the job's environment on the next run.
+  const unpinned = (key) => stored[key] == null || stored[key] === ''
+  if (unpinned('remote_python') && tel.python && normalizePin(tel.python, 'remote_python').value) patch.remote_python = tel.python
+  if (unpinned('remote_spectre_cmd') && tel.spectre && normalizePin(tel.spectre, 'remote_spectre_cmd').value) patch.remote_spectre_cmd = tel.spectre
   // D-008: the numpy tri-state of the interpreter that ran the worker (the
   // worker probes it at startup — yes / fallback / no); it lands alongside
   // the pins it describes
   if (NUMPY_STATES.includes(tel.numpy)) patch.remote_python_numpy = tel.numpy
   if (!PIN_KEYS.some((k) => patch[k] != null) && patch.remote_python_numpy == null) return
-  const stored = run._priv.settings
   const v = validateSettings({ ...stored, ...patch })
   if (v.error) return
   await writeSettings(run._priv.project.path, v.settings)
