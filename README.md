@@ -1,5 +1,7 @@
 # HarnessAMS
 
+[Chinese](README-zh.md) | **English**
+
 > HarnessAMS top-level entry repo: plugin index + install guide + compatibility matrix; also hosts the aggregate bundle `dsh-harnessams-suite`. Mission: an open-source project doing AMS (analog/mixed-signal) design with an LLM harness, built on the DSH (`@deepseek-ai/dsh`) plugin system — "everything is a plugin". **Current status**: stage 1 (core entry + pre-layout simulation) development complete and feature-frozen; plugins are implemented and smoke-tested but **not yet published** — the npm install commands below become usable after the v0.1.0 release; use the dev-mount until then. This repo's docs describe the current implementation only; development history lives in the root HarnessAMSproject repo's stage chronicle.
 
 ## Plugin index
