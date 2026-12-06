@@ -1,5 +1,6 @@
 // Generic remote batch channel: submit a worker through LSF (bsub), or launch
-// the same worker on a node over ssh DETACHED (scheduler=ssh — the unified
+// the same worker on a node over ssh DETACHED (scheduler=ssh, and the
+// out-of-cluster scheduler=local login-node run — the unified
 // submit contract: every scheduler is a quick launch that returns a job file
 // for batch_poll; only the internals differ, bsub vs nohup vs a local spawn).
 // Out-of-cluster both paths upload one run directory plus the suite's worker
@@ -251,7 +252,8 @@ export function buildSubmitCommand({ remoteDir, queue, jobName, node, python, wo
   ].join(' ')
 }
 
-// scheduler=ssh: launch the SAME worker on the target node DETACHED and
+// scheduler=ssh (and the out-of-cluster scheduler=local login-node run):
+// launch the SAME worker on the target node DETACHED and
 // return at once — the unified submit contract (local spawn / bsub / nohup
 // launch all behave identically toward the session; only the internals
 // differ). The guard family is unchanged, but the whole guarded block
@@ -325,8 +327,11 @@ export function postSubmitCommand(remoteDir, jobId) {
 export const TERMINAL_POLL_STATES = new Set(['completed', 'failed', 'partial'])
 
 export function pollCommand({ remoteDir, jobId, scheduler }) {
-  const bjob = scheduler === 'ssh'
-    ? 'echo __BJOB__; echo "(scheduler=ssh)"'
+  // The detached launches (ssh, and the out-of-cluster local run) have no
+  // queue job: the batch's own progress files alone decide the state.
+  const detached = scheduler === 'ssh' || scheduler === 'local'
+  const bjob = detached
+    ? `echo __BJOB__; echo "(scheduler=${scheduler})"`
     : `echo __BJOB__; bjobs -noheader -o 'jobid stat exec_host' ${shq(jobId)} 2>&1`
   return `cd ${shq(remoteDir)} || exit 9; ${bjob}; `
     + `echo __META__; ls -1 ${shq(normalizeRemoteRoot(remoteDir))}/*/point_meta.json 2>/dev/null | wc -l; `

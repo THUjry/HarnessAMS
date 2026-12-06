@@ -23,7 +23,7 @@ import path from 'node:path'
 import { toolDefinitions } from '../src/index.js'
 import { makeTool } from '../src/tool.js'
 import { syncAgentsMd } from '../src/core/agentsmd.js'
-import { buildSshCommand, buildSubmitCommand, nextSimDir, parsePollOutput, pluginAssets, pluginScripts, postSubmitCommand, scriptsRootWarning, simScriptsDir } from '../src/core/batch.js'
+import { buildSshCommand, buildSubmitCommand, nextSimDir, parsePollOutput, pluginAssets, pluginScripts, pollCommand, postSubmitCommand, scriptsRootWarning, simScriptsDir } from '../src/core/batch.js'
 import { isUsableScriptsRoot, packagedScriptsCandidates } from '../src/core/settings.js'
 import { setBatchTimingForTest } from '../src/tools/batch.js'
 import { callTool } from '../src/channel/remote.js'
@@ -969,6 +969,72 @@ test('batch_submit scheduler=ssh launches the worker detached on the target host
   }
 })
 
+test('batch_submit scheduler=local out-of-cluster: the login-node run — detached over dsh-ssh, no queue, no second-hop warning', async () => {
+  const run = makeRunDir()
+  try {
+    // lab9 is the jump-less registry entry: a direct connection is the point
+    // of this schedule, so the submit carries no ProxyJump advisory
+    const ctx = makeCtx()
+    const res = await tool(ctx, 'batch_submit').execute({
+      run_dir: run,
+      remote_dir: 'fore',
+      machine_id: 'lab9',
+      remote_root: '/home/op/sim',
+      worker: 'spectre/spectre_sweep_worker.py',
+      scheduler: 'local',
+    }, {})
+    assert.equal(res.ok, true, JSON.stringify(res))
+    assert.equal(res.scheduler, 'local')
+    assert.equal(res.state, 'running')
+    assert.ok(!res.warnings.some((w) => /ProxyJump/.test(String(w))), JSON.stringify(res.warnings))
+
+    const job = JSON.parse(fs.readFileSync(path.join(run, '.batch_job.json'), 'utf8'))
+    assert.equal(job.scheduler, 'local')
+    assert.equal(job.cluster_env, 'out-of-cluster')
+    assert.equal(job.machine_id, 'lab9')
+    assert.equal(job.queue, null)
+    assert.match(job.job_id, /^local-/)
+    assert.equal(job.remote_dir, '/home/op/sim/fore')
+
+    // the launch is the ssh scheduler's detached guard block, sent to the
+    // login node; nothing asks a queue and the staging crossed dsh-ssh
+    const launch = ctx.calls.find((c) => c.name === 'ssh_exec'
+      && String(c.arguments.command).includes('spectre_sweep_worker.py'))
+    assert.ok(launch, 'worker command sent to the login node')
+    assert.equal(launch.arguments.alias, 'lab9')
+    const cmd = String(launch.arguments.command)
+    assert.ok(cmd.includes('nohup sh -c') && cmd.includes('.hams_ssh_done'), 'the detached guard block')
+    assert.ok(!ctx.calls.some((c) => c.name === 'ssh_exec' && String(c.arguments.command).includes('bsub -q')), 'no bsub')
+    assert.ok(ctx.calls.some((c) => c.name === 'ssh_upload'), 'the run dir and scripts uploaded over ssh')
+
+    // the poll is a remote progress-file poll (no bjobs); a terminal state
+    // fetches the light result set like every remote batch
+    const poll = await tool(ctx, 'batch_poll').execute({ run_dir: run }, {})
+    assert.equal(poll.ok, true, JSON.stringify(poll))
+    assert.equal(poll.scheduler, 'local')
+    assert.equal(poll.state, 'completed')
+    assert.deepEqual(poll.fetched, ['sweep_progress.json'])
+    const pollCmd = ctx.calls.filter((c) => c.name === 'ssh_exec').map((c) => String(c.arguments.command))
+      .find((c) => c.includes('__BJOB__'))
+    assert.ok(pollCmd.includes('(scheduler=local)'), 'the progress-file variant names the scheduler')
+    assert.ok(!pollCmd.includes('bjobs'), 'a login-node run has no queue job')
+  } finally {
+    restoreEnv()
+  }
+})
+
+test('pollCommand: the login-node run reads the batch progress files, never bjobs', () => {
+  const cmd = pollCommand({ remoteDir: '/home/op/sim/fore', jobId: 'local-1', scheduler: 'local' })
+  assert.ok(cmd.includes('__BJOB__; echo "(scheduler=local)"'))
+  assert.ok(!cmd.includes('bjobs'))
+  assert.ok(cmd.includes('__META__') && cmd.includes('point_meta.json') && cmd.includes('sweep_progress.json'))
+  // the parsed frame reads like an ssh one: no queue state to classify
+  const frame = parsePollOutput('__BJOB__\n(scheduler=local)\n__META__\n2\n__DIRS__\n2\n__PROG__\n'
+    + '{"status":"completed","total_points":2,"succeeded":2}\n__ERR__\n', { total: 2 })
+  assert.equal(frame.state, 'completed')
+  assert.equal(frame.job_state, 'unknown')
+})
+
 test('a model call whose scheduler mismatches the project setting is rejected up front', async () => {
   // the project fixture says lsf; a pipeline call id (not the internal
   // funnel's hams-sim- prefix) asking for scheduler=ssh fails BEFORE anything
@@ -991,6 +1057,19 @@ test('a model call whose scheduler mismatches the project setting is rejected up
       worker: 'spectre/spectre_sweep_worker.py', project: sshRoot,
     }, { callId: 'toolu-sched-omit', agent: { id: 'sess-sched2' } }),
       /scheduler "lsf" does not match the project's scheduler setting "ssh"/)
+
+    // a login-node project (scheduler=local) catches the silent lsf default
+    // through the same gate; the explicit local call is the matching channel
+    const localRoot = makeAnchoredProject('out-of-cluster', {
+      run_mode: 'remote', machine_id: 'lab9', remote_root: '/home/op/sim', scheduler: 'local',
+    })
+    const ctx3 = makeCtx({ project: localRoot })
+    await assert.rejects(tool(ctx3, 'batch_submit').execute({
+      run_dir: run, remote_dir: 'fore', remote_root: '/home/op/sim',
+      worker: 'spectre/spectre_sweep_worker.py', project: localRoot,
+    }, { callId: 'toolu-sched-local', agent: { id: 'sess-sched3' } }),
+      /scheduler "lsf" does not match the project's scheduler setting "local"/)
+    assert.equal(ctx3.calls.length, 0, 'no ssh call left the mock')
   } finally {
     restoreEnv()
   }
@@ -1017,11 +1096,12 @@ test('the scheduler gate exempts the internal funnel (hams-sim- call ids) and ca
 })
 
 test('scheduler=local: detached worker + local poll, zero ssh (in-cluster project)', async () => {
-  // out-of-cluster (a bare temp run dir, no .harnessams walk-up hit) rejects
-  // scheduler=local up front — the host cannot run the worker
+  // out-of-cluster with no machine configured: scheduler=local is now the
+  // login-node run, so the submit fails for the MISSING HOST — never again on
+  // "this host cannot run the worker" grounds
   await assert.rejects(() => tool(makeCtx(), 'batch_submit').execute({
     run_dir: makeRunDir(), worker: 'spectre/spectre_sweep_worker.py', scheduler: 'local',
-  }, {}), /requires cluster_env=in-cluster/)
+  }, {}), /no machine configured/)
 
   // a runnable fake worker under a private scripts root (the shared fixture
   // tree is a stub whose upload manifest is pinned by another test)
@@ -2296,6 +2376,20 @@ test('background submit: the hams-sim- funnel and a registry-less host stay inli
     assert.equal(sjob.scheduler, 'ssh')
     assert.match(sjob.job_id, /^ssh-\d+$/)
     assert.match(sshJobs.records.get(sres.jobId).output, /worker ssh-\d+ running -> \/home\/op\/sim\/fore/)
+    // the out-of-cluster login-node run (scheduler=local) rides the same task
+    const localJobs = makeJobs()
+    const localProj = makeAnchoredProject('out-of-cluster', { scheduler: 'local', machine_id: 'lab9', remote_root: '/home/op/sim' })
+    const lctx = makeCtx({ jobs: localJobs, project: localProj })
+    const lrun = makeRunDir()
+    const lres = await tool(lctx, 'batch_submit').execute(
+      { run_dir: lrun, remote_dir: 'fore', ...BG_SUBMIT_ARGS, scheduler: 'local' }, BG_EXEC)
+    assert.equal(lres.kind, 'background')
+    assert.equal((await localJobs.settle(lres.jobId)).status, 'completed')
+    const ljob = readJobFile(lrun)
+    assert.equal(ljob.scheduler, 'local')
+    assert.equal(ljob.cluster_env, 'out-of-cluster')
+    assert.match(ljob.job_id, /^local-\d+$/)
+    assert.match(localJobs.records.get(lres.jobId).output, /worker local-\d+ running -> \/home\/op\/sim\/fore/)
     // in-cluster LSF: the same task over the local shell seam (no alias, no slot)
     const icJobs = makeJobs()
     const icctx = makeShellCtx({ jobs: icJobs })

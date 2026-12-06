@@ -4,9 +4,11 @@
 // batch_poll. Only the launch internals differ: LSF wraps the worker in bsub
 // (bjobs verifies it), scheduler=ssh launches the guarded worker detached
 // over ssh (nohup + markers + flock; the .worker_started marker verifies it),
-// scheduler=local spawns it on THIS host as a detached background process
-// (batch_poll then reads the run directory's own files). Scheduler semantics
-// follow the project's working environment (cluster_env, D-001): out-of-cluster
+// scheduler=local is the scheduler-less run — in-cluster a detached spawn on
+// THIS host (batch_poll then reads the run directory's own files),
+// out-of-cluster the same detached launch as ssh, straight on the login node
+// (the remote single machine: no queue, no second hop). Scheduler semantics
+// follow the project's working environment (cluster_env): out-of-cluster
 // every remote operation crosses dsh-ssh; in-cluster bsub runs on THIS host
 // (the official ctx.shell seam) and file "transfers" are local copies on the
 // shared filesystem — scheduler=ssh still executes over ssh, on any other
@@ -29,8 +31,8 @@
 // (covered by tests/batch.test.mjs — the scheduler matrix, wait_sec and abort
 // groups)
 //
-// Background submit: a MODEL call's remote submit (scheduler lsf/ssh) returns
-// the host's typed job handle at once and runs staging, naming, the launch
+// Background submit: a MODEL call's remote submit (scheduler lsf/ssh, and the
+// out-of-cluster local login-node run) returns the host's typed job handle at once and runs staging, naming, the launch
 // and the post-submit check as a ctx.jobs task — the host serializes one
 // tool step's calls, so this is the only way independent submits overlap.
 // The foreground keeps every LOCAL check (gates, pre-check, machine, worker
@@ -38,8 +40,8 @@
 // state inside the jobs starter and is overwritten with the complete record
 // (or a terminal `submit_failed` one) when the task settles. batch_poll
 // bridges the provisional state with local file reads only. Every other
-// caller — the hams-sim- funnel, scheduler=local, a host without a job
-// registry — runs the same chain inline, unchanged. The task owns its
+// caller — the hams-sim- funnel, the in-cluster scheduler=local, a host
+// without a job registry — runs the same chain inline, unchanged. The task owns its
 // cancellation signal: before the launch a cancel stops the submit, after
 // it the launch runs to its record (a sent bsub never becomes an orphan).
 // (covered by tests/batch.test.mjs — the background submit group)
@@ -195,14 +197,15 @@ function underRoot(root, candidate) {
   return candidate === root || candidate.startsWith(root + '/')
 }
 
-// scheduler=local: spawn the worker on THIS host detached (stdio to
+// scheduler=local, in-cluster: spawn the worker on THIS host detached (stdio to
 // .batch_local.out/.err inside the run directory), record the same job file,
 // and return immediately — the model then batch_poll's the run directory
 // (wait_sec for the blocking wait; the session card live-updates off the same
 // files). The worker carries its own global budget, so a forgotten run still
 // terminates by itself. The same toolchain pins as the remote schedulers
 // (D-006) apply here: the pinned interpreter spawns the worker, the pinned
-// spectre rides as --spectre-cmd for the bundled worker.
+// spectre rides as --spectre-cmd for the bundled worker. (Out-of-cluster,
+// scheduler=local is the login-node run and takes the remote chain below.)
 async function submitLocal(args, runDir, settings, projectPath, signal) {
   // D-004: abort before the spawn cancels the launch; once spawned the
   // worker is a detached orphan by design (same ruling as the ssh nohup
@@ -478,8 +481,9 @@ async function uploadRunFiles(channel, files, remoteDir) {
   }
 }
 
-// scheduler=ssh: the detached launch (buildSshCommand waits ~20 s for the
-// worker's .worker_started marker, so the exec budget is launch-scale).
+// scheduler=ssh and the out-of-cluster scheduler=local: the detached launch
+// (buildSshCommand waits ~20 s for the worker's .worker_started marker, so
+// the exec budget is launch-scale).
 async function launchSshWorker(channel, { plan, remoteDir, remotePython, overwrite }) {
   const command = buildSshCommand({
     remoteDir,
@@ -500,9 +504,10 @@ async function launchSshWorker(channel, { plan, remoteDir, remotePython, overwri
 // foreground (already completed); __STARTED__ = the worker's own
 // .worker_started marker was read back (running); anything else = detached
 // but unconfirmed (submitted + a warning — a slow NFS start or a replay
-// queued behind a running flock; poll decides).
-function sshLaunchOutcome(ran) {
-  const jobId = `ssh-${Date.now()}`
+// queued behind a running flock; poll decides). The job id is named after the
+// scheduler that launched (ssh-… / local-…).
+function sshLaunchOutcome(ran, scheduler = 'ssh') {
+  const jobId = `${scheduler}-${Date.now()}`
   const launchOut = (ran.stdout || '').trim()
   const replayDone = launchOut.includes('already completed')
   const started = launchOut.includes('__STARTED__')
@@ -588,7 +593,8 @@ async function launchLsfJob(channel, { plan, remoteDir, remotePython, overwrite,
   }
 }
 
-// The job record both remote schedulers write. Without a `launch` it holds
+// The job record every remote scheduler writes (lsf, ssh, and the
+// out-of-cluster local run). Without a `launch` it holds
 // every field the launch does not supply: the provisional `submitting`
 // record of a background submit, or its terminal `submit_failed` form with
 // `failed` = { step, error }. With one it is the complete record plus the
@@ -671,6 +677,9 @@ function startBackgroundSubmit({
 async function runBackgroundSubmit({
   ctx, handle, signal, args, runDir, plan, target, scheduler, inCluster, remotePython,
 }) {
+  // The two detached launches (ssh, and out-of-cluster local on the login
+  // node) share the launch; only lsf asks a queue.
+  const detached = scheduler !== 'lsf'
   const channel = buildChannel(ctx, { alias: target.alias, inCluster, signal })
   const overwrite = args.overwrite === true
   const node = args.lsf_node != null ? String(args.lsf_node) : null
@@ -701,13 +710,13 @@ async function runBackgroundSubmit({
     step = 'launch'
     launchSent = true
     const launchChannel = buildChannel(ctx, { alias: target.alias, inCluster, signal: null })
-    const launch = scheduler === 'ssh'
-      ? sshLaunchOutcome(await launchSshWorker(launchChannel, { plan, remoteDir, remotePython, overwrite }))
+    const launch = detached
+      ? sshLaunchOutcome(await launchSshWorker(launchChannel, { plan, remoteDir, remotePython, overwrite }), scheduler)
       : await launchLsfJob(launchChannel, { plan, remoteDir, remotePython, overwrite, node })
     writeJob(runDir, remoteJobRecord({
       scheduler, args, target, plan, remoteDir, launch, inCluster, runDir, bgJobId: handle.id,
     }))
-    handle.append(`${scheduler === 'ssh' ? 'worker' : 'bsub'} ${launch.jobId} ${launch.state} -> ${remoteDir}\n`)
+    handle.append(`${detached ? 'worker' : 'bsub'} ${launch.jobId} ${launch.state} -> ${remoteDir}\n`)
     for (const w of launch.warnings) handle.append(`warning: ${w}\n`)
     return { status: 'completed', detail: `${scheduler} job ${launch.jobId} ${launch.state}` }
   } catch (e) {
@@ -755,19 +764,19 @@ export function batchTools(ctx) {
     {
       name: 'batch_submit',
       description: 'Submit a batch: stages the run dir + worker scripts, starts the worker, verifies startup, '
-        + 'writes .batch_job.json, returns a non-terminal state; ALL monitoring and light-result retrieval go '
-        + 'through batch_poll. Scheduler semantics and the whole sweep workflow: the batch-sweep skill. '
-        + 'Idempotent against replays (flock + markers; overwrite waives). Grid shaping: exactly ONE sweep '
+        + 'writes .batch_job.json, returns a non-terminal state; ALL monitoring + light-result retrieval go '
+        + 'through batch_poll. Scheduler semantics + sweep workflow: the batch-sweep skill. '
+        + 'Idempotent vs replays (flock + markers; overwrite waives). Grid shaping: exactly ONE sweep '
         + 'level per spectre run — no single-point-per-run splitting, no multi-level sweeps in one deck '
         + '(extra dimensions iterate as batch points); scans above the session\'s Max points '
         + 'per scan (default 100) are rejected — split into batches. ABORT: a launched worker keeps running '
-        + 'by design; an aborted submit leaves the remote state UNCERTAIN — re-verify before re-submitting.',
+        + 'by design; an aborted submit leaves the remote state UNCERTAIN — re-verify before resubmitting.',
       parameters: {
         run_dir: { type: 'string', required: true, description: 'Local run dir (template + sweep_config.json)' },
-        remote_dir: { type: 'string', description: 'Remote batch dir (auto-named under remote_root/RawResults when omitted)' },
+        remote_dir: { type: 'string', description: 'Remote batch dir (auto-named under remote_root/RawResults if omitted)' },
         remote_root: { type: 'string', description: 'Fence for remote_dir (default: project value)' },
         worker: { type: 'string', required: true, description: 'Worker script (scripts-relative or absolute)' },
-        worker_args: { type: 'array', items: { type: 'string' }, description: 'Worker args (spectre-cmd pin appended unless present)' },
+        worker_args: { type: 'array', items: { type: 'string' }, description: 'Worker args (spectre-cmd pin appended if absent)' },
         machine_id: { type: 'string', description: 'dsh-ssh alias (default: project machine)' },
         remote_python: { type: 'string', description: 'Interpreter, ABSOLUTE path only (default: project pin)' },
         remote_scripts_dir: { type: 'string', description: 'Default <remote_root>/.harnessams/scripts' },
@@ -775,7 +784,7 @@ export function batchTools(ctx) {
         files: { type: 'array', items: { type: 'string' } },
         queue: { type: 'string' },
         scheduler: { type: 'string', enum: ['lsf', 'ssh', 'local'],
-          description: 'lsf (default) = bsub; ssh = detached nohup, no per-run deadline; local = this host, in-cluster' },
+          description: 'lsf (default) = bsub; ssh = detached nohup, no per-run deadline; local = direct run: this host (in-cluster) or the login node' },
         lsf_node: { type: 'string', description: 'bsub -m host pin (repeat submits spread nodes)' },
         job_name: { type: 'string' },
         sync_scripts: { type: 'boolean' },
@@ -867,11 +876,10 @@ export function batchTools(ctx) {
         // are local copies on the shared filesystem — scheduler=ssh still
         // executes over ssh, on any other node.
         const inCluster = settings.cluster_env === 'in-cluster'
-        if (scheduler === 'local') {
-          if (!inCluster) {
-            throw new Error('scheduler=local requires cluster_env=in-cluster (an out-of-cluster host cannot run '
-              + 'the worker — use scheduler="ssh" or "lsf")')
-          }
+        if (scheduler === 'local' && inCluster) {
+          // in-cluster local: the worker is a detached process on THIS host.
+          // Out-of-cluster, scheduler=local is the login-node run — it takes
+          // the remote chain below like every other remote scheduler.
           const local = await submitLocal(args, runDir, settings, projectPath, turnSignal)
           local.warnings = [...preCheckWarnings, ...(local.warnings || [])]
           return local
@@ -886,7 +894,10 @@ export function batchTools(ctx) {
           throw new Error(`invalid lsf_node ${JSON.stringify(args.lsf_node)} (a host name or a space-separated host list — it is passed to bsub -m)`)
         }
         const remoteRootArg = args.remote_root || settings.remote_root || undefined
-        const sshExec = scheduler === 'ssh' || !inCluster
+        // The two detached launches (ssh, and out-of-cluster local on the
+        // login node) share the channel and the launch; only lsf asks a queue.
+        const detached = scheduler !== 'lsf'
+        const sshExec = detached || !inCluster
         let target
         if (!sshExec) {
           // in-cluster LSF: no ssh hop, no machine — bsub runs right here
@@ -904,13 +915,16 @@ export function batchTools(ctx) {
         // the callTool race; transfers get the race (sftp has no abort path —
         // the orphaned upload is harmless, re-staging is idempotent).
         const channel = buildChannel(ctx, { alias: target.alias, inCluster, signal: turnSignal })
-        if (sshExec && Array.isArray(target.machine?.proxyJump) && target.machine.proxyJump.length === 0) {
+        if (sshExec && scheduler !== 'local'
+          && Array.isArray(target.machine?.proxyJump) && target.machine.proxyJump.length === 0) {
           // 2026-11-26 ruling: a dsh-ssh entry without ProxyJump (the second
           // hop) still runs — DIRECT, never blocked — but the submit result
           // says so, because a compute node that is only reachable through a
           // login host will burn the connect budget instead of working. An
           // alias entirely absent from the registry still fails up front in
-          // resolveMachine (that half stays an error).
+          // resolveMachine (that half stays an error). The out-of-cluster
+          // local run is the exception: it targets the login node by
+          // definition, so a direct connection is the point, not a gap.
           preCheckWarnings.push(`machine_id ${target.machine.id} has no ProxyJump (second hop) configured in dsh-ssh — `
             + 'running a direct connection; add the jump chain in the dsh-ssh panel if this host is not directly reachable')
         }
@@ -935,10 +949,10 @@ export function batchTools(ctx) {
         await probeExisting(channel, remoteDir, { overwrite: args.overwrite })
         await uploadScriptsAndAssets(channel, plan, target)
         await uploadRunFiles(channel, plan.files, remoteDir)
-        const launch = scheduler === 'ssh'
+        const launch = detached
           ? sshLaunchOutcome(await launchSshWorker(channel, {
             plan, remoteDir, remotePython, overwrite: args.overwrite === true,
-          }))
+          }), scheduler)
           : await launchLsfJob(channel, {
             plan, remoteDir, remotePython, overwrite: args.overwrite === true,
             node: args.lsf_node != null ? String(args.lsf_node) : null,
@@ -948,8 +962,8 @@ export function batchTools(ctx) {
           ok: true,
           job_id: launch.jobId,
           state: launch.state,
-          // the ssh result names its scheduler; the lsf one never did
-          ...(scheduler === 'ssh' ? { scheduler } : {}),
+          // a detached launch (ssh / login-node local) names its scheduler; the lsf one never did
+          ...(detached ? { scheduler } : {}),
           remote_dir: remoteDir,
           scripts_dir: plan.scriptsRoot,
           warnings: [...preCheckWarnings, ...launch.warnings],
@@ -973,7 +987,7 @@ export function batchTools(ctx) {
         remote_root: { type: 'string', description: 'Remote root override' },
         remote_dir: { type: 'string', description: 'Remote dir override' },
         job_id: { type: 'string', description: 'Job id override' },
-        scheduler: { type: 'string', enum: ['lsf', 'ssh', 'local'], description: 'lsf (default) = bjobs; ssh = progress files; local = run dir files' },
+        scheduler: { type: 'string', enum: ['lsf', 'ssh', 'local'], description: 'lsf (default) = bjobs; ssh / out-of-cluster local = progress files; in-cluster local = run dir files' },
         wait_sec: { type: 'integer', description: 'Blocking wait seconds, re-poll ~5 s apart (cap 600); 0 = snapshot' },
         project: { type: 'string', description: 'Workspace override (default: calling session)' },
       },
@@ -1059,10 +1073,12 @@ export function batchTools(ctx) {
           + 'or pass job_id')
         if (!/^[\w.-]+$/.test(jobId)) throw new Error(`invalid job_id ${JSON.stringify(jobId)} (word/dot/dash only — it is joined into local paths)`)
         let scheduler = args.scheduler || job?.scheduler || 'lsf'
-        if (scheduler === 'local') {
-          // Local submission: the run directory IS the truth — read the shared
-          // ladder (sweep_progress.json -> .worker_started -> .batch_job.json
-          // -> sweep_config.json), same wait loop, no ssh.
+        if (scheduler === 'local' && job?.cluster_env !== 'out-of-cluster') {
+          // In-cluster local submission: the run directory IS the truth — read
+          // the shared ladder (sweep_progress.json -> .worker_started ->
+          // .batch_job.json -> sweep_config.json), same wait loop, no ssh.
+          // (An out-of-cluster scheduler=local job — the login-node run — is a
+          // remote batch like ssh: it takes the remote poll below.)
           const frame = await pollUntilTerminal({
             waitSec, signal: turnSignal,
             isTerminal: (f) => TERMINAL_POLL_STATES.has(f.state),
@@ -1083,10 +1099,11 @@ export function batchTools(ctx) {
         // Remote-side channel mirrors the submit matrix: an in-cluster LSF job
         // (no machine in the job file) polls locally — bjobs and the progress
         // files live on this host's shared filesystem; everything else polls
-        // over ssh on the job's machine. cluster_env falls back to the
-        // session-project settings (AGENTS.md-overlaid, D-002).
+        // over ssh on the job's machine — the detached launches (ssh, and the
+        // out-of-cluster local run) read the progress files there. cluster_env
+        // falls back to the session-project settings (AGENTS.md-overlaid, D-002).
         const inCluster = (job?.cluster_env ?? settings.cluster_env) === 'in-cluster'
-        const sshExec = scheduler === 'ssh' || !inCluster
+        const sshExec = scheduler !== 'lsf' || !inCluster
         // D-004 shared source: while this call ticks, the session card polls
         // /api/progress-remote with this call's exec.callId and is served the
         // frames published below straight from memory (core/pollframes.js) —

@@ -8,8 +8,8 @@
 //                      2026-11-25) -> batch_submit (which runs the SmartAnaSim
 //                      spectre_pre_check netlist gate internally) -> batch_poll ->
 //                      the standalone parser run directly -> pointwise verify
-//                      (local), or batch_submit/poll (remote LSF/ssh) ->
-//                      remote parse+verify -> psf CSV download + cross-check
+//                      (local), or batch_submit/poll (remote LSF/ssh/local)
+//                      -> remote parse+verify -> psf CSV download + cross-check
 //                      (an LSF failure is diagnosed and retried once with
 //                      scheduler=ssh, when an ssh target is configured).
 //   simulator=none     no simulation: the bundled golden dataset (src/selfcheck/
@@ -1141,7 +1141,11 @@ function runChannel(run, { withSignal = true } = {}) {
 
 async function remoteSpectreChain(run) {
   const { ctx, settings } = run._priv
-  const primary = settings.scheduler === 'ssh' ? 'ssh' : 'lsf'
+  // The configured scheduler is the primary attempt: lsf (bsub), ssh (another
+  // node) or local (the out-of-cluster login-node run — the remote single
+  // machine). The two detached launches share the worker-start gate and the
+  // launch-scale budget below; only lsf asks a queue.
+  const primary = ['ssh', 'local'].includes(settings.scheduler) ? settings.scheduler : 'lsf'
 
   // staging: template + sweep_config + both verify flavors ride along (the
   // compute language can be switched without re-staging)
@@ -1171,7 +1175,7 @@ async function remoteSpectreChain(run) {
         remote_root: settings.remote_root,
         scheduler,
         project: run._priv.project.path,
-      }, { timeoutMs: scheduler === 'ssh' ? 660_000 : 900_000, signal: run._priv.cancel.controller.signal })
+      }, { timeoutMs: scheduler === 'lsf' ? 900_000 : 660_000, signal: run._priv.cancel.controller.signal })
       const job = readJob(staging)
       if (r.isError || !job) ok = false
       // failure-first: the error text leads; a leftover job record from the
@@ -1200,8 +1204,9 @@ async function remoteSpectreChain(run) {
     let ok = true
     for (const topo of TOPOS) {
       const staging = path.join(run.runDir, 'remote', topo)
-      if (scheduler === 'ssh') {
-        // the worker-start gate: a detached ssh submit (D-004) returns before
+      if (scheduler !== 'lsf') {
+        // the worker-start gate: a detached submit (ssh, or the out-of-cluster
+        // local run — D-004) returns before
         // the worker sweeps, so wait for the first progress marker with 2 s
         // direct probes, THEN poll — and the poll loop below runs ssh chains
         // to a terminal state exactly like lsf (the old one-round ssh break
@@ -1232,11 +1237,13 @@ async function remoteSpectreChain(run) {
     return { ok, result: ok ? 'completed 9/9 (both topos)' : 'batch not completed', detail: details.join('\n').slice(0, 1200) }
   })
 
-  const s1 = await submitStep(primary, primary === 'lsf' ? 'LSF' : 'ssh', false)
+  const s1 = await submitStep(primary, primary === 'lsf' ? 'LSF' : primary, false)
   const p1 = await pollStep(primary, s1.ok === true)
   let good = { scheduler: primary, ok: s1.ok === true && p1.ok === true }
 
-  if (!good.ok && primary !== 'ssh') {
+  // The fallback is the LSF->ssh retry only: a failed local (login-node) run
+  // has no other node to retry on — the end-of-run diagnosis takes it.
+  if (!good.ok && primary === 'lsf') {
     if (run._priv.cancel.requested) throw new SelfcheckCancelled()
     // A scheduler=ssh retry needs an ssh target: without machine_id (in-cluster
     // LSF-only project) there is no fallback at all — say so instead of trying.

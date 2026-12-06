@@ -38,7 +38,11 @@ const CONFIG_FILE = 'workspace_config.json'
 const ENUMS = {
   cluster_env: ['in-cluster', 'out-of-cluster'],
   run_mode: ['local', 'remote'],
-  scheduler: ['lsf', 'ssh'],
+  // scheduler=local is the out-of-cluster login-node run (the remote single
+  // machine): the worker starts directly on the dsh-ssh host, no queue and no
+  // second hop. In-cluster local work is run_mode=local — there the scheduler
+  // only picks between lsf and ssh (the coupling lives in validateSettings).
+  scheduler: ['lsf', 'ssh', 'local'],
   simulator: ['spectre', 'none'],
   selfcheck_end_action: ['inject', 'session'],
   compute_script_local: ['python', 'js'],
@@ -453,7 +457,8 @@ export function validateSettingValue(key, value) {
 // remote mode requires remote_root always and machine_id unless in-cluster LSF
 // is the only remote channel; out-of-cluster forbids local mode entirely
 // (2026-11-29, projects are remote-only — the host cannot run the worker or
-// spectre). Per-key rules come from validateSettingValue (single
+// spectre); scheduler=local is the out-of-cluster login-node run only.
+// Per-key rules come from validateSettingValue (single
 // authority); the coupling checks below are this function's own.
 export function validateSettings(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) {
@@ -474,6 +479,10 @@ export function validateSettings(input) {
   }
   if (out.cluster_env === 'out-of-cluster' && out.run_mode === 'local') {
     return { error: 'run_mode=local requires cluster_env=in-cluster (out-of-cluster projects are remote-only)' }
+  }
+  if (out.scheduler === 'local' && out.cluster_env !== 'out-of-cluster') {
+    return { error: 'scheduler=local requires cluster_env=out-of-cluster (it runs the worker directly on the remote '
+      + 'login node, a single machine; in-cluster local work is run_mode=local, with lsf or ssh as the scheduler)' }
   }
   return { settings: out }
 }

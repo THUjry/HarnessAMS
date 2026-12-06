@@ -9,9 +9,11 @@
 //     recorded flattened for the payload assertions (the wrapper-shape
 //     contract itself lives in server.test.mjs's execRemote regex test);
 //   - runs the REAL batch_* tools (makeTool(toolDefinitions(ctx))) so submit/
-//     poll logic is exercised for real against the mocked remote; local
-//     submissions (scheduler=local) are intercepted to lay down the worker's
-//     output + job file, which the REAL batch_poll local branch then reads;
+//     poll logic is exercised for real against the mocked remote; the
+//     in-cluster local chain's submissions (scheduler=local, no remote root)
+//     are intercepted to lay down the worker's output + job file, which the
+//     REAL batch_poll local branch then reads (the out-of-cluster login-node
+//     run carries machine/root and rides the real tool against the ssh mock);
 //   - fakes the SmartAnaSim boundary at assemble only (real bundled gen
 //     script); parsing is script-face — the parse step runs
 //     the fixture parser written into the dummy scripts root, which emits the
@@ -353,7 +355,10 @@ function makeHarness({ scenario = {} }) {
           return reply({ isError: true, value: { text: String(e?.message ?? e) } })
         }
       }
-      if (name === 'batch_submit' && args.scheduler === 'local') {
+      // the in-cluster local chain's submit carries no remote root; the
+      // out-of-cluster login-node run (scheduler=local WITH machine/root)
+      // rides the real batch tool against the ssh mock, like ssh and lsf
+      if (name === 'batch_submit' && args.scheduler === 'local' && !args.remote_root) {
         // the re-entry hang point for a local submit — one-shot, like the
         // poll hang: a second local submit later in the chain must not hang
         if (scenario.hangTool === 'batch_submit' && !hangUsed) {
@@ -684,6 +689,17 @@ test('settings: defaults, validation, persistence, workspace section', async () 
     remote_root: '/home/op/sim' }).error)
   assert.match(validateSettings({ ...defaultSettings(), cluster_env: 'in-cluster', run_mode: 'remote',
     remote_root: '/home/op/sim', scheduler: 'ssh' }).error, /requires machine_id/)
+  // scheduler=local is the out-of-cluster login-node run: legal there with a
+  // machine + root, refused in-cluster (local work there is run_mode=local)
+  const loginNode = { ...defaultSettings(), run_mode: 'remote', machine_id: 'm1', remote_root: '/home/op/sim' }
+  assert.ok(!validateSettings({ ...loginNode, scheduler: 'local' }).error)
+  assert.equal(validateSettings({ ...loginNode, scheduler: 'local' }).settings.scheduler, 'local')
+  assert.match(validateSettings({ ...loginNode, scheduler: 'local', cluster_env: 'in-cluster' }).error,
+    /scheduler=local requires cluster_env=out-of-cluster/)
+  assert.match(validateSettings({ ...defaultSettings(), cluster_env: 'in-cluster', scheduler: 'local' }).error,
+    /scheduler=local requires cluster_env=out-of-cluster/)
+  assert.match(validateSettings({ ...loginNode, scheduler: 'local', machine_id: null }).error, /requires machine_id/)
+  assert.match(validateSettings({ ...loginNode, scheduler: 'local', remote_root: null }).error, /requires remote_root/)
   assert.match(validateSettings({ ...defaultSettings(), selfcheck_remote_dir: 'a/../b' }).error, /must not contain/)
   assert.match(validateSettings({ ...defaultSettings(), remote_root: 'rel/path' }).error, /absolute remote path/)
   assert.match(validateSettings({ ...defaultSettings(), remote_root: '/a/../b' }).error, /must not contain/)
@@ -2006,7 +2022,7 @@ test('client static contract: keys bilingual, tool funnel wired, staged table, p
     'pset.title', 'pset.rootLabel', 'pset.dirLocalHint', 'pset.dirRemoteRel',
     'pset.colMode', 'pset.colMachine', 'pset.colSched',
     'pset.colSim', 'pset.colCompLocal', 'pset.colCompRemote', 'pset.mode.local', 'pset.mode.remote',
-    'pset.sched.lsf', 'pset.sched.ssh', 'pset.sim.spectre', 'pset.sim.none', 'pset.comp.python',
+    'pset.sched.lsf', 'pset.sched.ssh', 'pset.sched.local', 'pset.sim.spectre', 'pset.sim.none', 'pset.comp.python',
     'pset.comp.js', 'pset.noMachine', 'pset.saveFailed', 'pset.unsaved', 'pset.confirmBtn',
     'pset.stagedHint',
     'selfchk.desc', 'selfchk.run', 'selfchk.running', 'selfchk.startFailed',
@@ -2210,6 +2226,70 @@ test('flow: spectre + remote scheduler=ssh — a dead channel in the gate fails 
     const poll = run.steps.find((s) => s.item.includes('batch_poll'))
     assert.equal(poll.ok, false)
     assert.match(String(poll.detail), /ssh channel unusable/)
+  } finally {
+    f.restoreAll()
+    await rmRetry(f.tmp)
+  }
+})
+
+// ---- scheduler=local out-of-cluster: the login-node run --------------------
+
+test('flow: spectre + remote scheduler=local — the login-node run: detached launch, worker-start gate, progress-file poll, no fallback', async () => {
+  const f = await startFlow({
+    settings: { run_mode: 'remote', machine_id: 'node1', remote_root: '/home/op/sim', scheduler: 'local' },
+    scenario: { gateProbes: 1 },
+  })
+  try {
+    assert.ok(f.start.runId, f.start.error)
+    const run = await waitDone(f.start.runId, f.projectPath)
+    assert.equal(run.summary.ok, true, JSON.stringify(run.steps.map((s) => [s.item, s.ok, s.result, s.detail])))
+    assert.equal(run.summary.remote, 'ok')
+    assert.equal(run.summary.fallback, undefined)
+    // one submit + one poll, both the primary local attempt
+    const sched = run.steps.filter((s) => s.settingColumn === 'scheduler')
+    assert.equal(sched.length, 2)
+    assert.ok(sched.every((s) => s.ok === true && s.attempt === 'primary'))
+    assert.match(sched[0].item, /\(LPF\+HPF, local\)/)
+    assert.match(sched[1].result, /completed 9\/9/)
+    // the submit went through the REAL batch tool: the detached guard block
+    // on the configured alias, once per topology, and the job records name
+    // the login-node run dirs the remote verify then parses in place
+    const submits = f.ctx.__execLog.filter((x) => x.name === 'batch_submit')
+    assert.equal(submits.length, 2)
+    assert.ok(submits.every((x) => x.arguments.scheduler === 'local' && x.arguments.machine_id === 'node1'))
+    const launches = f.ctx.__execLog.filter((x) => x.name === 'ssh_exec' && String(x.arguments.command).includes('nohup sh -c'))
+    assert.equal(launches.length, 2)
+    assert.ok(launches.every((x) => x.arguments.alias === 'node1'))
+    const verify = f.ctx.__execLog.filter((x) => x.name === 'ssh_exec' && String(x.arguments.command).includes('spectre_psf_parse.py'))
+    assert.deepEqual(verify.map((x) => /(lpf|hpf)_local/.exec(String(x.arguments.command))?.[1]).sort(), ['hpf', 'lpf'],
+      'the remote verify parses inside each login-node run dir')
+    const polls = f.ctx.__execLog.filter((x) => x.name === 'ssh_exec' && String(x.arguments.command).includes('__BJOB__'))
+    assert.ok(polls.length >= 2 && polls.every((x) => !String(x.arguments.command).includes('bjobs')),
+      'a login-node run polls the progress files, never bjobs')
+  } finally {
+    f.restoreAll()
+    await rmRetry(f.tmp)
+  }
+})
+
+test('flow: spectre + remote scheduler=local — a failed login-node run fails the verdict; the ssh fallback is the LSF retry only', async () => {
+  const f = await startFlow({
+    settings: { run_mode: 'remote', machine_id: 'node1', remote_root: '/home/op/sim', scheduler: 'local' },
+    scenario: { sshRunFail: true },
+  })
+  try {
+    assert.ok(f.start.runId, f.start.error)
+    await waitDone(f.start.runId, f.projectPath)
+    const run = await waitDiagnoses(f.start.runId, f.projectPath, 1)
+    assert.equal(run.summary.remote, 'failed')
+    assert.equal(run.summary.ok, false)
+    assert.equal(run.summary.fallback, undefined)
+    const sched = run.steps.filter((s) => s.settingColumn === 'scheduler')
+    assert.equal(sched.length, 2) // submit + poll only: no other node to retry on
+    assert.ok(sched.every((s) => s.ok === false))
+    const submits = f.ctx.__execLog.filter((x) => x.name === 'batch_submit')
+    assert.ok(submits.length > 0 && submits.every((x) => x.arguments.scheduler === 'local'),
+      'no ssh fallback submit was issued')
   } finally {
     f.restoreAll()
     await rmRetry(f.tmp)

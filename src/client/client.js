@@ -71,7 +71,7 @@ window.__ModuleLoader__.load({
         'guide.s1t': '工作方式：本地还是远程',
         'guide.s1': '本地 — spectre 本地闭环（SmartAnaSim 网表预检＋手搓 run 目录＋batch_submit 本机后台扫批＋脚本解析＋报告；需本机自备 Spectre）。远程 — 机器（主机别名与凭据）在 dsh-ssh 插件里配置管理；远端根路径是各项目自己的设置（项目总览设置表「远端根路径」行）。集群外项目固定为远程。',
         'guide.s2t': '提交作业方式',
-        'guide.s2': '统一走 batch_submit，调度语义随工作环境（控制台页「核心配置」开关）：集群内 — local 本机后台运行、ssh 到其他节点运行、lsf 本机直接 bsub（共享文件系统，文件不经 ssh）；集群外 — local 不可用、ssh 在 ssh 节点运行（第二跳走 dsh-ssh 代理配置）、lsf 先经 dsh-ssh 到集群再 bsub。进度与取回用 batch_poll（完成时自动拉回 sweep_progress.json 与 errlog.txt）。',
+        'guide.s2': '统一走 batch_submit，调度语义随工作环境（控制台页「核心配置」开关）：集群内 — local 本机后台运行、ssh 到其他节点运行、lsf 本机直接 bsub（共享文件系统，文件不经 ssh）；集群外 — local 在登录节点直接运行（远程单机，无第二跳）、ssh 经第二跳到其他节点运行（跳链走 dsh-ssh 代理配置）、lsf 先经 dsh-ssh 到集群再 bsub。进度与取回用 batch_poll（完成时自动拉回 sweep_progress.json 与 errlog.txt）。',
         'guide.s2slurm': 'slurm —— 暂不支持。',
         'guide.s3t': '工作区位置',
         'guide.s3': '配置＝各工作区自己的 .harnessams/workspace_config.json 单文件（运行设置含远端根路径、脚本目录、plotly、回收站）。远程 — 路径即远端真实路径（dsh-ssh 按别名直达，无本地镜像）。',
@@ -262,7 +262,7 @@ window.__ModuleLoader__.load({
         'pset.envHint': '本机是否身处集群共享文件系统；集群内工作暂时停用，拨杆已锁定',
         'envc.title': '切换工作环境',
         'envc.bodyIn': '切换到「集群内」：本机即集群节点（共享文件系统）——local 本机运行、ssh 到其他节点运行、lsf 本机直接 bsub；文件不再经 ssh 传输。',
-        'envc.bodyOut': '切换到「集群外」：远程操作经 dsh-ssh——local 不可用、ssh 在 ssh 节点运行（第二跳走 dsh-ssh 代理配置）、lsf 先 ssh 到集群再 bsub；文件经 ssh 上传/取回。',
+        'envc.bodyOut': '切换到「集群外」：远程操作经 dsh-ssh——local 在登录节点直接运行（远程单机）、ssh 经第二跳到其他节点运行（跳链走 dsh-ssh 代理配置）、lsf 先 ssh 到集群再 bsub；文件经 ssh 上传/取回。',
         'envc.ok': '确认切换',
         'pset.colSched': '调度器',
         'pset.colSim': '仿真器',
@@ -276,6 +276,7 @@ window.__ModuleLoader__.load({
         'pset.mode.remote': '远程',
         'pset.sched.lsf': 'LSF 队列',
         'pset.sched.ssh': 'SSH 运行',
+        'pset.sched.local': '登录节点直接运行',
         'pset.sim.spectre': 'spectre',
         'pset.sim.none': 'none（免仿真）',
         'pset.comp.python': 'python',
@@ -372,7 +373,7 @@ window.__ModuleLoader__.load({
         'guide.s1t': 'Working mode: local or remote',
         'guide.s1': 'Local — the spectre loop runs on this machine (SmartAnaSim netlist pre-check + a hand-written run directory + batch_submit local background sweeps + script parsing + report; Spectre must be installed locally). Remote — hosts (aliases and credentials) are configured and managed in the dsh-ssh plugin; each remote root is a per-project setting (the “Remote root” row of the project overview settings table). Out-of-cluster projects are remote-only.',
         'guide.s2t': 'Job submission',
-        'guide.s2': 'Everything goes through batch_submit, with scheduler semantics set by the working environment (the console page\'s Core-configuration switch): in-cluster — local runs in the background on this host, ssh runs on another node, lsf submits bsub locally (shared filesystem; files never cross ssh); out-of-cluster — local is unavailable, ssh runs on the ssh node (a second hop goes through the dsh-ssh proxy config), lsf submits through dsh-ssh. Monitor and retrieve with batch_poll (a finished batch pulls sweep_progress.json and errlog.txt back automatically).',
+        'guide.s2': 'Everything goes through batch_submit, with scheduler semantics set by the working environment (the console page\'s Core-configuration switch): in-cluster — local runs in the background on this host, ssh runs on another node, lsf submits bsub locally (shared filesystem; files never cross ssh); out-of-cluster — local runs directly on the login node (a remote single machine, no second hop), ssh runs on another node through a second hop (the dsh-ssh proxy config), lsf submits through dsh-ssh. Monitor and retrieve with batch_poll (a finished batch pulls sweep_progress.json and errlog.txt back automatically).',
         'guide.s2slurm': 'slurm — not supported yet.',
         'guide.s3t': 'Workspace location',
         'guide.s3': 'Config = each workspace\'s own single file .harnessams/workspace_config.json (run settings incl. the remote root, script dir, plotly, trash). Remote — paths are the real remote paths (dsh-ssh goes by alias, no local mirror).',
@@ -563,7 +564,7 @@ window.__ModuleLoader__.load({
         'pset.envHint': 'whether this host sits on the cluster\'s shared filesystem; in-cluster work is temporarily suspended (switch locked)',
         'envc.title': 'Switch working environment',
         'envc.bodyIn': 'Switch to in-cluster: this host is itself a cluster node on the shared filesystem — local runs here, ssh runs on another node, lsf submits bsub locally; files never cross ssh.',
-        'envc.bodyOut': 'Switch to out-of-cluster: remote work goes through dsh-ssh — local is unavailable, ssh runs on the ssh node (a second hop goes through the dsh-ssh proxy config), lsf submits through the cluster\'s ssh node; files upload/fetch over ssh.',
+        'envc.bodyOut': 'Switch to out-of-cluster: remote work goes through dsh-ssh — local runs directly on the login node (a remote single machine), ssh runs on another node through a second hop (the dsh-ssh proxy config), lsf submits through the cluster\'s ssh node; files upload/fetch over ssh.',
         'envc.ok': 'Switch',
         'pset.colSched': 'Scheduler',
         'pset.colSim': 'Simulator',
@@ -577,6 +578,7 @@ window.__ModuleLoader__.load({
         'pset.mode.remote': 'remote',
         'pset.sched.lsf': 'LSF queue',
         'pset.sched.ssh': 'ssh run',
+        'pset.sched.local': 'Login node (direct run)',
         'pset.sim.spectre': 'spectre',
         'pset.sim.none': 'none (no simulation)',
         'pset.comp.python': 'python',
@@ -1999,7 +2001,11 @@ window.__ModuleLoader__.load({
       // remote-root line above the table (browse-only — no free-typed paths)
       { id: 'scheduler', labelKey: 'pset.colSched', column: 'scheduler',
         visible: (s) => s.run_mode === 'remote' && s.simulator === 'spectre',
-        options: [['lsf', 'pset.sched.lsf'], ['ssh', 'pset.sched.ssh']] },
+        // local (the login-node run) is an out-of-cluster schedule only:
+        // in-cluster local work is run_mode=local, where the scheduler picks
+        // lsf or ssh (the server refuses the other combination)
+        options: (s) => [['lsf', 'pset.sched.lsf'], ['ssh', 'pset.sched.ssh'],
+          ...(s.cluster_env === 'out-of-cluster' ? [['local', 'pset.sched.local']] : [])] },
       { id: 'simulator', labelKey: 'pset.colSim', column: 'simulator',
         options: [['spectre', 'pset.sim.spectre'], ['none', 'pset.sim.none']] },
       { id: 'compute_script_local', labelKey: 'pset.colCompLocal', column: 'compute_local',
@@ -2120,9 +2126,16 @@ window.__ModuleLoader__.load({
             machines.map((m) => h('option', { key: m.id, value: m.id },
               txt(m.name || m.host) + (m.host && m.host !== m.name ? ' · ' + txt(m.host) : ''))))
         }
+        // options may follow the draft (the scheduler row offers local
+        // out-of-cluster only); a stored value outside the offered list — a
+        // hand-edited config — stays selectable, marked "?" like the machine
+        // cell, so the cell never displays a value the draft does not hold
+        const opts = typeof c.options === 'function' ? c.options(draft) : c.options
+        const kept = draft[c.id] != null && !opts.some(([v]) => v === draft[c.id])
+          ? [[draft[c.id], null]] : []
         return h('select', { className: 'hams-select', value: draft[c.id] ?? '',
           onChange: (e) => onChange(c.id, e.target.value) },
-          c.options.map(([v, k]) => h('option', { key: v, value: v }, tr(k))))
+          [...opts, ...kept].map(([v, k]) => h('option', { key: v, value: v }, k ? tr(k) : txt(String(v)) + ' ?')))
       }
       const resultCell = (c) => {
         // An unselected remote node beats every other cell state (dirty

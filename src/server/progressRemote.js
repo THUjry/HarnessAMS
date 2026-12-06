@@ -1,6 +1,7 @@
 // Remote live progress for the batch_poll session card (client.js useSimProgress,
 // D-004): reads the batch's own progress files on the executing side — over the
-// dsh-ssh exec funnel, or locally through the ctx.shell seam for an in-cluster
+// dsh-ssh exec funnel (every out-of-cluster job, the login-node local run
+// included), or locally through the ctx.shell seam for an in-cluster
 // LSF job (no machine in the job file; bjobs and the progress files live on
 // this host's shared filesystem) — the same pollCommand one-shot the
 // batch_poll tool runs, minus the queue-id ceremony. Everything the poll needs
@@ -38,7 +39,9 @@ const remoteCache = new Map() // resolved runDir -> { ts, promise }
 // unreachable shape the client renders as "keep last frame + note".
 async function pollRemoteJob(ctx, runDir, job) {
   try {
-    const scheduler = job.scheduler === 'ssh' ? 'ssh' : 'lsf'
+    // lsf asks bjobs; the detached launches (ssh, out-of-cluster local) read
+    // the progress files alone
+    const scheduler = job.scheduler === 'local' ? 'local' : job.scheduler === 'ssh' ? 'ssh' : 'lsf'
     const jobId = String(job.job_id ?? '')
     if (!/^[\w.-]+$/.test(jobId)) throw new Error(`job file has no usable job_id (${jobId || 'none'})`)
     // In-cluster LSF (no machine recorded): poll through the local shell seam
@@ -90,10 +93,12 @@ function pendingSubmitPayload(job, runDir) {
 export async function progressRemotePayload(ctx, runDir, callId) {
   const dir = String(runDir ?? '').trim()
   const job = dir ? readJob(dir) : null
-  if (!job || job.scheduler === 'local') {
-    // Not a submitted batch (local sweep / plain directory), or a scheduler=local
-    // one — the run directory IS the truth on this host: local semantics,
-    // identical to /api/progress (the client normalizes both shapes alike).
+  if (!job || (job.scheduler === 'local' && job.cluster_env !== 'out-of-cluster')) {
+    // Not a submitted batch (local sweep / plain directory), or an in-cluster
+    // scheduler=local one — the run directory IS the truth on this host: local
+    // semantics, identical to /api/progress (the client normalizes both
+    // shapes alike). An out-of-cluster scheduler=local job (the login-node
+    // run) is a remote batch and takes the poll below.
     // Without the local branch the endpoint tried to resolve a remote machine
     // off a job file that has none, answered `unreachable`, and the card froze
     // on its first frame (2026-11-23 instance check).

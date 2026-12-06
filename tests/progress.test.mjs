@@ -396,6 +396,27 @@ test('progress: GET /api/progress-remote answers remote truth, local fallback, f
     assert.equal(asLocalJob.body.status, 'submitted')
     assert.equal(ssh.calls.length, 0, 'a local job costs no ssh call')
 
+    // an out-of-cluster scheduler=local job (the login-node run) IS a remote
+    // batch: the poll crosses dsh-ssh on the job's machine and reads the
+    // progress files alone — no bjobs
+    const loginJob = path.join(proj, 'RawResults', 'Sim2_20261122_batch1')
+    await mkdir(loginJob, { recursive: true })
+    await writeFile(path.join(loginJob, '.batch_job.json'), JSON.stringify({
+      job_id: 'local-7', machine_id: 'node1', remote_root: '/home/op/sim',
+      remote_dir: '/home/op/sim/Sim2_20261122_batch1', scheduler: 'local',
+      cluster_env: 'out-of-cluster', total_points: 2 }))
+    resetRemoteCacheForTest()
+    ssh.calls.length = 0
+    const asRemote = await call('/api/progress-remote?runDir=' + q(loginJob) + '&sessionId=s1')
+    assert.equal(asRemote.code, 200)
+    assert.equal(asRemote.body.remote, true)
+    assert.equal(asRemote.body.state, 'running')
+    const loginExecs = ssh.calls.filter((c) => c.name === 'ssh_exec')
+    assert.equal(loginExecs.length, 1)
+    assert.equal(loginExecs[0].arguments.alias, 'node1')
+    assert.ok(loginExecs[0].arguments.command.includes('(scheduler=local)'))
+    assert.ok(!loginExecs[0].arguments.command.includes('bjobs'))
+
     // fence: same rules as the local endpoints
     assert.equal((await call('/api/progress-remote?runDir=' + q(run))).code, 400)
     assert.equal((await call('/api/progress-remote?runDir=' + q(run) + '&sessionId=nope')).code, 400)
