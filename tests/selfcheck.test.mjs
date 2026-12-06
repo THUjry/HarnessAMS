@@ -33,7 +33,7 @@ import { fileURLToPath } from 'node:url'
 import { apply, toolDefinitions } from '../src/index.js'
 import { makeTool } from '../src/tool.js'
 import { defaultSettings, readSettings, readConfig, validateSettings, writeSettings, configPath, healFromGlobalMemory, initProjectStorage, declarePlotlyUrl, defaultSimScriptsDir, chooseScriptsRoot, isUsableScriptsRoot, packagedScriptsCandidates, resolveScriptsSourceInfo, SCHEDULE_FORMS, scheduleForm, scheduleFormOf } from '../src/core/settings.js'
-import { startSelfcheck, stopSelfcheck, getSelfcheck, buildSelfcheckPrompt, buildSelfcheckAnalyzePrompt, analyzeSelfcheck, GOLDEN_DIR, autoPinToolchain, healProjectScriptsAt, setSelfcheckTimingForTest, verifyRun } from '../src/core/selfcheck.js'
+import { startSelfcheck, stopSelfcheck, getSelfcheck, buildSelfcheckPrompt, buildSelfcheckAnalyzePrompt, analyzeSelfcheck, GOLDEN_DIR, autoPinToolchain, healProjectScriptsAt, setSelfcheckTimingForTest, verifyRun, genSelfcheckRc } from '../src/core/selfcheck.js'
 import { getNodePins, getLocalFacts, readGlobalStore, setFreshMin, updateNodePins, updateLocalFacts } from '../src/core/globalstore.js'
 import { reconcileSettings, overlaySettingsAt } from '../src/core/reconcile.js'
 import { agentsMdPath, syncAgentsMd } from '../src/core/agentsmd.js'
@@ -801,35 +801,62 @@ test('settings: declarePlotlyUrl adds the declaration surgically (seed-on-open p
 })
 
 // ---------------------------------------------------------------------------
-// 2) gen script + golden grid consistency
+// 2) testbench assembly + golden grid consistency
 // ---------------------------------------------------------------------------
 
-test('gen script emits the 3x3 tb for both topos (grid matches golden)', async () => {
+// The assembled files are a byte-exact contract (UTF-8, LF, no BOM): the
+// netlist is what the bundled golden dataset was generated from and what the
+// spectre_pre_check gate must keep accepting.
+test('gen: the in-process assembler emits the 3x3 tb byte for byte (grid matches golden)', async () => {
   const tmp = await tmpDir()
   const out = path.join(tmp, 'out')
-  const gen = path.join(REPO, 'src', 'selfcheck', 'script', 'analysis', 'gen_selfcheck_rc.py')
-  const { stdout } = await execFileAsync('python', [gen, '--out', out], { timeout: 60_000 })
-  assert.match(stdout, /9 points per topology/)
+  await genSelfcheckRc(out)
+  const lpf = [
+    '// HarnessAMS project self-check - RC low-pass (ideal components, no PDK)',
+    'simulator lang=spectre',
+    'parameters r_val=@@r_val@@ c_val=@@c_val@@',
+    'V1 (vin 0) vsource dc=0 mag=1',
+    'R1 (vin vout) resistor r=r_val',
+    'C1 (vout 0) capacitor c=c_val',
+    'save vout',
+    'ac ac start=1k stop=100M dec=50',
+    '',
+  ].join('\n')
+  const hpf = lpf
+    .replace('RC low-pass', 'RC high-pass')
+    .replace('R1 (vin vout) resistor r=r_val\nC1 (vout 0) capacitor c=c_val', 'C1 (vin vout) capacitor c=c_val\nR1 (vout 0) resistor r=r_val')
+  const config = [
+    '{',
+    '  "parameters": {',
+    '    "r_val": [',
+    '      "1k",',
+    '      "2k",',
+    '      "5k"',
+    '    ],',
+    '    "c_val": [',
+    '      "1n",',
+    '      "2n",',
+    '      "5n"',
+    '    ]',
+    '  },',
+    '  "sweep_mode": "cross_product",',
+    '  "output_format": "psfascii",',
+    '  "netlist_template": "template.scs",',
+    '  "timeout_per_point": 120,',
+    '  "max_parallel": 4',
+    '}',
+    '',
+  ].join('\n')
+  const files = { 'lpf/template.scs': lpf, 'hpf/template.scs': hpf, 'lpf/sweep_config.json': config, 'hpf/sweep_config.json': config }
+  for (const [rel, want] of Object.entries(files)) {
+    assert.deepEqual(await fsp.readFile(path.join(out, ...rel.split('/'))), Buffer.from(want, 'utf8'), rel)
+  }
+  // golden point metas cover the exact same 3x3 grid
   for (const topo of ['lpf', 'hpf']) {
-    const tpl = await fsp.readFile(path.join(out, topo, 'template.scs'), 'utf8')
-    assert.match(tpl, /^simulator lang=spectre$/m)
-    assert.doesNotMatch(tpl, /^\./m) // no SPICE dot directives (.ac/.tran/…)
-    assert.match(tpl, /vsource dc=0 mag=1/)
-    assert.match(tpl, /save vout/)
-    assert.match(tpl, /ac ac start=1k stop=100M dec=50/)
-    assert.match(tpl, /@@r_val@@/)
-    assert.match(tpl, /@@c_val@@/)
-    if (topo === 'lpf') assert.match(tpl, /R1 \(vin vout\) resistor/) // series R first = LPF
-    else assert.match(tpl, /C1 \(vin vout\) capacitor/) // series C first = HPF
-    const cfg = JSON.parse(await fsp.readFile(path.join(out, topo, 'sweep_config.json'), 'utf8'))
-    assert.deepEqual(cfg.parameters, { r_val: ['1k', '2k', '5k'], c_val: ['1n', '2n', '5n'] })
-    assert.equal(cfg.netlist_template, 'template.scs')
-    // golden point metas cover the exact same 3x3 grid
     for (let i = 0; i < 9; i++) {
       const meta = JSON.parse(await fsp.readFile(
         path.join(GOLDEN_DIR, topo, String(i).padStart(2, '0'), 'point_meta.json'), 'utf8'))
-      const rIdx = Math.floor(i / 3)
-      assert.deepEqual(meta.params, { r_val: cfg.parameters.r_val[rIdx], c_val: cfg.parameters.c_val[i % 3] })
+      assert.deepEqual(meta.params, { r_val: R_VALS[Math.floor(i / 3)], c_val: C_VALS[i % 3] })
     }
   }
 })
@@ -1568,7 +1595,7 @@ test('flow: simulator=spectre + local (in-cluster scheduler=local: the worker ru
     const byCol = {}
     for (const s of run.steps) byCol[s.item] = s
     assert.equal(byCol['Tool registration check'].ok, true)
-    assert.equal(byCol['gen_selfcheck_rc.py (RC tb)'].ok, true)
+    assert.equal(byCol['RC testbench assembly (LPF+HPF)'].ok, true)
     // the local chain's submit/poll steps report on the scheduler column (the
     // row that selects this form), not on a mode row
     assert.ok(run.steps.filter((s) => /batch_submit local/.test(s.item)).every((s) => s.settingColumn === 'scheduler'))
@@ -1581,20 +1608,11 @@ test('flow: simulator=spectre + local (in-cluster scheduler=local: the worker ru
     // detail names it; the verdict lands on the simulator row
     assert.equal(byCol['pointwise verify (LPF+HPF)'].settingColumn, 'simulator')
     assert.match(byCol['pointwise verify (LPF+HPF)'].detail, /lpf: python \(python\)/)
-    // the gen step is a direct spawn from the package install location:
-    // a green run cleans its artifacts (only selfcheck_run.json
-    // survives) and the project never sees a script/ folder, so the
-    // netlist-contract check reads the PACKAGE gen script's template — @@P@@
-    // on the parameters statement only, the circuit by name, SI-suffixed
-    // numbers (no scientific notation anywhere in the emitted netlist)
+    // the testbench is assembled in-process: a green run cleans its artifacts
+    // (only selfcheck_run.json survives) and the project never sees a script/
+    // folder
     assert.ok(!fs.existsSync(path.join(f.projectPath, 'script')), 'no project script/ folder')
-    const genPath = path.join(REPO, 'src', 'selfcheck', 'script', 'analysis', 'gen_selfcheck_rc.py')
-    assert.ok(fs.existsSync(genPath), 'the package carries the gen script')
-    const genSrc = fs.readFileSync(genPath, 'utf8')
-    assert.match(genSrc, /parameters r_val=@@r_val@@ c_val=@@c_val@@/)
-    assert.match(genSrc, /resistor r=r_val/)
-    assert.ok(!genSrc.includes('r=@@r_val@@'), 'the circuit body carries no placeholders')
-    assert.ok(!genSrc.includes('%.0e'), 'the ac line is a literal SI-suffixed pair, not %.0e formatting')
+    assert.equal(byCol['RC testbench assembly (LPF+HPF)'].settingColumn, 'simulator')
     // local chain: submit + poll both went through the tool shell, and not a
     // single ssh_* call happened
     assert.ok(f.ctx.__execLog.some((x) => x.name === 'batch_submit' && x.arguments.scheduler === 'local'))

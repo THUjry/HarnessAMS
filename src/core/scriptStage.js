@@ -11,10 +11,8 @@
 // assets/ bucket either way (snp_common resolves its pure-stdlib fallback
 // at <scripts root>/../assets/numfallback.py — the SmartAnaSim package
 // layout, mirrored by the legacy project-local .harnessams pair).
-// The self-check gen script is NOT staged (2026-11-25 ruling): the
-// orchestrator runs gen_selfcheck_rc.py straight from the package install
-// location (genSelfcheckRcPath() below — the import.meta.dirname resolution
-// works identically in the dev checkout and an npm-installed package).
+// The self-check testbench is assembled in-process (core/selfcheck.js) — no
+// self-check script is ever staged into the project.
 //
 // Copy-if-missing per file: a copy the user edited is never clobbered, a
 // partial tree gets completed, an up-to-date project is a no-op. The source
@@ -23,17 +21,6 @@
 import fs from 'node:fs'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
-import { PKG_ROOT } from '../lib/paths.js'
-
-export const GEN_SELFCHECK_RC = 'gen_selfcheck_rc.py'
-const GEN_SRC = path.join(PKG_ROOT, 'selfcheck', 'script', 'analysis', GEN_SELFCHECK_RC)
-
-// The self-check gen script, resolved from THIS package's install location —
-// same mechanism for the dev checkout and an npm-installed bundle (the file
-// ships through package.json "files", which includes src/).
-export function genSelfcheckRcPath() {
-  return GEN_SRC
-}
 
 // The python tree walk — the single implementation (the batch channel's
 // pluginScripts uploads the same tree this module stages).

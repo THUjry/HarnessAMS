@@ -3,14 +3,15 @@
 
 The golden tree at src/selfcheck/golden/ is the simulator=none dataset: it ships
 with the package and replays a full parse+compute round without running Spectre.
-It is synthesized analytically from the SAME 3x3 grid as
-src/selfcheck/script/analysis/gen_selfcheck_rc.py (r_val x c_val) with the exact
-psfascii layout of a Spectre `ac` analysis raw file (see the ac.ac fixture in
-SmartAnaSim's tests), so the real spectre/spectre_psf_parse.py accepts it.
+It is synthesized analytically from the SAME 3x3 grid as the in-process
+testbench assembler (genSelfcheckRc in src/core/selfcheck.js: r_val x c_val)
+with the exact psfascii layout of a Spectre `ac` analysis raw file (see the
+ac.ac fixture in SmartAnaSim's tests), so the real spectre/spectre_psf_parse.py
+accepts it.
 
 Deterministic by construction: fixed float format (%.6e), fixed JSON layout, no
-timestamps. tests/selfcheck.test.mjs regenerates into a temp dir and compares
-byte-for-byte against the committed tree — accidental edits fail the test. A
+timestamps. A manual helper, not run by the test suite: regenerate into a temp
+dir and diff against the committed tree when the grid or the layout changes. A
 future real-spectre capture can replace the tree as long as regeneration stays
 byte-stable (regenerate then, or retire this helper).
 """

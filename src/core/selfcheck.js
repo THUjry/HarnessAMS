@@ -4,9 +4,10 @@
 // the simulation itself but verifying machine,
 // connection, environment, permissions, tools and compute end to end:
 //
-//   simulator=spectre  full simulation path: gen_selfcheck_rc.py (run directly,
-//                      2026-11-25) -> batch_submit (which runs the SmartAnaSim
-//                      spectre_pre_check netlist gate internally) -> batch_poll ->
+//   simulator=spectre  full simulation path: the RC testbench assembled
+//                      in-process (genSelfcheckRc below) -> batch_submit (which
+//                      runs the SmartAnaSim spectre_pre_check netlist gate
+//                      internally) -> batch_poll ->
 //                      the standalone parser run directly -> pointwise verify
 //                      (local), or batch_submit/poll (remote LSF/ssh/local)
 //                      -> remote parse+verify -> result download + local
@@ -64,7 +65,7 @@ import { healFromGlobalMemory, readSettings, configuredScriptsSource, configPath
 import { reconcileSettings } from './reconcile.js'
 import { updateNodePins, updateLocalFacts } from './globalstore.js'
 import { localEnvFacts } from './checks.js'
-import { ensureProjectScripts, genSelfcheckRcPath, isProjectLocalScriptsRoot } from './scriptStage.js'
+import { ensureProjectScripts, isProjectLocalScriptsRoot } from './scriptStage.js'
 import { parseFacts, syncAgentsMd } from './agentsmd.js'
 import { sanitizeFailed, createDiagnosisSession, injectDiagnosisPrompt } from './diagnose.js'
 
@@ -74,6 +75,54 @@ export const GOLDEN_DIR = path.join(SELFCHECK_ASSETS, 'golden')
 // the local chain runs python-first). Its in-process twin is verifyRun below.
 export const VERIFY_PY = path.join(PKG_ROOT, 'scripts', 'selfcheck', 'selfcheck_verify.py')
 export const VERIFY_ASSETS = [VERIFY_PY]
+
+// The RC self-check testbench, assembled in-process: the 3x3 grid and the SI
+// literals are the contract the bundled golden dataset was generated with
+// (tests/golden_gen.py) and the pointwise verification compares against. The
+// netlist follows the contract the SmartAnaSim spectre_pre_check gate
+// enforces — @@P@@ placeholders on the parameters statement only, the circuit
+// referencing parameters by name, SI-suffixed numbers (never exponent form).
+const RC_R_VALS = ['1k', '2k', '5k']
+const RC_C_VALS = ['1n', '2n', '5n']
+const RC_AC = 'ac ac start=1k stop=100M dec=50'
+const RC_TEMPLATE = {
+  lpf: '// HarnessAMS project self-check - RC low-pass (ideal components, no PDK)\n'
+    + 'simulator lang=spectre\n'
+    + 'parameters r_val=@@r_val@@ c_val=@@c_val@@\n'
+    + 'V1 (vin 0) vsource dc=0 mag=1\n'
+    + 'R1 (vin vout) resistor r=r_val\n'
+    + 'C1 (vout 0) capacitor c=c_val\n'
+    + 'save vout\n'
+    + RC_AC + '\n',
+  hpf: '// HarnessAMS project self-check - RC high-pass (ideal components, no PDK)\n'
+    + 'simulator lang=spectre\n'
+    + 'parameters r_val=@@r_val@@ c_val=@@c_val@@\n'
+    + 'V1 (vin 0) vsource dc=0 mag=1\n'
+    + 'C1 (vin vout) capacitor c=c_val\n'
+    + 'R1 (vout 0) resistor r=r_val\n'
+    + 'save vout\n'
+    + RC_AC + '\n',
+}
+const RC_SWEEP_CONFIG = JSON.stringify({
+  parameters: { r_val: [...RC_R_VALS], c_val: [...RC_C_VALS] },
+  sweep_mode: 'cross_product',
+  output_format: 'psfascii',
+  netlist_template: 'template.scs',
+  timeout_per_point: 120,
+  max_parallel: 4,
+}, null, 2) + '\n'
+
+// Writes <out>/{lpf,hpf}/{template.scs,sweep_config.json}: UTF-8, LF, no BOM.
+export async function genSelfcheckRc(outDir) {
+  await fsp.mkdir(outDir, { recursive: true })
+  for (const topo of TOPOS) {
+    const dir = path.join(outDir, topo)
+    await fsp.mkdir(dir, { recursive: true })
+    await fsp.writeFile(path.join(dir, 'template.scs'), RC_TEMPLATE[topo], 'utf8')
+    await fsp.writeFile(path.join(dir, 'sweep_config.json'), RC_SWEEP_CONFIG, 'utf8')
+  }
+}
+const GEN_STEP = { item: 'RC testbench assembly (LPF+HPF)', settingColumn: 'simulator' }
 
 // The standalone parser under the project's sim_scripts_dir (the SmartAnaSim
 // scripts tree). Data processing is script-face since 2026-11-23 — the parse
@@ -905,14 +954,14 @@ async function orchestrate(run) {
       + (run.scope.scheduler ? `, scheduler=${run.scope.scheduler}` : '')
       // the toolchain this run really submits with (D-006): the pins, or the
       // bare default the batch tools fall back to
-      + `, toolchain python=${settings.remote_python ?? (mode === 'remote' ? DEFAULT_REMOTE_PYTHON : 'python')}`
+      + `, toolchain python=${settings.remote_python ?? (mode === 'remote' ? DEFAULT_REMOTE_PYTHON : 'the SmartAnaSim-resolved python')}`
       + `${settings.remote_python ? '' : ' (unpinned)'}`
       + (sim === 'spectre' ? `, spectre=${settings.remote_spectre_cmd ?? 'on PATH'}${settings.remote_spectre_cmd ? '' : ' (unpinned)'}` : '')
     void persistRun(run)
 
     if (!toolsOk) {
       if (sim === 'spectre') {
-        skipStep(run, { item: 'gen_selfcheck_rc.py (RC tb)', settingColumn: 'simulator' }, 'tools missing')
+        skipStep(run, GEN_STEP, 'tools missing')
       } else {
         skipStep(run, { item: 'golden dataset load', settingColumn: 'simulator' }, 'tools missing')
       }
@@ -924,38 +973,18 @@ async function orchestrate(run) {
     // Common preparation: generate (spectre) or golden load (none)
     let prepared = false
     if (sim === 'spectre') {
-      const step = await timedStep(run, { item: 'gen_selfcheck_rc.py (RC tb)', settingColumn: 'simulator' }, async () => {
-        // The gen script runs straight from THIS package's install location
-        // (2026-11-25 ruling): the project script/ folder is retired —
-        // nothing stages a copy into the project anymore (the earlier
-        // 2026-11-24 staging is gone). cwd stays the REAL project root and
-        // --out / HARNESSAMS_SIMULATOR are unchanged, so the emitted run dir
-        // is exactly what a project-local gen would have written; the netlist
-        // the batch_submit step stages still passes through the real
-        // spectre_pre_check gate. Host python (not the toolchain pin — the
-        // pins name the CLUSTER-side interpreter that runs the worker; this
-        // fixture generator is host-side stdlib).
-        const gen = genSelfcheckRcPath()
-        const signal = run._priv.cancel.controller.signal
-        const child = execFileAsync('python', [gen, '--out', run.runDir], {
-          timeout: 150_000,
-          windowsHide: true,
-          encoding: 'utf8',
-          cwd: run._priv.project.path,
-          env: { ...process.env, HARNESSAMS_SIMULATOR: 'spectre', PYTHONUTF8: '1' },
-          signal,
-        })
-        let out = ''
-        try { out = (await child).stdout } catch (e) {
-          const detail = [e?.stdout, e?.stderr].filter(Boolean).join('\n').slice(-2000) || String(e?.message ?? e)
-          throw new Error(`gen failed: ${detail}`)
-        }
+      const step = await timedStep(run, GEN_STEP, async () => {
+        // assembled in-process: no script and no host python. The emitted run
+        // dir is exactly what a project-side assembly would have written, and
+        // the netlist the batch_submit step stages still passes through the
+        // real spectre_pre_check gate.
+        await genSelfcheckRc(run.runDir)
         const have = TOPOS.every((topo) => fs.existsSync(path.join(run.runDir, topo, 'template.scs'))
           && fs.existsSync(path.join(run.runDir, topo, 'sweep_config.json')))
         return {
           ok: have,
-          result: have ? 'RC LPF+HPF tb generated (3x3)' : 'assembly output incomplete',
-          detail: String(out || '').split(/\r?\n/).slice(-4).join('\n').slice(0, 800),
+          result: have ? 'RC LPF+HPF tb assembled (3x3)' : 'assembly output incomplete',
+          detail: TOPOS.map((topo) => `${topo} -> ${path.join(run.runDir, topo)}`).join('\n'),
         }
       })
       prepared = step.ok === true
