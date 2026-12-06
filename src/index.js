@@ -689,13 +689,6 @@ async function handle(req, res, ctx, dashOrigin = null) {
     json(200, { ok: true, ...entry })
     return
   }
-  if (route === '/api/check-params') {
-    // Retired with the task concept (2026-11-19): per-session check params live
-    // in sessions.json; this route only ever read the project-level file.
-    json(404, { error: 'check-params route retired — check params are per-session now (GET /api/session-config carries fallback_params)' })
-    return
-  }
-
   // ---- tier 1: machines / assets ----
   if (route === '/api/machines') {
     json(200, { ok: true, ...(await remoteMachinesStatus(ctx.tools)) })
@@ -858,14 +851,6 @@ async function handle(req, res, ctx, dashOrigin = null) {
     const base = dashOrigin ? await dashOrigin.start() : { error: 'report viewer listener unavailable' }
     if (!base || base.error) { json(503, { error: base?.error ?? 'report viewer listener unavailable' }); return }
     json(200, { ok: true, origin: base.origin, token: base.token })
-    return
-  }
-  if (route.startsWith('/dash/')) {
-    // Retired on this origin: a sandboxed report document cannot load one
-    // byte from the DSH origin (every request it makes is cross-site to the
-    // web server's fence). The viewer lives on the plugin's own listener —
-    // GET /api/dash-base — and the client composes that URL.
-    json(404, { error: 'report documents are served from the plugin\'s own viewer origin (GET /api/dash-base for its origin and token)' })
     return
   }
   json(404, { error: `unknown route: ${route} (the console lives in the DSH client UI — see the "HarnessAMS" sidebar entry; the self-check/config funnel is POST /api/tool)` })

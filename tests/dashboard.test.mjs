@@ -127,7 +127,7 @@ test('dashboard: a symlinked sibling cannot serve a file outside the report dir'
   }
 })
 
-test('dashboard: /api/dash-base hands out the viewer origin; the DSH-origin report URL is retired', async () => {
+test('dashboard: /api/dash-base hands out the viewer origin', async () => {
   const ws = await mkdtemp(path.join(tmpdir(), 'hams-dash-base-'))
   const disposers = []
   try {
@@ -158,11 +158,6 @@ test('dashboard: /api/dash-base hands out the viewer origin; the DSH-origin repo
     assert.equal(data.status, 200)
     assert.equal(data.headers.get('content-security-policy'), null, 'a data script is not a document')
     await data.text()
-
-    // the same-origin report URL is gone: it could never load a subresource
-    const old = await callGet(handler, `http://127.0.0.1/harnessams/dash/${SID}/rep-1/`)
-    assert.equal(old.code, 404)
-    assert.match(old.body.error, /api\/dash-base/)
   } finally {
     for (const d of disposers) await d()
     await rm(ws, { recursive: true, force: true })
