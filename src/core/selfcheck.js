@@ -252,7 +252,13 @@ export function buildSelfcheckPrompt({ scope, runDir, machine, remotePath, proje
   lines.push(`- Self-check settings: mode=${scope?.mode} env=${scope?.cluster_env ?? 'n/a'} simulator=${scope?.simulator} `
     + `scheduler=${scope?.scheduler ?? 'n/a'} compute=local:${scope?.compute_local}/remote:${scope?.compute_remote}`)
   if (machine) {
-    lines.push(`- Machine: ${machine.name || machine.host} (${machine.username ? machine.username + '@' : ''}${machine.host}:${machine.port ?? 22}, dsh-ssh alias "${machine.alias ?? machine.id}")`)
+    // a run record names the machine by alias only; the endpoint renders when
+    // the caller holds the registry projection (the live run's own machine)
+    const facts = [
+      machine.host ? `${machine.username ? machine.username + '@' : ''}${machine.host}:${machine.port ?? 22}` : null,
+      `dsh-ssh alias "${machine.alias ?? machine.id}"`,
+    ].filter(Boolean)
+    lines.push(`- Machine: ${machine.name || machine.host} (${facts.join(', ')})`)
     if (remotePath) lines.push(`- Remote root: ${remotePath}`)
   } else {
     lines.push('- Machine: local (this host)')
@@ -376,7 +382,7 @@ export function buildSelfcheckAnalyzePrompt({ run, phase, remoteRoot, projectTit
   lines.push(`- Self-check settings: mode=${run.scope?.mode} env=${run.scope?.cluster_env ?? 'n/a'} simulator=${run.scope?.simulator} `
     + `scheduler=${run.scope?.scheduler ?? 'n/a'} compute=local:${run.scope?.compute_local}/remote:${run.scope?.compute_remote}`)
   if (run.scope?.machine) {
-    lines.push(`- Machine: ${run.scope.machine.name || run.scope.machine.host}`)
+    lines.push(`- Machine: ${run.scope.machine.name}`)
     if (remoteRoot) lines.push(`- Remote root: ${remoteRoot}`)
   } else {
     lines.push('- Machine: local (this host)')
@@ -544,7 +550,7 @@ export async function startSelfcheck(ctx, { sessionId, project, lang }) {
       scheduler: settings.simulator === 'spectre' ? settings.scheduler : null,
       compute_local: settings.compute_script_local,
       compute_remote: settings.compute_script_remote,
-      machine: machine ? { id: machine.id, name: machine.name, host: machine.host } : null,
+      machine: machine ? { id: machine.id, name: machine.name } : null,
     },
     steps: [],
     summary: null,
@@ -759,7 +765,7 @@ async function orchestrate(run) {
     c2.ms = 1
     c2.result = mode === 'remote'
       ? (run._priv.machine
-        ? `remote node ${run._priv.machine.name ?? run._priv.machine.host} (this run), remote dir ${run._priv.remoteBase}`
+        ? `remote node ${run._priv.machine.name} (this run), remote dir ${run._priv.remoteBase}`
         : `local bsub on this host (in-cluster), remote dir ${run._priv.remoteBase}`)
       : `worker on this host (${settings.cluster_env}, scheduler=${settings.scheduler})`
     c2.detail = `env=${settings.cluster_env}, simulator=${sim}, compute local=${settings.compute_script_local}, remote=${settings.compute_script_remote}`
@@ -1476,7 +1482,6 @@ export async function autoPinToolchain(run) {
   const nodeKey = stored.machine_id || (tel.node ? String(tel.node) : null)
   if (nodeKey) {
     await updateNodePins(nodeKey, {
-      host: run._priv.machine?.host ?? (tel.node ? String(tel.node) : null),
       remote_python: patch.remote_python ?? v.settings.remote_python ?? null,
       remote_spectre_cmd: patch.remote_spectre_cmd ?? v.settings.remote_spectre_cmd ?? null,
       remote_python_numpy: v.settings.remote_python_numpy ?? null,

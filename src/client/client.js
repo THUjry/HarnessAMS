@@ -2215,7 +2215,7 @@ window.__ModuleLoader__.load({
           rows.push(h('tr', { key: 'sec:' + rows.length },
             h('td', { colSpan: 4, className: 'hams-faint', style: { fontWeight: 600 } },
               tr(s.section === 'remote' ? 'selfchk.scopeRemote' : 'selfchk.scopeLocal',
-                { machine: run.scope?.machine?.name ?? run.scope?.machine?.host ?? '' }))))
+                { machine: run.scope?.machine?.name ?? '' }))))
         }
       const inFlight = s.ms == null && s.ok === undefined && !s.skipReason
       const icon = inFlight ? '⏳' : s.ok === true ? '✅' : s.ok === false ? '✗' : '⏭'

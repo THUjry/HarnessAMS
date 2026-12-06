@@ -41,7 +41,7 @@ function storePath() {
 }
 
 function emptyStore() {
-  return { version: 1, nodes: {}, local: null, display: { selfcheck_fresh_min: DEFAULT_FRESH_MIN } }
+  return { nodes: {}, local: null, display: { selfcheck_fresh_min: DEFAULT_FRESH_MIN } }
 }
 
 async function writeStore(store) {
@@ -68,7 +68,6 @@ export async function readGlobalStore() {
       if (!k || typeof k !== 'string' || !v || typeof v !== 'object') continue
       const str = (x) => (typeof x === 'string' && x.trim() ? x.slice(0, 400) : null)
       store.nodes[k] = {
-        host: str(v.host),
         remote_python: str(v.remote_python),
         remote_spectre_cmd: str(v.remote_spectre_cmd),
         remote_python_numpy: numpyState(v.remote_python_numpy),
@@ -98,7 +97,6 @@ export async function getNodePins(nodeKey) {
   const v = nodes[nodeKey]
   if (!v) return null
   return {
-    host: v.host,
     remote_python: v.remote_python,
     remote_spectre_cmd: v.remote_spectre_cmd,
     remote_python_numpy: v.remote_python_numpy,
@@ -110,11 +108,10 @@ export async function getNodePins(nodeKey) {
 // green run's measurement, or an explicit pin write): null means unpinned for
 // that key, and both-null removes the entry — so an explicit clear keeps
 // sticking (heal reads this store and never re-fills a cleared key; only a
-// later green run re-measures). An omitted host keeps the remembered one; the
-// measured remote_python_numpy tri-state is preserved the same way (only a
-// valid yes/no/fallback value overwrites, so an explicit pin write cannot
-// erase the last measurement).
-export async function updateNodePins(nodeKey, { host, remote_python, remote_spectre_cmd, remote_python_numpy } = {}) {
+// later green run re-measures). The measured remote_python_numpy tri-state is
+// preserved across a pin write (only a valid yes/no/fallback value overwrites,
+// so an explicit pin write cannot erase the last measurement).
+export async function updateNodePins(nodeKey, { remote_python, remote_spectre_cmd, remote_python_numpy } = {}) {
   if (!nodeKey || typeof nodeKey !== 'string') return { error: 'node key required' }
   const python = remote_python ?? null
   const spectre = remote_spectre_cmd ?? null
@@ -131,7 +128,6 @@ export async function updateNodePins(nodeKey, { host, remote_python, remote_spec
     }
     const prev = store.nodes[nodeKey]
     store.nodes[nodeKey] = {
-      host: typeof host === 'string' && host.trim() ? host.slice(0, 200) : prev?.host ?? null,
       remote_python: python,
       remote_spectre_cmd: spectre,
       remote_python_numpy: numpyState(remote_python_numpy) ?? prev?.remote_python_numpy ?? null,

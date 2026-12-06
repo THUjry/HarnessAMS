@@ -1060,7 +1060,7 @@ test('routes: /api/selfcheck/analyze — the phase prompt from the run record; c
       id, status, startedAt: '2026-11-30T00:00:00.000Z', finishedAt: '2026-11-30T00:01:00.000Z',
       runDir, projectPath,
       scope: { mode: 'remote', cluster_env: 'out-of-cluster', simulator: 'none', scheduler: null,
-        compute_local: 'python', compute_remote: 'python', machine: { id: 'node1', name: 'node1', host: '10.0.0.1' } },
+        compute_local: 'python', compute_remote: 'python', machine: { id: 'node1', name: 'node1' } },
       steps, summary, diagnoses: [],
     }))
     return id
@@ -1135,14 +1135,12 @@ test('globalstore + heal: node memory, remembered clears stick, heal prefills on
     assert.equal((await readGlobalStore()).display.selfcheck_fresh_min, 60)
     assert.match(String((await setFreshMin(0)).error), /1\.\.1440/)
 
-    // node memory: write, host preserved across updates, both-null removes
-    await updateNodePins('nodeX', { host: '10.0.0.1', remote_python: PIN_PY, remote_spectre_cmd: PIN_SPECTRE })
+    // node memory: write, a pin write states the full pair, both-null removes
+    await updateNodePins('nodeX', { remote_python: PIN_PY, remote_spectre_cmd: PIN_SPECTRE })
     let mem = await getNodePins('nodeX')
     assert.equal(mem.remote_python, PIN_PY)
-    assert.equal(mem.host, '10.0.0.1')
-    await updateNodePins('nodeX', { remote_python: PIN_PY }) // no host: remembered one survives
+    await updateNodePins('nodeX', { remote_python: PIN_PY }) // spectre not stated: unpinned
     mem = await getNodePins('nodeX')
-    assert.equal(mem.host, '10.0.0.1')
     assert.equal(mem.remote_spectre_cmd, null)
     await updateNodePins('nodeX', { remote_python: null, remote_spectre_cmd: null })
     assert.equal(await getNodePins('nodeX'), null, 'both-null removes the entry')
@@ -1288,7 +1286,7 @@ test('autoPin: a green run pins the MEASURED toolchain and remembers the node', 
       _priv: {
         settings: (await readSettings(ws)).settings,
         project: { path: ws },
-        machine: { id: 'nodeA', name: 'nodeA', host: '10.1.2.3' },
+        machine: { id: 'nodeA', name: 'nodeA' },
         toolchainTelemetry: { python: PIN_PY, spectre: PIN_SPECTRE, node: 'compute-a' },
       },
     }
@@ -1300,7 +1298,6 @@ test('autoPin: a green run pins the MEASURED toolchain and remembers the node', 
     const mem = await getNodePins('nodeA')
     assert.equal(mem.remote_python, PIN_PY)
     assert.equal(mem.remote_spectre_cmd, PIN_SPECTRE)
-    assert.equal(mem.host, '10.1.2.3')
 
     // in-cluster LSF (no machine): the memory keys by the telemetry hostname
     await writeSettings(ws, { ...defaultSettings(), cluster_env: 'in-cluster', remote_root: '/home/op/sim' })
@@ -1453,7 +1450,7 @@ test('python facts: local memory prefills init and heals NULLs only; the numpy t
       _priv: {
         settings: (await readSettings(ws)).settings,
         project: { path: ws },
-        machine: { host: '10.0.0.9' },
+        machine: { id: 'nodeQ', name: 'nodeQ' },
         toolchainTelemetry: { python: PIN_PY, spectre: PIN_SPECTRE, node: 'nodeQ', numpy: 'yes' },
       },
     }
@@ -1957,7 +1954,7 @@ test('buildSelfcheckAnalyzePrompt: debug reuses the diagnosis prompt verbatim; p
   t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-11-30T00:00:30.000Z') })
   const failed = [{ section: 'remote', item: 'remote parse + verify (python)', ok: false, ms: 42, result: 'no [selfcheck] marker', detail: '', warn: null }]
   const scope = { mode: 'remote', cluster_env: 'out-of-cluster', simulator: 'none', scheduler: null,
-    compute_local: 'python', compute_remote: 'python', machine: { id: 'node1', name: 'node1', host: '192.0.2.10' } }
+    compute_local: 'python', compute_remote: 'python', machine: { id: 'node1', name: 'node1' } }
   const run = { id: 'rc_x', status: 'done', startedAt: '2026-11-30T00:00:00.000Z', finishedAt: '2026-11-30T00:01:00.000Z',
     runDir: 'C:/ws/selfcheck/rc_x', projectPath: 'C:/ws', scope, steps: failed, summary: { ok: false }, diagnoses: [] }
   // debug phase = exactly what a failed run itself delivers (inject/session)
