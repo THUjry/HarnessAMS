@@ -59,7 +59,7 @@ SmartAnaSim 的 7 个工具：`spectre_pre_check`、`snp_guide`/`snp_read`/`snp_
 
 扫描从一个手写的运行目录开始：`template*.scs`＋`sweep_config.json`。`batch_submit` 在提交前自动跑同一套网表预检，然后把 worker 发到三种调度之一：
 
-- `local`：DSH 宿主自己跑（仅集群内环境）；
+- `local`：集群内由 DSH 宿主自己跑；集群外直接在登录节点（远程单机）上运行——与 `ssh` 同一个 detached 启动，无队列、无第二跳；
 - `ssh`：在 dsh-ssh 的节点上以 detached 方式启动；
 - `lsf`：走 `bsub`/`bjobs`，默认调度。
 

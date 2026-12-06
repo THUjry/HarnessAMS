@@ -66,13 +66,14 @@ Read/write control:
 
 ### 3.1 Languages: JavaScript primary, Python secondary
 
-Everything logical inside the plugins is a single JavaScript implementation — tool definitions, server routes, UI, storage reads and validation, the netlist check engine, report rendering, progress reading, self-check orchestration, the red lines. Python appears in exactly three families:
+Everything logical inside the plugins is a single JavaScript implementation — tool definitions, server routes, UI, storage reads and validation, the netlist check engine, report rendering, progress reading, self-check orchestration (the testbench assembly and the local verification included), the red lines. Python appears in exactly four classes:
 
-1. Sweep workers and result-parsing/diagnosis scripts that must run **where the data is** (a cluster node cannot be assumed to have Node), including the `smart-spectre` ADE setup reader and the example parsers.
-2. S-parameter numerics in the numpy / complex-matrix domain.
-3. Per-project assembly scripts you own — their existence as ordinary project-side scripts is itself the architecture.
+1. Code that must run **where the data is**: the sweep worker, the result parsers and diagnostics (a cluster node cannot be assumed to have Node), the `smart-spectre` ADE setup reader and example parsers, and the self-check's remote verify script `selfcheck_verify.py`.
+2. S-parameter numerics that need numpy (the pure-stdlib fallback asset included).
+3. Assets bundled with a skill — the `scripts/` a skill page documents; never on a tool path.
+4. Development and test helpers under `tests/`.
 
-**A new Python family needs its own decision.** The corollary matters in practice: a check that can be done in JavaScript must not sink into Python. The netlist pre-check is pure JS, which is why the submit side needs no local Python at all.
+Assembly scripts a project writes for itself (`script/analysis/gen_*.py`) are user code, outside this classification. **A new Python class needs its own decision.** The corollary matters in practice: a check that can be done in JavaScript must not sink into Python. The netlist pre-check is pure JS and the self-check assembles its testbench in-process, so HarnessAMS has no hard dependency on host python: every spawn it makes on the host takes the interpreter from the SmartAnaSim plugin, which owns the suite's one resolver (its `python_path` config, else the system python; a per-call argument or a project pin outranks it). The remote side has exactly one runtime, python — nothing is ever executed under node there.
 
 ### 3.2 Package and pin
 
@@ -80,7 +81,7 @@ npm packages named `dsh-harnessams-*`, row ids `harnessams-<name>`, and a mandat
 
 ### 3.3 Fixture and content language gate
 
-Both plugin repos are pure English with no non-ASCII file names. The single exemption is the bilingual UI (the whole `zh.json` locale file plus the zh dictionary lines in the client); everywhere else non-ASCII is written as `\uXXXX`. Fixtures may not contain real cluster accounts, intranet IPs, local drive paths or EDA environment fingerprint module names. The gate is a pre-commit hook in both repos (its source is not cloned with the repo, so a fresh clone needs it reinstalled).
+Both plugin repos are pure English with no non-ASCII file names. The exemptions are the bilingual face — `README-zh.md` — and the bilingual copy tables: the whole `zh.json` locale file plus the zh dictionary lines of `src/client/client.js` and `src/client/noUI.js`; everywhere else non-ASCII is written as `\uXXXX`, and server source never carries product copy as escapes; test assertions and input fixtures are not subject to the escape rule. Fixtures may not contain real cluster accounts, intranet IPs, local drive paths or EDA environment fingerprint module names. The gate is a pre-commit hook in both repos (its source is not cloned with the repo, so a fresh clone needs it reinstalled).
 
 ### 3.4 Tests
 
@@ -119,7 +120,7 @@ A project is either *out-of-cluster* (the default: the DSH host sits outside the
   - all cluster nodes share one filesystem;
   - the local machine has a usable Python and Spectre;
   - scripts and data live on the shared disk.
-- **Out-of-cluster presumes none of them**: the machine need not be a node, need not see the shared filesystem, need not have the simulator. The project is therefore always remote — a stored or defaulted `local` run mode is read as `remote`, and the settings validator refuses that combination.
+- **Out-of-cluster presumes none of them**: the machine need not be a node, need not see the shared filesystem, need not have the simulator. The working form is `cluster_env` × `scheduler`: `local` means two things — in-cluster a detached worker on this host, out-of-cluster the same detached launch as `ssh` straight on the login node (a remote single machine — no queue, no second hop, and no second-hop warning). The validator follows the six cells: a form that targets a machine requires `machine_id` (every out-of-cluster form and in-cluster `ssh`), a form on the remote chain requires `remote_root` (everything but in-cluster `local`). The self-check runs in-cluster `local` as its local chain on this host; every other form is the remote chain, and the `ssh` fallback remains the LSF retry only.
 - **File boundary:** in-cluster staging writes straight to the shared path and no file ever crosses ssh; out-of-cluster crosses exactly one boundary, host ↔ cluster, through dsh-ssh uploads and downloads — never node to node.
 - **The three schedulers:**
 
@@ -162,7 +163,7 @@ The pre-check is pure JavaScript — there is no Python on the check path, which
 - **Names**: a reserved-word collision from the merged official table is an error in instance, subckt, model, net and parameter positions; `in`/`out`-style net names are exempt, as are must-not-declare parameters. Names must be C identifiers; net names may additionally be pure integers or bang forms, and backslash escapes are refused.
 - **Multipliers**: `nf` must be a positive integer 1..128 and warns past a configurable threshold (default 50); `m` is refused by default and, once released by a `// m-release` line comment, must be a positive integer 1..1000. Session entries older than the multiplier table are dropped per entry on read.
 
-**Trap:** the tool's description states function only and never tells the model to "check first" — because `batch_submit` already runs exactly the same gate before staging anything, passing the calling session explicitly (nested calls do not carry the exec identity reliably). Findings fail the submit as an error list. `no_pre_check: true` is an explicit waiver for a reviewed failure, and a missing tool degrades fail-open to a warning. The self-check's preparation step runs the package's own script from the install location, so every submit passes the same gate.
+**Trap:** the tool's description states function only and never tells the model to "check first" — because `batch_submit` already runs exactly the same gate before staging anything, passing the calling session explicitly (nested calls do not carry the exec identity reliably). Findings fail the submit as an error list. `no_pre_check: true` is an explicit waiver for a reviewed failure, and a missing tool degrades fail-open to a warning. The self-check's preparation step assembles its testbench in-process, so every submit passes the same gate.
 
 ## 6. HarnessAMS specifics
 
@@ -176,8 +177,8 @@ The pre-check is pure JavaScript — there is no Python on the check path, which
 ### 6.2 Self-check
 
 - A run lands under `<project>/.harnessams/selfcheck/<runId>` and its reads are fenced to the project. A clean run's artifacts are deleted at finalize, a failed run keeps its evidence, and the next run cleans up history. Finalize re-syncs `AGENTS.md` unconditionally, and check parameters never enter the configuration file.
-- Measured toolchain facts are settings keys: the local Python version and path, and a three-state numpy flag for both local and remote (`yes` importable natively, `fallback` only with the staged fallback asset, `no` neither, null not yet measured). The remote three-state lands with the worker telemetry on a fully green run, together with the pins.
-- **The ssh chain has a polling gate:** the ssh poll step waits for the worker's first progress marker (or the done replay marker) before polling — a 2 s direct probe loop, a live "waiting for worker start" step line, an abort only after three consecutive probe errors (exit 1 means "not there yet", never a failure), and the poll budget as the ceiling. Once the marker exists, the chain runs to a terminal state exactly like the LSF one. **The LSF chain skips this gate**, because a queued job's state is precisely the information a file gate would hide.
+- Measured toolchain facts are settings keys: the local Python version and path (the python the SmartAnaSim plugin resolves on this host), and a three-state numpy flag for both local and remote (`yes` importable natively, `fallback` only with the staged fallback asset, `no` neither, null not yet measured). The remote three-state lands with the worker telemetry on a fully green run, together with the pins.
+- **The remote chain has a worker-start gate:** every non-LSF remote poll step (`ssh` and the out-of-cluster `local` run) waits for the worker's first progress marker (or the done replay marker) before polling — a 2 s direct probe loop, a live "waiting for worker start" step line, an abort only after three consecutive probe errors (exit 1 means "not there yet", never a failure), and the poll budget as the ceiling. Once the marker exists, the chain runs to a terminal state exactly like the LSF one. **The LSF chain skips this gate**, because a queued job's state is precisely the information a file gate would hide.
 
 ### 6.3 Reports and the dashboard
 
@@ -186,15 +187,13 @@ The pre-check is pure JavaScript — there is no Python on the check path, which
 - **Charts are curve charts only** — one trace per parameter combination, with scalar metrics in the table and summary cards, never in a chart. Cross-highlighting keys on trace order, never on labels: label matching breaks as soon as names collide, and a DOM hit-test fallback covers hosts where the chart's own click event never fires. The batch dropdown inside a report sorts by round id in descending natural order; the sidebar lists reports newest-first and embeds them 1:1.
 - **Plotly is delivered in three steps:** the in-app asset route (the default src — same-origin, zero per-project copies), then a relative per-project copy, then the CDN. The project copy is a runtime artifact that is never committed and is seeded **only** when a report is opened outside the sidebar — nothing is seeded at generation time. The project config stays Plotly-free until a copy actually exists, and the declaration is then added surgically, leaving unknown keys and existing custom or http(s) values untouched. An http(s) override is used verbatim as the only src, in which case PNG export skips with a visible reason.
 - **Viewing is hybrid.** The dashboard embeds a report in an iframe served by the plugin's **own** listener on a separate origin, with a per-process random token leading the URL, a hard-refresh button and an mtime/size reload poll. The Open button launches the same file with the OS default program.
-  - **Trap:** the report document *must* live on that own origin. It is served with a sandbox CSP, which makes it an opaque origin whose scripts can reach neither cookies nor routes — and the browser labels every request it makes `Sec-Fetch-Site: cross-site`, so the host's request-source fence rejects it before any route policy runs. The host origin answers 404 with a pointer instead. File resolution belongs to the dashboard itself, fenced to the report's directory with a realpath check, and the listener ignores cookies, never logs request headers, answers only GET/HEAD and dies with the plugin.
+  - **Trap:** the report document *must* live on that own origin. It is served with a sandbox CSP, which makes it an opaque origin whose scripts can reach neither cookies nor routes — and the browser labels every request it makes `Sec-Fetch-Site: cross-site`, so the host's request-source fence rejects it before any route policy runs. File resolution belongs to the dashboard itself, fenced to the report's directory with a realpath check, and the listener ignores cookies, never logs request headers, answers only GET/HEAD and dies with the plugin.
 - **Opening a file is a view action, never an execution surface.** The route accepts only an absolute, existing regular file with a viewable extension and no quoting-breaking characters, behind a same-origin guard. It spawns the platform opener directly as an argument vector.
   - **Trap:** it deliberately does **not** go through the host shell, whose workspace-write sandbox cannot start on hosts whose workspace contains `%TEMP%` — a restricted-token runner on Windows refuses the launch, so every local command would fail. The route never accepts an executable or script path, and never accepts arguments.
 
 ### 6.4 Pickers
 
-- **One module owns every picking backend**: the host folder chooser, the native file dialog, and the built-in one-level listing. All three resolve to the same result shapes and **none of them throws**.
-  - **Trap:** the host folder service is consumed through a plain `ctx.get`, the one channel that reads a service without an inject declaration — a static inject would leave the plugin permanently pending in a headless composition where the host does not provide it.
-  - **Trap:** picking lives on a capability object, not on the service. A kind probe can answer "native" while the call face returns 503, because the service's own pick method is undefined.
+- **One module owns every picking backend**: the native file dialog and the built-in one-level listing. Both resolve to the same result shapes and **neither throws**.
 - **Adding a report is file-first.** The host provides no file-picking service (its directory picker is hardcoded to folders), so the plugin ships its own: on Windows a bundled PowerShell dialog spawned directly — one synthesized Alt keypress brings the background dialog to the foreground, exit 0 is the chosen absolute path, 2 is a cancel, 1 is an error, and a tree kill fences a hung dialog at ten minutes. On Linux it tries zenity, then kdialog; other platforms report unsupported. The filter is pinned to `.html`/`.htm` and the route re-checks the extension.
 - **Any failure falls back silently to the built-in listing** — no desktop in a web-SSH session, a failed spawn, a timeout, a non-HTML pick — and a cancel is a no-op. Nothing surfaces as an error the user has to dismiss, and the dialog itself contains no system-level controls. Manual path input carries a client-side extension gate, because without it the round trip to storage would leave an optimistic row behind.
 
