@@ -17,7 +17,10 @@
 //                      parse + compute locally, or upload -> remote compute ->
 //                      download + cross-check remotely.
 //
-// The remote chains follow the project's working environment (cluster_env,
+// The working form (cluster_env × scheduler — the six-form table in
+// core/settings.js) picks the chain: in-cluster scheduler=local is the LOCAL
+// chain on this host; every other form is a remote chain. The remote chains
+// follow the project's working environment (cluster_env,
 // D-001): out-of-cluster everything crosses dsh-ssh through run._priv.alias;
 // in-cluster LSF has NO alias — the batch tools submit locally, and this
 // module's own parse/verify/upload/download become local copies and
@@ -55,7 +58,7 @@ import { DEFAULT_REMOTE_NODE, DEFAULT_REMOTE_PYTHON, readJob, simScriptsDir } fr
 import { remoteJoin, resolveRemoteDir } from '../lib/remotepath.js'
 import { execFileAsync, atomicWrite } from '../lib/io.js'
 import { PKG_ROOT } from '../lib/paths.js'
-import { healFromGlobalMemory, readSettings, configuredScriptsSource, configPath, defaultSimScriptsDir, resolveScriptsSourceInfo, validateSettings, writeSettings, PIN_KEYS, normalizePin, NUMPY_STATES } from './settings.js'
+import { healFromGlobalMemory, readSettings, configuredScriptsSource, configPath, defaultSimScriptsDir, resolveScriptsSourceInfo, validateSettings, writeSettings, PIN_KEYS, normalizePin, NUMPY_STATES, scheduleForm } from './settings.js'
 import { reconcileSettings } from './reconcile.js'
 import { updateNodePins, updateLocalFacts } from './globalstore.js'
 import { localEnvFacts } from './checks.js'
@@ -467,17 +470,21 @@ export async function startSelfcheck(ctx, { sessionId, project, lang }) {
   let alias = null
   let remoteBase = null
   const inCluster = settings.cluster_env === 'in-cluster'
-  if (settings.run_mode === 'remote') {
+  // The working form (cluster_env × scheduler — the six-form table in
+  // core/settings.js) picks the chain and its prerequisites: only the remote
+  // chain stages under remote_root, and only a machine-targeting form resolves
+  // a dsh-ssh alias (in-cluster lsf is the machine-less remote form).
+  const form = scheduleForm(settings)
+  const mode = form?.chain ?? 'remote'
+  if (mode === 'remote') {
     if (!settings.remote_root) {
-      return { error: 'run_mode=remote requires remote_root — set it in the Overview settings table '
+      return { error: `remote_root is required for cluster_env=${settings.cluster_env} + scheduler=${settings.scheduler} `
+        + '— set it in the Overview settings table '
         + '(or pass settings to the harnessams_selfcheck tool) and confirm', code: 409 }
     }
-    // D-001: in-cluster LSF needs no ssh hop — no machine. Everything else
-    // (ssh scheduler, out-of-cluster) targets the configured dsh-ssh alias.
     // The registry lookup is the shared lookupMachine (channel/remote.js);
     // its thrown error shapes map onto this start result's status codes.
-    const needMachine = !inCluster || settings.scheduler === 'ssh'
-    if (needMachine) {
+    if (form.machine) {
       try {
         machine = await lookupMachine(ctx, settings.machine_id)
         alias = machine.id
@@ -529,10 +536,12 @@ export async function startSelfcheck(ctx, { sessionId, project, lang }) {
     runDir,
     projectPath: project.path,
     scope: {
-      mode: settings.run_mode,
+      // `mode` is run metadata (which chain this run took), derived from the
+      // working form — not a setting
+      mode,
       cluster_env: settings.cluster_env,
       simulator: settings.simulator,
-      scheduler: settings.run_mode === 'remote' && settings.simulator === 'spectre' ? settings.scheduler : null,
+      scheduler: settings.simulator === 'spectre' ? settings.scheduler : null,
       compute_local: settings.compute_script_local,
       compute_remote: settings.compute_script_remote,
       machine: machine ? { id: machine.id, name: machine.name, host: machine.host } : null,
@@ -683,7 +692,9 @@ function extractStateJson(text) {
 
 async function orchestrate(run) {
   const { ctx, settings } = run._priv
-  const mode = settings.run_mode
+  // the chain was fixed at the start off the working form (cluster_env ×
+  // scheduler): local = everything on this host, remote = staged remotely
+  const mode = run.scope.mode
   const sim = settings.simulator
   try {
     // C1 — tool face readiness: spectre needs the SmartAnaSim pre-check tool
@@ -740,7 +751,9 @@ async function orchestrate(run) {
     const c2 = addStep(run, {
       section: mode === 'remote' ? 'remote' : 'local',
       item: 'Settings validation',
-      settingColumn: mode === 'remote' ? 'machine' : 'run_mode',
+      // the verdict lands on the machine column when the form targets one,
+      // else on the scheduler column (the row that selected this chain)
+      settingColumn: mode === 'remote' && run._priv.machine ? 'machine' : 'scheduler',
     })
     c2.ok = true
     c2.ms = 1
@@ -748,7 +761,7 @@ async function orchestrate(run) {
       ? (run._priv.machine
         ? `remote node ${run._priv.machine.name ?? run._priv.machine.host} (this run), remote dir ${run._priv.remoteBase}`
         : `local bsub on this host (in-cluster), remote dir ${run._priv.remoteBase}`)
-      : 'local mode'
+      : `worker on this host (${settings.cluster_env}, scheduler=${settings.scheduler})`
     c2.detail = `env=${settings.cluster_env}, simulator=${sim}, compute local=${settings.compute_script_local}, remote=${settings.compute_script_remote}`
       + (run.scope.scheduler ? `, scheduler=${run.scope.scheduler}` : '')
       // the toolchain this run really submits with (D-006): the pins, or the
@@ -870,9 +883,11 @@ async function orchestrate(run) {
 function skipRestForUnprepared(run, mode, sim, reason) {
   const section = mode === 'remote' ? 'remote' : 'local'
   if (mode === 'local') {
+    // the local chain IS the in-cluster scheduler=local form: its submit/poll
+    // steps report on the scheduler column
     if (sim === 'spectre') {
-      skipStep(run, { item: 'batch_submit local LPF (9 pts)', settingColumn: 'run_mode' }, reason)
-      skipStep(run, { item: 'batch_submit local HPF (9 pts)', settingColumn: 'run_mode' }, reason)
+      skipStep(run, { item: 'batch_submit local LPF (9 pts)', settingColumn: 'scheduler' }, reason)
+      skipStep(run, { item: 'batch_submit local HPF (9 pts)', settingColumn: 'scheduler' }, reason)
     }
     skipStep(run, { item: sim === 'spectre' ? 'spectre_psf_parse.py (LPF+HPF)' : 'spectre_psf_parse.py (golden)', settingColumn: 'simulator' }, reason)
     skipStep(run, { item: `pointwise verify (${run._priv.settings.compute_script_local}, LPF+HPF)`, settingColumn: 'compute_local' }, reason)
@@ -926,7 +941,7 @@ async function localChain(run, sim) {
     for (const topo of TOPOS) {
       checkBudget(run)
       const runDir = path.join(run.runDir, topo)
-      const step = await timedStep(run, { item: `batch_submit local ${topo.toUpperCase()} (9 pts)`, settingColumn: 'run_mode' }, async (stepRef) => {
+      const step = await timedStep(run, { item: `batch_submit local ${topo.toUpperCase()} (9 pts)`, settingColumn: 'scheduler' }, async (stepRef) => {
         const sub = await callTool(ctx, 'batch_submit',
           { run_dir: runDir, worker: 'spectre/spectre_sweep_worker.py', scheduler: 'local', project: run._priv.project.path },
           { timeoutMs: 60_000, signal: run._priv.cancel.controller.signal })

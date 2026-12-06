@@ -42,11 +42,11 @@ test('agentsmd: a fresh workspace gets constraints + the empty yaml table, no wo
     // flat single-level fields, nulls for the not-yet-measured facts
     assert.ok(md1.includes('  last_selfcheck_run_id: null'))
     assert.ok(md1.includes('  last_selfcheck_overall: null'))
-    assert.ok(md1.includes('  run_mode: null'), 'unmeasured fields are the YAML null literal in the template')
+    assert.ok(md1.includes('  remote_python: null'), 'unmeasured fields are the YAML null literal in the template')
     assert.ok(!md1.includes(WORKFLOW_TABLE), 'the first-fill template (no settings yet) renders no workflow table')
 
     // a later call never rewrites — an agent-filled table survives
-    await writeFile(agentsMdPath(ws), md1.replace('  run_mode: null', '  run_mode: "agent-filled"'), 'utf8')
+    await writeFile(agentsMdPath(ws), md1.replace('  remote_python: null', '  remote_python: "agent-filled"'), 'utf8')
     assert.deepEqual(await ensureAgentsMdTemplate(ws), { ok: true, created: false })
     assert.ok((await readFile(agentsMdPath(ws), 'utf8')).includes('"agent-filled"'))
   } finally { await rm(ws, { recursive: true, force: true }) }
@@ -59,7 +59,7 @@ test('agentsmd: values sync fills measured yaml facts, adds the workflow table, 
     // content below the block must survive the in-place replace
     await writeFile(agentsMdPath(ws), (await readFile(agentsMdPath(ws), 'utf8')) + '\n# Project notes\n\nkeep me\n', 'utf8')
 
-    const settings = { cluster_env: 'out-of-cluster', run_mode: 'remote', machine_id: 'node1', remote_root: '/home/op/sim', selfcheck_remote_dir: '.harnessams/selfcheck',
+    const settings = { cluster_env: 'out-of-cluster', machine_id: 'node1', remote_root: '/home/op/sim', selfcheck_remote_dir: '.harnessams/selfcheck',
       scheduler: 'lsf', simulator: 'spectre', compute_script_local: 'python', compute_script_remote: 'python' }
     // the sync never touches the tool shell (no dsh-ssh consumption)
     const r = await syncAgentsMd({}, { project: { path: ws, title: 'demo' }, settings })
@@ -78,7 +78,8 @@ test('agentsmd: values sync fills measured yaml facts, adds the workflow table, 
       && md.indexOf('  selfcheck_remote_dir: ') < md.indexOf('  last_selfcheck_run_id: '),
       'row order: local env facts, then the selfcheck group at the tail')
     assert.ok(md.includes('  cluster_env: "out-of-cluster"'), 'the working environment mirrors the config')
-    assert.ok(md.includes('  run_mode: "remote"'))
+    assert.ok(md.includes('  scheduler: "lsf"'), 'the scheduler mirrors the config — the two pick the working form')
+    assert.ok(!md.includes('  run_mode:'), 'no mode row: the working form is cluster_env × scheduler')
     // the CONFIGURED machine renders as one row — the model
     // sees which ssh alias the project's batches and remote-first analysis use
     assert.ok(md.includes('  machine_id: "node1"'), 'the configured machine_id renders as a settings row')
@@ -106,7 +107,7 @@ test('agentsmd: the toolchain pins mirror as yaml rows a session reads for remot
   const ws = await mkdtemp(path.join(tmpdir(), 'hams-agentsmd-pins-'))
   try {
     await ensureAgentsMdTemplate(ws)
-    const settings = { cluster_env: 'out-of-cluster', run_mode: 'remote', machine_id: 'node1', remote_root: '/home/op/sim', selfcheck_remote_dir: '.harnessams/selfcheck',
+    const settings = { cluster_env: 'out-of-cluster', machine_id: 'node1', remote_root: '/home/op/sim', selfcheck_remote_dir: '.harnessams/selfcheck',
       scheduler: 'lsf', simulator: 'spectre', compute_script_local: 'python', compute_script_remote: 'python',
       remote_python: '/opt/tools/python3/bin/python3', remote_spectre_cmd: '/opt/tools/spectre/bin/spectre' }
     const r = await syncAgentsMd({}, { project: { path: ws, title: 'demo' }, settings })
@@ -135,10 +136,10 @@ test('agentsmd: re-syncing under different settings switches the table wording w
   const ws = await mkdtemp(path.join(tmpdir(), 'hams-agentsmd-workflow-'))
   try {
     await ensureAgentsMdTemplate(ws)
-    const remoteLsf = { cluster_env: 'out-of-cluster', run_mode: 'remote', machine_id: 'node1', remote_root: '/home/op/sim', selfcheck_remote_dir: '.harnessams/selfcheck',
+    const remoteLsf = { cluster_env: 'out-of-cluster', machine_id: 'node1', remote_root: '/home/op/sim', selfcheck_remote_dir: '.harnessams/selfcheck',
       scheduler: 'lsf', simulator: 'spectre', compute_script_local: 'python', compute_script_remote: 'python' }
-    const localSpectre = { cluster_env: 'in-cluster', run_mode: 'local', machine_id: null, remote_root: null, selfcheck_remote_dir: '.harnessams/selfcheck',
-      scheduler: 'lsf', simulator: 'spectre', compute_script_local: 'python', compute_script_remote: 'python' }
+    const localSpectre = { cluster_env: 'in-cluster', machine_id: null, remote_root: null, selfcheck_remote_dir: '.harnessams/selfcheck',
+      scheduler: 'local', simulator: 'spectre', compute_script_local: 'python', compute_script_remote: 'python' }
     await syncAgentsMd({}, { project: { path: ws, title: 'demo' }, settings: remoteLsf })
     let md = await readFile(agentsMdPath(ws), 'utf8')
     // the scheduler matrix lives in the batch_submit description —
@@ -148,9 +149,11 @@ test('agentsmd: re-syncing under different settings switches the table wording w
     md = await readFile(agentsMdPath(ws), 'utf8')
     assert.ok(md.includes('| Analyze | python (direct) |'), 'analyze switched to direct python')
     assert.ok(!md.includes('| Analyze | ssh_exec'), 'old analyze wording fully replaced')
-    // local mode: the non-applicable remote rows are OMITTED, not null — a
-    // values build never leaves an unfilled row behind
-    assert.ok(!md.includes('  machine_id:'), 'machine_id omitted in local mode (render only when set)')
+    assert.ok(md.includes('  scheduler: "local"'), 'the this-host form renders its scheduler row')
+    // the this-host form (in-cluster scheduler=local): the non-applicable
+    // remote rows are OMITTED, not null — a values build never leaves an
+    // unfilled row behind
+    assert.ok(!md.includes('  machine_id:'), 'machine_id omitted when unset (render only when set)')
     assert.ok(!md.includes('  remote_root:'), 'remote_root omitted in local mode')
     assert.ok(!md.includes('  remote_scripts_dir:'), 'remote_scripts_dir omitted in local mode')
     assert.equal(md.split(BEGIN).length - 1, 1, 'exactly one block')
@@ -161,7 +164,7 @@ test('agentsmd: the registry inventory never renders — only the configured mac
   const ws = await mkdtemp(path.join(tmpdir(), 'hams-agentsmd-nodes-'))
   try {
     await ensureAgentsMdTemplate(ws)
-    const settings = { cluster_env: 'out-of-cluster', run_mode: 'remote', machine_id: 'node1', remote_root: '/home/op/sim', selfcheck_remote_dir: '.harnessams/selfcheck',
+    const settings = { cluster_env: 'out-of-cluster', machine_id: 'node1', remote_root: '/home/op/sim', selfcheck_remote_dir: '.harnessams/selfcheck',
       scheduler: 'lsf', simulator: 'spectre', compute_script_local: 'python', compute_script_remote: 'python' }
     const ctx = {
       tools: {
@@ -216,16 +219,17 @@ test('agentsmd: parseFacts reads the managed block back as flat facts', async ()
     await ensureAgentsMdTemplate(ws)
     const template = await parseFacts(ws)
     assert.ok(template, 'the template block parses')
-    assert.equal(template.run_mode, null, 'null literal -> null')
+    assert.equal(template.remote_python, null, 'null literal -> null')
     assert.equal(template.synced_by, 'dsh-harnessams')
     // a values build round-trips: JSON-quoted strings, nulls, the local_ rows
-    const settings = { cluster_env: 'out-of-cluster', run_mode: 'remote', machine_id: 'node1', remote_root: '/home/op/sim',
+    const settings = { cluster_env: 'out-of-cluster', machine_id: 'node1', remote_root: '/home/op/sim',
       selfcheck_remote_dir: '.harnessams/selfcheck', scheduler: 'lsf', simulator: 'spectre',
       compute_script_local: 'python', compute_script_remote: 'python',
       remote_python: '/opt/tools/python3/bin/python3', remote_spectre_cmd: null }
     await syncAgentsMd({}, { project: { path: ws, title: 'demo' }, settings })
     const facts = await parseFacts(ws)
-    assert.equal(facts.run_mode, 'remote')
+    assert.equal(facts.cluster_env, 'out-of-cluster')
+    assert.equal(facts.scheduler, 'lsf')
     assert.equal(facts.remote_python, '/opt/tools/python3/bin/python3')
     assert.equal(facts.remote_spectre_cmd, null)
     assert.equal(facts.remote_root, '/home/op/sim')
@@ -249,7 +253,7 @@ test('agentsmd route+writers: .harnessams creation lays the template; /api/tool 
     // writeSettings (behind the tool's settings argument) = one of the two
     // .harnessams creation moments → the AGENTS.md template appears
     await writeSettings(ws, {
-      cluster_env: 'out-of-cluster', run_mode: 'remote', machine_id: 'node1', remote_root: '/home/op/sim', selfcheck_remote_dir: '.harnessams/selfcheck',
+      cluster_env: 'out-of-cluster', machine_id: 'node1', remote_root: '/home/op/sim', selfcheck_remote_dir: '.harnessams/selfcheck',
       scheduler: 'lsf', simulator: 'spectre', compute_script_local: 'python', compute_script_remote: 'python',
     })
     const md1 = await readFile(agentsMdPath(ws), 'utf8')
@@ -257,7 +261,7 @@ test('agentsmd route+writers: .harnessams creation lays the template; /api/tool 
     assert.ok(!md1.includes(WORKFLOW_TABLE), 'template carries no workflow table')
     // a second settings write stays idempotent (block present → untouched)
     await writeSettings(ws, {
-      cluster_env: 'out-of-cluster', run_mode: 'remote', machine_id: 'node1', remote_root: '/home/op/sim', selfcheck_remote_dir: '.harnessams/selfcheck',
+      cluster_env: 'out-of-cluster', machine_id: 'node1', remote_root: '/home/op/sim', selfcheck_remote_dir: '.harnessams/selfcheck',
       scheduler: 'lsf', simulator: 'spectre', compute_script_local: 'python', compute_script_remote: 'python',
     })
     assert.ok(!(await readFile(agentsMdPath(ws), 'utf8')).includes(WORKFLOW_TABLE), 'later writes never rewrite the block')
@@ -283,7 +287,7 @@ test('agentsmd route+writers: .harnessams creation lays the template; /api/tool 
     // workflow table; pending settings ride along (the table's confirm button)
     const r = await callPost(handler, base + '/tool', {
       sessionId: 's1', action: 'save_agentsmd',
-      settings: { cluster_env: 'out-of-cluster', run_mode: 'remote', machine_id: 'node1', remote_root: '/home/op/sim', selfcheck_remote_dir: '.harnessams/selfcheck',
+      settings: { cluster_env: 'out-of-cluster', machine_id: 'node1', remote_root: '/home/op/sim', selfcheck_remote_dir: '.harnessams/selfcheck',
         scheduler: 'ssh', simulator: 'spectre', compute_script_local: 'python', compute_script_remote: 'python' },
     })
     assert.equal(r.code, 200, JSON.stringify(r.body))
@@ -292,7 +296,7 @@ test('agentsmd route+writers: .harnessams creation lays the template; /api/tool 
     assert.equal(r.body.path, path.join(ws, 'AGENTS.md'))
     const md2 = await readFile(agentsMdPath(ws), 'utf8')
     assert.ok(md2.includes(WORKFLOW_TABLE), 'save_agentsmd renders the workflow table')
-    assert.ok(md2.includes('  run_mode: "remote"'), 'settings snapshot comes from workspace_config.json')
+    assert.ok(md2.includes('  cluster_env: "out-of-cluster"'), 'settings snapshot comes from workspace_config.json')
     assert.ok(md2.includes('  scheduler: "ssh"'), 'the riding settings landed before the sync')
 
     // a second POST keeps exactly one block

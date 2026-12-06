@@ -82,7 +82,6 @@ function yamlLines({ syncedAt, workspaceRoot, settings, env, run }) {
   row('synced_by', 'dsh-harnessams')
   row('workspace_root', workspaceRoot ?? '')
   row('cluster_env', s.cluster_env)
-  row('run_mode', s.run_mode)
   row('scheduler', s.scheduler)
   row('simulator', s.simulator)
   row('compute_local', s.compute_script_local)

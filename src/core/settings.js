@@ -7,8 +7,8 @@
 //     file creation and hand-edited only; every key still has a runtime
 //     default so a missing or partial section fails open.
 //   settings  — the run settings the Overview table stages + confirms through
-//     the harnessams_selfcheck tool (working environment / mode / machine /
-//     remote_root / selfcheck_remote_dir / scheduler / simulator / compute
+//     the harnessams_selfcheck tool (working environment / scheduler / machine /
+//     remote_root / selfcheck_remote_dir / simulator / compute
 //     scripts / the cluster toolchain pins remote_python + remote_spectre_cmd,
 //     D-006) plus the MEASURED python facts: local_python_version/_path and
 //     the local_python_numpy / remote_python_numpy tri-states (yes / no /
@@ -37,11 +37,8 @@ const CONFIG_FILE = 'workspace_config.json'
 
 const ENUMS = {
   cluster_env: ['in-cluster', 'out-of-cluster'],
-  run_mode: ['local', 'remote'],
-  // scheduler=local is the out-of-cluster login-node run (the remote single
-  // machine): the worker starts directly on the dsh-ssh host, no queue and no
-  // second hop. In-cluster local work is run_mode=local — there the scheduler
-  // only picks between lsf and ssh (the coupling lives in validateSettings).
+  // the three schedules; what each one means follows cluster_env — the
+  // six-form table below (SCHEDULE_FORMS)
   scheduler: ['lsf', 'ssh', 'local'],
   simulator: ['spectre', 'none'],
   selfcheck_end_action: ['inject', 'session'],
@@ -80,7 +77,6 @@ function normalizeLooseFact(value, key) {
 export function defaultSettings() {
   return {
     cluster_env: 'out-of-cluster',
-    run_mode: 'local',
     machine_id: null,
     remote_root: null,
     // the self-check's remote artifact dir (renamed 2026-11-25 from remote_dir:
@@ -235,22 +231,11 @@ export function configPath(workspacePath) {
 
 // ---- read/normalize ----------------------------------------------------------
 
-// Out-of-cluster projects are remote-only (2026-11-29): run_mode=local exists
-// only inside the cluster. A stored or default local under out-of-cluster
-// READS as remote — fail-open normalization, and the next write persists it;
-// the write side (validateSettings) rejects the combination outright.
-function normalizeRunModeCoupling(settings) {
-  if (settings.cluster_env === 'out-of-cluster' && settings.run_mode === 'local') {
-    return { ...settings, run_mode: 'remote' }
-  }
-  return settings
-}
-
 function parseConfig(raw) {
   const workspace = defaultWorkspaceSection()
   const settings = defaultSettings()
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-    return { config: { version: 1, workspace, settings: normalizeRunModeCoupling(settings) }, defaults: true }
+    return { config: { version: 1, workspace, settings }, defaults: true }
   }
   const wsIn = raw.workspace
   if (wsIn && typeof wsIn === 'object' && !Array.isArray(wsIn)) {
@@ -288,7 +273,7 @@ function parseConfig(raw) {
       settings.selfcheck_remote_dir = sIn.remote_dir.trim().replace(/\\/g, '/')
     }
   }
-  return { config: { version: 1, workspace, settings: normalizeRunModeCoupling(settings) } }
+  return { config: { version: 1, workspace, settings } }
 }
 
 // A missing file is the defaults, not an error (fresh project, first write
@@ -322,15 +307,60 @@ export async function readSettings(workspacePath) {
 // Settings at a KNOWN project root, synchronously (the batch tools' setup is
 // synchronous). No walk-up (D-002): the caller resolved the project from the
 // calling session (or an explicit project argument). A missing or corrupt file
-// = the defaults, run-mode normalized (out-of-cluster remote, the conservative
-// channel).
+// = the defaults (out-of-cluster, lsf).
 export function readSettingsAt(projectRoot) {
   const base = path.resolve(String(projectRoot ?? '.'))
   try {
     return readConfigSync(base).config.settings
   } catch {
-    return normalizeRunModeCoupling(defaultSettings())
+    return defaultSettings()
   }
+}
+
+// ---- the six working forms ---------------------------------------------------
+//
+// cluster_env × scheduler is the WHOLE working form — there is no separate
+// run-mode setting. ONE table says what each form is, and every consumer reads
+// it here: validateSettings (the cross-key rule), the self-check (which chain
+// runs, which prerequisites the start needs), the batch tools (the one form
+// that runs on this host). The browser half cannot import this module and
+// mirrors the two row-visibility predicates it needs.
+//   chain  — which self-check chain runs: `local` = everything on THIS DSH
+//            host (the run directory is the truth, no remote root); `remote` =
+//            staged under remote_root and monitored there.
+//   machine — the form targets a dsh-ssh host (machine_id required).
+//   root    — the form stages under remote_root (remote_root required).
+// What the three schedules mean per environment:
+//   local — in-cluster: a detached worker spawned on THIS host; out-of-cluster:
+//           the same detached launch as ssh, straight on the login node (the
+//           remote single machine — no queue, no second hop).
+//   ssh   — a detached launch on another node (in-cluster over plain ssh,
+//           out-of-cluster through the dsh-ssh jump chain).
+//   lsf   — bsub, on this host in-cluster, through the ssh node out-of-cluster.
+export const SCHEDULE_FORMS = {
+  'in-cluster': {
+    local: { chain: 'local', machine: false, root: false },
+    ssh: { chain: 'remote', machine: true, root: true },
+    lsf: { chain: 'remote', machine: false, root: true },
+  },
+  'out-of-cluster': {
+    local: { chain: 'remote', machine: true, root: true },
+    ssh: { chain: 'remote', machine: true, root: true },
+    lsf: { chain: 'remote', machine: true, root: true },
+  },
+}
+
+// The form a settings object selects. Null only for a value outside the two
+// enums — the per-key validation reports those before any consumer gets here.
+export function scheduleForm(settings) {
+  return SCHEDULE_FORMS[settings?.cluster_env]?.[settings?.scheduler] ?? null
+}
+
+// The same lookup for a (cluster_env, scheduler) pair — the batch tools take
+// the schedule from the CALL (the tool argument), not from the settings.
+// (covered by tests/selfcheck.test.mjs — the six cells and the cross-key rule)
+export function scheduleFormOf(clusterEnv, scheduler) {
+  return SCHEDULE_FORMS[clusterEnv]?.[scheduler] ?? null
 }
 
 // Resolve the workspace section's path keys against a GIVEN project root
@@ -454,12 +484,10 @@ export function validateSettingValue(key, value) {
 // Validate a full settings object (the tool `settings` param after the partial
 // merge, or a staged table confirm). remote_root: absolute POSIX path fencing
 // selfcheck_remote_dir (resolveRemoteDir re-fences at use time); ".." rejected here.
-// remote mode requires remote_root always and machine_id unless in-cluster LSF
-// is the only remote channel; out-of-cluster forbids local mode entirely
-// (2026-11-29, projects are remote-only — the host cannot run the worker or
-// spectre); scheduler=local is the out-of-cluster login-node run only.
-// Per-key rules come from validateSettingValue (single
-// authority); the coupling checks below are this function's own.
+// The cross-key rule IS the six-form table (SCHEDULE_FORMS): a form that
+// targets a machine requires machine_id, a form on the remote chain requires
+// remote_root. Per-key rules come from validateSettingValue (single
+// authority); the coupling check below is this function's own.
 export function validateSettings(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) {
     return { error: 'settings must be an object' }
@@ -470,19 +498,14 @@ export function validateSettings(input) {
     if (r.error) return { error: r.error }
     out[k] = r.value
   }
-  if (out.run_mode === 'remote') {
-    const sshlessLsf = out.cluster_env === 'in-cluster' && out.scheduler !== 'ssh'
-    if (!sshlessLsf && !out.machine_id) {
-      return { error: 'run_mode=remote requires machine_id unless in-cluster LSF is the only remote channel (pick a dsh-ssh host alias)' }
-    }
-    if (!out.remote_root) return { error: 'run_mode=remote requires remote_root (the absolute remote path that fences selfcheck_remote_dir)' }
+  const form = scheduleForm(out)
+  if (!form) return { error: `no working form for cluster_env=${out.cluster_env} + scheduler=${out.scheduler}` }
+  const named = `cluster_env=${out.cluster_env} + scheduler=${out.scheduler}`
+  if (form.machine && !out.machine_id) {
+    return { error: `machine_id is required for ${named} (pick a dsh-ssh host alias)` }
   }
-  if (out.cluster_env === 'out-of-cluster' && out.run_mode === 'local') {
-    return { error: 'run_mode=local requires cluster_env=in-cluster (out-of-cluster projects are remote-only)' }
-  }
-  if (out.scheduler === 'local' && out.cluster_env !== 'out-of-cluster') {
-    return { error: 'scheduler=local requires cluster_env=out-of-cluster (it runs the worker directly on the remote '
-      + 'login node, a single machine; in-cluster local work is run_mode=local, with lsf or ssh as the scheduler)' }
+  if (form.root && !out.remote_root) {
+    return { error: `remote_root is required for ${named} (the absolute remote path that fences selfcheck_remote_dir)` }
   }
   return { settings: out }
 }

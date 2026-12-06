@@ -105,7 +105,7 @@ function makeAnchoredProject(clusterEnv = 'out-of-cluster', extra = {}) {
   fs.writeFileSync(path.join(root, '.harnessams', 'workspace_config.json'), JSON.stringify({
     version: 1,
     settings: {
-      cluster_env: clusterEnv, run_mode: 'local', machine_id: null, remote_root: null,
+      cluster_env: clusterEnv, machine_id: null, remote_root: null,
       selfcheck_remote_dir: '.harnessams/selfcheck', scheduler: 'lsf', simulator: 'spectre',
       compute_script_local: 'python', compute_script_remote: 'python',
       ...extra,
@@ -219,7 +219,7 @@ function makeProjectRoot(clusterEnv = 'in-cluster') {
   fs.writeFileSync(path.join(root, '.harnessams', 'workspace_config.json'), JSON.stringify({
     version: 1,
     settings: {
-      cluster_env: clusterEnv, run_mode: 'local', machine_id: null, remote_root: null,
+      cluster_env: clusterEnv, machine_id: null, remote_root: null,
       remote_dir: '.harnessams/selfcheck', scheduler: 'lsf', simulator: 'spectre',
       compute_script_local: 'python', compute_script_remote: 'python',
     },
@@ -371,7 +371,7 @@ test('batch_submit resolves machine/root from the project settings and uploads t
   fs.writeFileSync(path.join(root, '.harnessams', 'workspace_config.json'), JSON.stringify({
     version: 1,
     settings: {
-      cluster_env: 'out-of-cluster', run_mode: 'remote', machine_id: 'node1', remote_root: '/home/op/sim',
+      cluster_env: 'out-of-cluster', machine_id: 'node1', remote_root: '/home/op/sim',
       remote_dir: '.harnessams/selfcheck', scheduler: 'lsf', simulator: 'spectre',
       compute_script_local: 'python', compute_script_remote: 'python',
     },
@@ -401,7 +401,7 @@ test('batch_submit resolves machine/root from the project settings and uploads t
 })
 
 test('batch_submit / batch_poll: a relative run_dir resolves against the project root', async () => {
-  const root = makeAnchoredProject('out-of-cluster', { run_mode: 'remote', machine_id: 'node1', remote_root: '/home/op/sim' })
+  const root = makeAnchoredProject('out-of-cluster', { machine_id: 'node1', remote_root: '/home/op/sim' })
   try {
     const run = makeRunDir({ under: root })
     const rel = path.relative(root, run)
@@ -425,7 +425,7 @@ test('batch_submit / batch_poll: a relative run_dir resolves against the project
 })
 
 test('batch_submit: a missing run_dir still reports the project-anchored path', async () => {
-  const root = makeAnchoredProject('out-of-cluster', { run_mode: 'remote', machine_id: 'node1', remote_root: '/home/op/sim' })
+  const root = makeAnchoredProject('out-of-cluster', { machine_id: 'node1', remote_root: '/home/op/sim' })
   try {
     const ctx = makeCtx({ project: root })
     await assert.rejects(
@@ -449,7 +449,7 @@ test('batch_submit overlays a hand-edited AGENTS.md block at READ time', async (
   const root = tmp('hams-proj-')
   fs.mkdirSync(path.join(root, '.harnessams'), { recursive: true })
   const settings = {
-    cluster_env: 'out-of-cluster', run_mode: 'remote', machine_id: 'node1', remote_root: '/home/op/sim',
+    cluster_env: 'out-of-cluster', machine_id: 'node1', remote_root: '/home/op/sim',
     selfcheck_remote_dir: '.harnessams/selfcheck', scheduler: 'lsf', simulator: 'spectre',
     compute_script_local: 'python', compute_script_remote: 'python',
   }
@@ -499,7 +499,7 @@ test('batch_submit classifies a queued (PEND) job as expected — state queued, 
   fs.writeFileSync(path.join(root, '.harnessams', 'workspace_config.json'), JSON.stringify({
     version: 1,
     settings: {
-      cluster_env: 'out-of-cluster', run_mode: 'remote', machine_id: 'node1', remote_root: '/home/op/sim',
+      cluster_env: 'out-of-cluster', machine_id: 'node1', remote_root: '/home/op/sim',
       remote_dir: '.harnessams/selfcheck', scheduler: 'lsf', simulator: 'spectre',
       compute_script_local: 'python', compute_script_remote: 'python',
     },
@@ -549,7 +549,7 @@ test('batch_submit second-hop policy: no ProxyJump warns and still runs direct; 
   fs.writeFileSync(path.join(root, '.harnessams', 'workspace_config.json'), JSON.stringify({
     version: 1,
     settings: {
-      cluster_env: 'out-of-cluster', run_mode: 'remote', machine_id: 'lab9', remote_root: '/home/op/sim',
+      cluster_env: 'out-of-cluster', machine_id: 'lab9', remote_root: '/home/op/sim',
       remote_dir: '.harnessams/selfcheck', scheduler: 'lsf', simulator: 'spectre',
       compute_script_local: 'python', compute_script_remote: 'python',
     },
@@ -594,7 +594,7 @@ test('batch_submit enforces the session max-points-per-scan gate', async () => {
   fs.writeFileSync(path.join(root, '.harnessams', 'workspace_config.json'), JSON.stringify({
     version: 1,
     settings: {
-      cluster_env: 'out-of-cluster', run_mode: 'remote', machine_id: 'node1', remote_root: '/home/op/sim',
+      cluster_env: 'out-of-cluster', machine_id: 'node1', remote_root: '/home/op/sim',
       remote_dir: '.harnessams/selfcheck', scheduler: 'lsf', simulator: 'spectre',
       compute_script_local: 'python', compute_script_remote: 'python',
     },
@@ -650,7 +650,7 @@ test('batch_submit anchors a subagent call on the ancestor session (gate + neste
   fs.writeFileSync(path.join(root, '.harnessams', 'workspace_config.json'), JSON.stringify({
     version: 1,
     settings: {
-      cluster_env: 'out-of-cluster', run_mode: 'remote', machine_id: 'node1', remote_root: '/home/op/sim',
+      cluster_env: 'out-of-cluster', machine_id: 'node1', remote_root: '/home/op/sim',
       remote_dir: '.harnessams/selfcheck', scheduler: 'lsf', simulator: 'spectre',
       compute_script_local: 'python', compute_script_remote: 'python',
     },
@@ -1061,7 +1061,7 @@ test('a model call whose scheduler mismatches the project setting is rejected up
     // a login-node project (scheduler=local) catches the silent lsf default
     // through the same gate; the explicit local call is the matching channel
     const localRoot = makeAnchoredProject('out-of-cluster', {
-      run_mode: 'remote', machine_id: 'lab9', remote_root: '/home/op/sim', scheduler: 'local',
+      machine_id: 'lab9', remote_root: '/home/op/sim', scheduler: 'local',
     })
     const ctx3 = makeCtx({ project: localRoot })
     await assert.rejects(tool(ctx3, 'batch_submit').execute({
@@ -1629,7 +1629,7 @@ test('toolchain pins: remote_python / remote_spectre_cmd resolve from the projec
   fs.writeFileSync(path.join(root, '.harnessams', 'workspace_config.json'), JSON.stringify({
     version: 1,
     settings: {
-      cluster_env: 'out-of-cluster', run_mode: 'remote', machine_id: 'node1', remote_root: '/home/op/sim',
+      cluster_env: 'out-of-cluster', machine_id: 'node1', remote_root: '/home/op/sim',
       remote_dir: '.harnessams/selfcheck', scheduler: 'lsf', simulator: 'spectre',
       compute_script_local: 'python', compute_script_remote: 'python',
       remote_python: PIN_PY, remote_spectre_cmd: PIN_SPECTRE,

@@ -31,7 +31,7 @@ import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
 import { apply, toolDefinitions } from '../src/index.js'
 import { makeTool } from '../src/tool.js'
-import { defaultSettings, readSettings, readConfig, validateSettings, writeSettings, configPath, healFromGlobalMemory, initProjectStorage, declarePlotlyUrl, defaultSimScriptsDir, chooseScriptsRoot, isUsableScriptsRoot, packagedScriptsCandidates, resolveScriptsSourceInfo } from '../src/core/settings.js'
+import { defaultSettings, readSettings, readConfig, validateSettings, writeSettings, configPath, healFromGlobalMemory, initProjectStorage, declarePlotlyUrl, defaultSimScriptsDir, chooseScriptsRoot, isUsableScriptsRoot, packagedScriptsCandidates, resolveScriptsSourceInfo, SCHEDULE_FORMS, scheduleForm, scheduleFormOf } from '../src/core/settings.js'
 import { startSelfcheck, stopSelfcheck, getSelfcheck, buildSelfcheckPrompt, buildSelfcheckAnalyzePrompt, analyzeSelfcheck, GOLDEN_DIR, autoPinToolchain, healProjectScriptsAt, setSelfcheckTimingForTest } from '../src/core/selfcheck.js'
 import { localPythonPresence } from '../src/core/checks.js'
 import { getNodePins, getLocalFacts, readGlobalStore, setFreshMin, updateNodePins, updateLocalFacts } from '../src/core/globalstore.js'
@@ -600,7 +600,7 @@ const PIN_SPECTRE = '/opt/tools/spectre/bin/spectre'
 
 test('settings: defaults, validation, persistence, workspace section', async () => {
   assert.deepEqual(defaultSettings(), {
-    cluster_env: 'out-of-cluster', run_mode: 'local', machine_id: null, remote_root: null,
+    cluster_env: 'out-of-cluster', machine_id: null, remote_root: null,
     selfcheck_remote_dir: '.harnessams/selfcheck', selfcheck_end_action: 'session',
     scheduler: 'lsf', simulator: 'spectre', compute_script_local: 'python', compute_script_remote: 'python',
     remote_python: null, remote_spectre_cmd: null,
@@ -608,8 +608,8 @@ test('settings: defaults, validation, persistence, workspace section', async () 
   })
   // python facts: the numpy tri-states are enum-or-null; the loose string
   // facts are string-or-null with a length and control-character gate (a valid
-  // base: the bare defaults fail the out-of-cluster remote-only rule)
-  const factsBase = { ...defaultSettings(), cluster_env: 'in-cluster' }
+  // base: the bare defaults lack the machine and root their form requires)
+  const factsBase = { ...defaultSettings(), cluster_env: 'in-cluster', scheduler: 'local' }
   for (const k of ['local_python_numpy', 'remote_python_numpy']) {
     assert.equal(validateSettings({ ...factsBase, [k]: null }).settings[k], null)
     for (const v of ['yes', 'no', 'fallback']) {
@@ -637,13 +637,14 @@ test('settings: defaults, validation, persistence, workspace section', async () 
     await rmRetry(cfgDir)
   }
   // valid full object round-trips
-  const v = validateSettings({ ...defaultSettings(), run_mode: 'remote', machine_id: 'm1',
+  const v = validateSettings({ ...defaultSettings(), machine_id: 'm1',
     remote_root: '/home/op/sim', selfcheck_remote_dir: '/abs/path', scheduler: 'ssh', compute_script_remote: 'js' })
   assert.ok(!v.error, v.error)
   assert.equal(v.settings.compute_script_remote, 'js')
   // toolchain pins: an absolute path to the executable file, or null.
-  // (positive cases need a valid base: out-of-cluster + local is refused)
-  const ok = { ...defaultSettings(), cluster_env: 'in-cluster' }
+  // (positive cases need a valid base: the form that needs neither machine
+  // nor root)
+  const ok = { ...defaultSettings(), cluster_env: 'in-cluster', scheduler: 'local' }
   const pinned = validateSettings({ ...ok, remote_python: PIN_PY, remote_spectre_cmd: PIN_SPECTRE })
   assert.ok(!pinned.error, pinned.error)
   assert.equal(pinned.settings.remote_python, PIN_PY)
@@ -664,49 +665,62 @@ test('settings: defaults, validation, persistence, workspace section', async () 
   assert.match(validateSettings({ ...defaultSettings(), remote_python: '/' + 'a'.repeat(400) }).error, /too long/)
   assert.match(validateSettings({ ...defaultSettings(), remote_python: 42 }).error, /absolute path to the executable, or null/)
   // a payload that omits every pin key (the established partial usage) is legal
-  const partial = validateSettings({ cluster_env: 'out-of-cluster', run_mode: 'remote', machine_id: 'node1', remote_root: '/home/op/sim',
+  const partial = validateSettings({ cluster_env: 'out-of-cluster', machine_id: 'node1', remote_root: '/home/op/sim',
     selfcheck_remote_dir: '.harnessams/selfcheck', selfcheck_end_action: 'session', scheduler: 'ssh', simulator: 'spectre', compute_script_local: 'python', compute_script_remote: 'python' })
   assert.ok(!partial.error, partial.error)
   assert.equal(partial.settings.remote_python, null)
   assert.equal(partial.settings.remote_spectre_cmd, null)
-  // enum + mode coupling guards
+  // enum guards
   assert.match(validateSettings({ ...defaultSettings(), simulator: 'ngspice' }).error, /simulator must be one of/)
   assert.match(validateSettings({ ...defaultSettings(), scheduler: 'none' }).error, /scheduler must be one of/)
   assert.match(validateSettings({ ...defaultSettings(), cluster_env: 'cluster' }).error, /cluster_env must be one of/)
   assert.match(validateSettings({ ...defaultSettings(), selfcheck_end_action: 'copy' }).error, /selfcheck_end_action must be one of/)
-  assert.match(validateSettings({ ...defaultSettings(), run_mode: 'remote' }).error, /run_mode=remote requires machine_id/)
-  assert.match(validateSettings({ ...defaultSettings(), run_mode: 'remote', machine_id: 'm1' }).error,
-    /run_mode=remote requires remote_root/)
-  // coupling: out-of-cluster forbids local mode entirely (remote-only projects)
-  assert.match(validateSettings({ ...defaultSettings(), run_mode: 'local', simulator: 'spectre' }).error,
-    /requires cluster_env=in-cluster/)
-  assert.match(validateSettings({ ...defaultSettings(), run_mode: 'local', simulator: 'none' }).error,
-    /requires cluster_env=in-cluster/, 'the none simulator does not rescue out-of-cluster local')
-  assert.ok(!validateSettings({ ...defaultSettings(), cluster_env: 'in-cluster' }).error)
-  assert.ok(!validateSettings({ ...defaultSettings(), cluster_env: 'in-cluster', simulator: 'none' }).error)
-  // in-cluster LSF needs no machine; ssh or out-of-cluster does
-  assert.ok(!validateSettings({ ...defaultSettings(), cluster_env: 'in-cluster', run_mode: 'remote',
-    remote_root: '/home/op/sim' }).error)
-  assert.match(validateSettings({ ...defaultSettings(), cluster_env: 'in-cluster', run_mode: 'remote',
-    remote_root: '/home/op/sim', scheduler: 'ssh' }).error, /requires machine_id/)
-  // scheduler=local is the out-of-cluster login-node run: legal there with a
-  // machine + root, refused in-cluster (local work there is run_mode=local)
-  const loginNode = { ...defaultSettings(), run_mode: 'remote', machine_id: 'm1', remote_root: '/home/op/sim' }
-  assert.ok(!validateSettings({ ...loginNode, scheduler: 'local' }).error)
-  assert.equal(validateSettings({ ...loginNode, scheduler: 'local' }).settings.scheduler, 'local')
-  assert.match(validateSettings({ ...loginNode, scheduler: 'local', cluster_env: 'in-cluster' }).error,
-    /scheduler=local requires cluster_env=out-of-cluster/)
-  assert.match(validateSettings({ ...defaultSettings(), cluster_env: 'in-cluster', scheduler: 'local' }).error,
-    /scheduler=local requires cluster_env=out-of-cluster/)
-  assert.match(validateSettings({ ...loginNode, scheduler: 'local', machine_id: null }).error, /requires machine_id/)
-  assert.match(validateSettings({ ...loginNode, scheduler: 'local', remote_root: null }).error, /requires remote_root/)
+  // the six working forms (cluster_env × scheduler) are ONE table: which
+  // chain runs and which prerequisites the settings need
+  assert.deepEqual(SCHEDULE_FORMS, {
+    'in-cluster': {
+      local: { chain: 'local', machine: false, root: false },
+      ssh: { chain: 'remote', machine: true, root: true },
+      lsf: { chain: 'remote', machine: false, root: true },
+    },
+    'out-of-cluster': {
+      local: { chain: 'remote', machine: true, root: true },
+      ssh: { chain: 'remote', machine: true, root: true },
+      lsf: { chain: 'remote', machine: true, root: true },
+    },
+  })
+  assert.equal(scheduleForm(defaultSettings()).chain, 'remote', 'the defaults are the out-of-cluster lsf form')
+  assert.equal(scheduleForm({ ...defaultSettings(), cluster_env: 'nope' }), null)
+  assert.equal(scheduleFormOf('in-cluster', 'local').chain, 'local')
+  assert.equal(scheduleFormOf('in-cluster', 'slurm'), null)
+  const cell = (cluster_env, scheduler, extra = {}) =>
+    validateSettings({ ...defaultSettings(), cluster_env, scheduler, ...extra })
+  // in-cluster local: the worker runs on THIS host — neither a machine nor a root
+  assert.ok(!cell('in-cluster', 'local').error)
+  assert.ok(!cell('in-cluster', 'local', { simulator: 'none' }).error)
+  // in-cluster lsf: bsub on this host — a root only
+  assert.ok(!cell('in-cluster', 'lsf', { remote_root: '/home/op/sim' }).error)
+  assert.match(cell('in-cluster', 'lsf').error, /remote_root is required for cluster_env=in-cluster \+ scheduler=lsf/)
+  // in-cluster ssh: another node — a machine and a root
+  assert.ok(!cell('in-cluster', 'ssh', { machine_id: 'm1', remote_root: '/home/op/sim' }).error)
+  assert.match(cell('in-cluster', 'ssh', { remote_root: '/home/op/sim' }).error,
+    /machine_id is required for cluster_env=in-cluster \+ scheduler=ssh/)
+  assert.match(cell('in-cluster', 'ssh').error, /machine_id is required/)
+  // every out-of-cluster form (the login-node local run included) — a machine and a root
+  for (const scheduler of ['local', 'ssh', 'lsf']) {
+    assert.ok(!cell('out-of-cluster', scheduler, { machine_id: 'm1', remote_root: '/home/op/sim' }).error, scheduler)
+    assert.match(cell('out-of-cluster', scheduler).error,
+      new RegExp(`machine_id is required for cluster_env=out-of-cluster \\+ scheduler=${scheduler}`))
+    assert.match(cell('out-of-cluster', scheduler, { machine_id: 'm1' }).error,
+      new RegExp(`remote_root is required for cluster_env=out-of-cluster \\+ scheduler=${scheduler}`))
+  }
   assert.match(validateSettings({ ...defaultSettings(), selfcheck_remote_dir: 'a/../b' }).error, /must not contain/)
   assert.match(validateSettings({ ...defaultSettings(), remote_root: 'rel/path' }).error, /absolute remote path/)
   assert.match(validateSettings({ ...defaultSettings(), remote_root: '/a/../b' }).error, /must not contain/)
 
   const tmp = await tmpDir()
   const missing = await readSettings(tmp)
-  assert.equal(missing.settings.run_mode, 'remote') // missing file = defaults; out-of-cluster reads remote-only
+  assert.deepEqual(missing.settings, defaultSettings()) // missing file = the defaults (out-of-cluster lsf)
   await writeSettings(tmp, v.settings)
   const raw = JSON.parse(await fsp.readFile(configPath(tmp), 'utf8'))
   // fresh file: single config carries the workspace section; the
@@ -732,21 +746,15 @@ test('settings: defaults, validation, persistence, workspace section', async () 
   assert.equal(raw2.workspace.plotly_asset, 'C:/custom/plotly.min.js')
   assert.equal(raw2.workspace.plotly_url, 'shared/plotly.min.js')
   assert.equal(raw2.settings.machine_id, 'm2')
-  // local mode keeps remote fields stored (in-cluster: local spectre is legal)
-  const local = validateSettings({ ...v.settings, run_mode: 'local', cluster_env: 'in-cluster' })
+  // the this-host form keeps remote fields stored (unused, never cleared)
+  const local = validateSettings({ ...v.settings, scheduler: 'local', cluster_env: 'in-cluster' })
   assert.ok(!local.error, local.error)
   assert.equal(local.settings.machine_id, 'm1')
   // hand-edited junk falls back per-key instead of breaking the Overview
-  await fsp.writeFile(configPath(tmp), '{"settings":{"run_mode":"bogus","machine_id":"x","report_figs":true}}', 'utf8')
+  await fsp.writeFile(configPath(tmp), '{"settings":{"scheduler":"bogus","machine_id":"x","report_figs":true}}', 'utf8')
   const dirty = await readSettings(tmp)
-  assert.equal(dirty.settings.run_mode, 'remote')
+  assert.equal(dirty.settings.scheduler, 'lsf')
   assert.equal(dirty.settings.machine_id, 'x')
-  // out-of-cluster reads run_mode as remote even when the file says local
-  // (remote-only projects); in-cluster keeps a stored local
-  await fsp.writeFile(configPath(tmp), JSON.stringify({ settings: { cluster_env: 'out-of-cluster', run_mode: 'local', machine_id: 'm1', remote_root: '/home/op/sim' } }), 'utf8')
-  assert.equal((await readSettings(tmp)).settings.run_mode, 'remote', 'a stored out-of-cluster local reads as remote')
-  await fsp.writeFile(configPath(tmp), JSON.stringify({ settings: { cluster_env: 'in-cluster', run_mode: 'local' } }), 'utf8')
-  assert.equal((await readSettings(tmp)).settings.run_mode, 'local', 'in-cluster keeps a stored local')
   // unknown scheduler values (incl. "direct"/"none") fall back to
   // the default — no migration, no compat table
   await fsp.writeFile(configPath(tmp), '{"settings":{"scheduler":"none"}}', 'utf8')
@@ -771,7 +779,7 @@ test('settings: defaults, validation, persistence, workspace section', async () 
   const legacy = (await readSettings(tmp)).settings
   assert.equal(legacy.selfcheck_remote_dir, '.harnessams/legacycheck')
   assert.ok(!('remote_dir' in legacy), 'the legacy key does not surface as a setting')
-  assert.equal(legacy.run_mode, 'remote', 'the rest stays at defaults, run-mode normalized')
+  assert.equal(legacy.scheduler, 'lsf', 'the rest stays at defaults')
 })
 
 test('settings: declarePlotlyUrl adds the declaration surgically (seed-on-open policy)', async () => {
@@ -971,7 +979,7 @@ test('routes: GET project-settings defaults + the /api/tool funnel + guards', as
 
   const ok = await driveRoute(routes, getReq('/harnessams/api/project-settings?sessionId=s1'))
   assert.equal(ok.code, 200)
-  assert.equal(ok.body.settings.run_mode, 'remote') // defaults: out-of-cluster projects read remote-only
+  assert.deepEqual(ok.body.settings, defaultSettings()) // defaults: the out-of-cluster lsf form
 
   // settings ride the tool funnel (the table's confirm button): written, then
   // AGENTS.md synced in the same action
@@ -980,7 +988,7 @@ test('routes: GET project-settings defaults + the /api/tool funnel + guards', as
     async *[Symbol.asyncIterator]() {
       yield Buffer.from(JSON.stringify({
         sessionId: 's1', action: 'save_agentsmd',
-        settings: { ...defaultSettings(), run_mode: 'remote', machine_id: 'm1', remote_root: '/home/op/sim' },
+        settings: { ...defaultSettings(), machine_id: 'm1', remote_root: '/home/op/sim' },
       }))
     },
   })
@@ -1002,7 +1010,6 @@ test('routes: GET project-settings defaults + the /api/tool funnel + guards', as
   assert.equal(merged.remote_python, PIN_PY)
   assert.equal(merged.remote_spectre_cmd, PIN_SPECTRE)
   assert.equal(merged.machine_id, 'm1', 'untouched keys keep their stored values')
-  assert.equal(merged.run_mode, 'remote')
   assert.ok((await fsp.readFile(path.join(projectPath, 'AGENTS.md'), 'utf8')).includes(`  remote_python: "${PIN_PY}"`),
     'the merged pin reached the AGENTS.md yaml through the same action')
   // clearing one pin is a partial write too
@@ -1022,16 +1029,10 @@ test('routes: GET project-settings defaults + the /api/tool funnel + guards', as
 
   const badPut = await driveRoute(routes, {
     method: 'POST', url: '/harnessams/api/tool', headers: {},
-    async *[Symbol.asyncIterator]() { yield Buffer.from(JSON.stringify({ sessionId: 's1', action: 'save_agentsmd', settings: { run_mode: 'nope' } })) },
+    async *[Symbol.asyncIterator]() { yield Buffer.from(JSON.stringify({ sessionId: 's1', action: 'save_agentsmd', settings: { scheduler: 'nope' } })) },
   })
   assert.equal(badPut.code, 400)
-
-  // a legacy out-of-cluster + local file migrates on the first remote-shaped
-  // save: the read normalizes to remote, the merge validates, the write persists
-  await fsp.writeFile(configPath(projectPath), JSON.stringify({ settings: { cluster_env: 'out-of-cluster', run_mode: 'local' } }), 'utf8')
-  const migrated = await post({ machine_id: 'm1', remote_root: '/home/op/sim' })
-  assert.equal(migrated.code, 200, JSON.stringify(migrated.body))
-  assert.equal((await readSettings(projectPath)).settings.run_mode, 'remote', 'the first save persists the normalized mode')
+  assert.match(String(badPut.body.error), /scheduler must be one of/)
 
   const noSession = await driveRoute(routes, getReq('/harnessams/api/project-settings?sessionId=zzz'))
   assert.equal(noSession.code, 404)
@@ -1150,20 +1151,21 @@ test('globalstore + heal: node memory, remembered clears stick, heal prefills on
     // heal: null pins adopt what the node memory holds; a remembered CLEAR
     // (null in the memory) never refills — only a later green run re-measures
     const ws = path.join(tmp, 'proj-heal')
-    await writeSettings(ws, { ...defaultSettings(), run_mode: 'remote', machine_id: 'nodeY', remote_root: '/home/op/sim' })
+    await writeSettings(ws, { ...defaultSettings(), machine_id: 'nodeY', remote_root: '/home/op/sim' })
     await updateNodePins('nodeY', { remote_python: PIN_PY })
     const r1 = await healFromGlobalMemory(ws)
     assert.deepEqual(r1.healed, ['remote_python'])
     let healed = (await readSettings(ws)).settings
     assert.equal(healed.remote_python, PIN_PY)
     assert.equal(healed.remote_spectre_cmd, null, 'nothing remembered for spectre -> stays null')
-    await writeSettings(ws, { ...defaultSettings(), run_mode: 'remote', machine_id: 'nodeZ', remote_root: '/home/op/sim', remote_python: PIN_PY })
+    await writeSettings(ws, { ...defaultSettings(), machine_id: 'nodeZ', remote_root: '/home/op/sim', remote_python: PIN_PY })
     await updateNodePins('nodeZ', { remote_python: PIN_PY, remote_spectre_cmd: null })
     assert.ok(!(await healFromGlobalMemory(ws)).healed, 'the memory itself says unpinned: no refill')
     assert.equal((await readSettings(ws)).settings.remote_spectre_cmd, null)
-    // local-only project: no machine to look up, nothing heals
+    // this-host project (in-cluster scheduler=local): no machine to look up,
+    // nothing remote heals
     const ws2 = path.join(tmp, 'proj-local')
-    await writeSettings(ws2, { ...defaultSettings(), cluster_env: 'in-cluster' })
+    await writeSettings(ws2, { ...defaultSettings(), cluster_env: 'in-cluster', scheduler: 'local' })
     assert.ok(!(await healFromGlobalMemory(ws2)).healed)
   } finally {
     if (prevStore === undefined) delete process.env.HARNESSAMS_GLOBAL_STORE
@@ -1280,7 +1282,7 @@ test('autoPin: a green run pins the MEASURED toolchain and remembers the node', 
   process.env.HARNESSAMS_GLOBAL_STORE = path.join(tmp, 'pin-global.json')
   try {
     const ws = path.join(tmp, 'proj-pin')
-    await writeSettings(ws, { ...defaultSettings(), run_mode: 'remote', machine_id: 'nodeA', remote_root: '/home/op/sim' })
+    await writeSettings(ws, { ...defaultSettings(), machine_id: 'nodeA', remote_root: '/home/op/sim' })
     const run = {
       summary: { ok: true },
       _priv: {
@@ -1301,7 +1303,7 @@ test('autoPin: a green run pins the MEASURED toolchain and remembers the node', 
     assert.equal(mem.host, '10.1.2.3')
 
     // in-cluster LSF (no machine): the memory keys by the telemetry hostname
-    await writeSettings(ws, { ...defaultSettings(), cluster_env: 'in-cluster', run_mode: 'remote', remote_root: '/home/op/sim' })
+    await writeSettings(ws, { ...defaultSettings(), cluster_env: 'in-cluster', remote_root: '/home/op/sim' })
     const run2 = {
       summary: { ok: true },
       _priv: {
@@ -1316,7 +1318,7 @@ test('autoPin: a green run pins the MEASURED toolchain and remembers the node', 
     assert.equal((await getNodePins('compute-b')).remote_python, PIN_PY)
 
     // no telemetry (an older worker / simulator=none): honest nulls, nothing written
-    await writeSettings(ws, { ...defaultSettings(), cluster_env: 'in-cluster' })
+    await writeSettings(ws, { ...defaultSettings(), cluster_env: 'in-cluster', scheduler: 'local' })
     const run3 = {
       summary: { ok: true },
       _priv: { settings: (await readSettings(ws)).settings, project: { path: ws }, machine: null },
@@ -1343,7 +1345,7 @@ test('reconcile: a SYNCED block adopts legal hand-edits; illegal rows warn (agen
   const tmp = await tmpDir()
   const ws = path.join(tmp, 'proj-rec')
   try {
-    const base = { ...defaultSettings(), run_mode: 'remote', machine_id: 'node1', remote_root: '/home/op/sim' }
+    const base = { ...defaultSettings(), machine_id: 'node1', remote_root: '/home/op/sim' }
     await writeSettings(ws, base)
     // the values sync marks the block (synced_at becomes a timestamp)
     await syncAgentsMd({}, { project: { path: ws, title: 'P' }, settings: base })
@@ -1379,16 +1381,24 @@ test('reconcile: a SYNCED block adopts legal hand-edits; illegal rows warn (agen
     await reconcileSettings(ws)
     assert.equal((await readSettings(ws)).settings.scheduler, 'ssh', 'a deleted row does not clear the value')
 
-    // an out-of-cluster project cannot hand-edit its way back to local mode:
-    // the adopted set breaks the remote-only rule — the json keeps remote
-    // (user blocked, agent warned) and the read-side overlay keeps it too
-    await fsp.writeFile(file, (await fsp.readFile(file, 'utf8')).replace('  run_mode: "remote"', '  run_mode: "local"'), 'utf8')
-    const recLocal = await reconcileSettings(ws)
-    assert.match(recLocal.warnings.join('\n'), /break a settings rule as a set/, 'the local-mode hand-edit is refused as a set')
-    assert.equal((await readSettings(ws)).settings.run_mode, 'remote', 'the json keeps remote')
-    assert.equal((await reconcileSettings(ws, { source: 'user' })).code, 400, 'user callers get the save BLOCKED')
-    const ovLocal = overlaySettingsAt(ws)
-    assert.equal(ovLocal.settings.run_mode, 'remote', 'the overlay keeps remote at read time')
+    // a hand-edit whose ADOPTED SET breaks the working-form rule is refused as
+    // one combined problem: an in-cluster lsf project (root, no machine) whose
+    // yaml cluster_env row is flipped to out-of-cluster lands on a form that
+    // needs a machine it does not have — the json keeps in-cluster (user
+    // blocked, agent warned) and the read-side overlay keeps it too
+    const formSettings = { ...defaultSettings(), cluster_env: 'in-cluster', remote_root: '/home/op/sim' }
+    const wsForm = path.join(tmp, 'proj-form')
+    await writeSettings(wsForm, formSettings)
+    await syncAgentsMd({}, { project: { path: wsForm, title: 'P' }, settings: formSettings })
+    const formFile = agentsMdPath(wsForm)
+    await fsp.writeFile(formFile, (await fsp.readFile(formFile, 'utf8')).replace('  cluster_env: "in-cluster"', '  cluster_env: "out-of-cluster"'), 'utf8')
+    const recForm = await reconcileSettings(wsForm)
+    assert.match(recForm.warnings.join('\n'), /break a settings rule as a set/, 'the form-breaking hand-edit is refused as a set')
+    assert.match(recForm.warnings.join('\n'), /machine_id is required/)
+    assert.equal((await readSettings(wsForm)).settings.cluster_env, 'in-cluster', 'the json keeps its value')
+    assert.equal((await reconcileSettings(wsForm, { source: 'user' })).code, 400, 'user callers get the save BLOCKED')
+    const ovForm = overlaySettingsAt(wsForm)
+    assert.equal(ovForm.settings.cluster_env, 'in-cluster', 'the overlay keeps it at read time')
 
     // an UNSYNCED template (first fill, synced_at empty) never adopts: after a
     // second settings write the template still carries the FIRST values —
@@ -1429,7 +1439,7 @@ test('python facts: local memory prefills init and heals NULLs only; the numpy t
     // a non-null local value is never overwritten by the memory
     await updateNodePins('nodeQ', { remote_python: PIN_PY, remote_python_numpy: 'no' })
     const cur = (await readSettings(ws)).settings
-    await writeSettings(ws, { ...cur, run_mode: 'remote', machine_id: 'nodeQ', remote_root: '/home/op/sim', local_python_numpy: 'yes' })
+    await writeSettings(ws, { ...cur, machine_id: 'nodeQ', remote_root: '/home/op/sim', local_python_numpy: 'yes' })
     const healed = await healFromGlobalMemory(ws)
     assert.ok(healed.healed.includes('remote_python_numpy'), 'the node-scoped tri-state heals')
     assert.ok(healed.healed.includes('remote_spectre_cmd') === false, 'nothing remembered for spectre')
@@ -1551,7 +1561,7 @@ test('tool actions: env returns facts+checks; run/status round-trip; project res
   const tmp = await tmpDir()
   const projectPath = path.join(tmp, 'proj')
   await fsp.mkdir(projectPath, { recursive: true })
-  await writeSettings(projectPath, { ...defaultSettings(), cluster_env: 'in-cluster', simulator: 'none' })
+  await writeSettings(projectPath, { ...defaultSettings(), cluster_env: 'in-cluster', scheduler: 'local', simulator: 'none' })
   const ctx = makeHarness({})
   ctx.workspaceRegistry.list = () => [{ id: 'ws1', path: projectPath, title: 'P', sessionIds: ['s1'] }]
   const project = { id: 'ws1', path: projectPath, title: 'P' }
@@ -1579,15 +1589,23 @@ test('tool actions: env returns facts+checks; run/status round-trip; project res
 // 7) flows
 // ---------------------------------------------------------------------------
 
-test('flow: simulator=spectre + local (in-cluster)', async () => {
-  const f = await startFlow({ settings: { cluster_env: 'in-cluster' } })
+test('flow: simulator=spectre + local (in-cluster scheduler=local: the worker runs on this host)', async () => {
+  // the working form picks the chain: in-cluster scheduler=local is the one
+  // form that runs everything on THIS host
+  const f = await startFlow({ settings: { cluster_env: 'in-cluster', scheduler: 'local' } })
   try {
     const run = await waitDone(f.start.runId, f.projectPath)
     assert.equal(run.summary.ok, true)
+    assert.equal(run.scope.mode, 'local', 'the chain follows cluster_env × scheduler')
+    assert.equal(run.scope.scheduler, 'local')
+    assert.equal(run.summary.remote, 'skipped')
     const byCol = {}
     for (const s of run.steps) byCol[s.item] = s
     assert.equal(byCol['Tool registration check'].ok, true)
     assert.equal(byCol['gen_selfcheck_rc.py (RC tb)'].ok, true)
+    // the local chain's submit/poll steps report on the scheduler column (the
+    // row that selects this form), not on a mode row
+    assert.ok(run.steps.filter((s) => /batch_submit local/.test(s.item)).every((s) => s.settingColumn === 'scheduler'))
     assert.equal(byCol['batch_submit local LPF (9 pts)'].ok, true)
     assert.equal(byCol['batch_submit local HPF (9 pts)'].ok, true)
     assert.equal(byCol['spectre_psf_parse.py (LPF+HPF)'].ok, true)
@@ -1623,7 +1641,7 @@ test('flow: simulator=spectre + local (in-cluster)', async () => {
 
 test('flow: inject end-action — the failed steps\' prompt goes into the session that started the run', async () => {
   const f = await startFlow({
-    settings: { run_mode: 'remote', machine_id: 'node1', remote_root: '/home/op/sim', scheduler: 'lsf',
+    settings: { machine_id: 'node1', remote_root: '/home/op/sim', scheduler: 'lsf',
       compute_script_remote: 'js', selfcheck_end_action: 'inject' },
     scenario: { lsfSubmitFail: true },
   })
@@ -1648,7 +1666,7 @@ test('flow: inject end-action — the failed steps\' prompt goes into the sessio
 
 test('flow: spectre + remote — LSF fails → diagnosis + fallback(ssh) passes; failed-run evidence kept then cleaned by the next run', async () => {
   const f = await startFlow({
-    settings: { run_mode: 'remote', machine_id: 'node1', remote_root: '/home/op/sim', scheduler: 'lsf', compute_script_remote: 'js' },
+    settings: { machine_id: 'node1', remote_root: '/home/op/sim', scheduler: 'lsf', compute_script_remote: 'js' },
     scenario: { lsfSubmitFail: true },
   })
   try {
@@ -1713,7 +1731,7 @@ test('flow: spectre + remote — scheduler=ssh fails → verdict fails (nothing 
   // primary-attempt failures unconditionally — a broken ssh submit would
   // otherwise still report remote:'ok' / summary.ok:true.
   const f = await startFlow({
-    settings: { run_mode: 'remote', machine_id: 'node1', remote_root: '/home/op/sim', scheduler: 'ssh' },
+    settings: { machine_id: 'node1', remote_root: '/home/op/sim', scheduler: 'ssh' },
     scenario: { sshRunFail: true },
   })
   try {
@@ -1735,7 +1753,7 @@ test('flow: spectre + remote in-cluster LSF — local bsub via ctx.shell, zero s
   const shared = `/hams_sc_ic_${process.pid}_${Date.now()}`
   const localShared = path.resolve(shared)
   const f = await startFlow({
-    settings: { cluster_env: 'in-cluster', run_mode: 'remote', machine_id: null, remote_root: shared, scheduler: 'lsf' },
+    settings: { cluster_env: 'in-cluster', machine_id: null, remote_root: shared, scheduler: 'lsf' },
   })
   try {
     assert.ok(f.start.runId, f.start.error)
@@ -1764,7 +1782,7 @@ test('flow: spectre + remote in-cluster LSF — local bsub via ctx.shell, zero s
 
 test('flow: spectre + remote — the toolchain pins drive the submit AND the remote parse', async () => {
   const f = await startFlow({
-    settings: { run_mode: 'remote', machine_id: 'node1', remote_root: '/home/op/sim', scheduler: 'lsf',
+    settings: { machine_id: 'node1', remote_root: '/home/op/sim', scheduler: 'lsf',
       remote_python: PIN_PY, remote_spectre_cmd: PIN_SPECTRE },
   })
   try {
@@ -1799,7 +1817,7 @@ test('flow: spectre + remote — the toolchain pins drive the submit AND the rem
 
 test('flow: none + remote — upload, remote compute (python), download + js cross-check', async () => {
   const f = await startFlow({
-    settings: { run_mode: 'remote', machine_id: 'node1', remote_root: '/home/op/sim', simulator: 'none', compute_script_local: 'js' },
+    settings: { machine_id: 'node1', remote_root: '/home/op/sim', simulator: 'none', compute_script_local: 'js' },
   })
   try {
     const run = await waitDone(f.start.runId, f.projectPath)
@@ -1874,27 +1892,27 @@ test('flow: a green remote run auto-pins the measured toolchain and remembers th
 // ---------------------------------------------------------------------------
 
 test('start guards: unknown machine / missing remote root', async () => {
-  const f1 = await startFlow({ settings: { run_mode: 'remote', machine_id: 'nope', remote_root: '/home/op/sim' } })
+  const f1 = await startFlow({ settings: { machine_id: 'nope', remote_root: '/home/op/sim' } })
   try {
     assert.equal(f1.start.code, 404)
     assert.match(f1.start.error, /no such dsh-ssh host: nope/)
   } finally { f1.restoreAll() }
 
-  // remote mode without a remote_root in the project config -> 409
+  // a remote-chain form without a remote_root in the project config -> 409
   const tmp = await tmpDir()
   const projectPath = path.join(tmp, 'project')
   await fsp.mkdir(projectPath, { recursive: true })
   const ctx = makeHarness({})
-  await writeSettings(projectPath, { ...defaultSettings(), run_mode: 'remote', machine_id: 'lab9' })
+  await writeSettings(projectPath, { ...defaultSettings(), machine_id: 'lab9' })
   const r = await startSelfcheck(ctx, {
     sessionId: 's1', project: { id: 'ws-local', path: projectPath, title: 'P' }, lang: 'en',
   })
   assert.equal(r.code, 409)
-  assert.match(r.error, /requires remote_root/)
+  assert.match(r.error, /remote_root is required for cluster_env=out-of-cluster \+ scheduler=lsf/)
 })
 
 test('re-entry: a second start while running gets 409', async () => {
-  const f = await startFlow({ scenario: { hangTool: 'batch_submit' }, settings: { cluster_env: 'in-cluster' } })
+  const f = await startFlow({ scenario: { hangTool: 'batch_submit' }, settings: { cluster_env: 'in-cluster', scheduler: 'local' } })
   try {
     assert.ok(f.start.runId)
     const second = await startSelfcheck(f.ctx, {
@@ -1982,7 +2000,7 @@ test('localPythonPresence: measured-path existence, fail-open unmeasured', async
 test('persist serialization: status file stays valid JSON through a run and matches the final verdict', async () => {
   const serverSrc = await fsp.readFile(path.join(REPO, 'src', 'core', 'selfcheck.js'), 'utf8')
   assert.ok(serverSrc.includes('run._persistChain'), 'persists must serialize through a per-run chain')
-  const f = await startFlow({ settings: { cluster_env: 'in-cluster', simulator: 'none' } })
+  const f = await startFlow({ settings: { cluster_env: 'in-cluster', scheduler: 'local', simulator: 'none' } })
   try {
     assert.ok(f.start.runId, f.start.error)
     const file = path.join(f.projectPath, '.harnessams', 'selfcheck', f.start.runId, 'selfcheck_run.json')
@@ -2020,9 +2038,9 @@ test('client static contract: keys bilingual, tool funnel wired, staged table, p
   const src = await clientSrc()
   assertDictKeys(src, [
     'pset.title', 'pset.rootLabel', 'pset.dirLocalHint', 'pset.dirRemoteRel',
-    'pset.colMode', 'pset.colMachine', 'pset.colSched',
-    'pset.colSim', 'pset.colCompLocal', 'pset.colCompRemote', 'pset.mode.local', 'pset.mode.remote',
-    'pset.sched.lsf', 'pset.sched.ssh', 'pset.sched.local', 'pset.sim.spectre', 'pset.sim.none', 'pset.comp.python',
+    'pset.colMachine', 'pset.colSched',
+    'pset.colSim', 'pset.colCompLocal', 'pset.colCompRemote',
+    'pset.sched.lsf', 'pset.sched.ssh', 'pset.sched.local', 'pset.sched.localHost', 'pset.sim.spectre', 'pset.sim.none', 'pset.comp.python',
     'pset.comp.js', 'pset.noMachine', 'pset.saveFailed', 'pset.unsaved', 'pset.confirmBtn',
     'pset.stagedHint',
     'selfchk.desc', 'selfchk.run', 'selfchk.running', 'selfchk.startFailed',
@@ -2032,6 +2050,14 @@ test('client static contract: keys bilingual, tool funnel wired, staged table, p
     'selfchk.copyPrompt', 'selfchk.copyHint', 'selfchk.promptCopied', 'selfchk.copyFailed',
     'selfchk.pyOk', 'selfchk.pyMissing',
   ])
+  // the browser half mirrors the server's six-form table with the two row
+  // visibility predicates (it cannot import core/settings.js): the local chain
+  // is exactly in-cluster scheduler=local, every other form is remote
+  assert.ok(src.includes("const remoteChain = (s) => !(s.cluster_env === 'in-cluster' && s.scheduler === 'local')"),
+    'remote-chain predicate mirrors the six-form table')
+  assert.ok(src.includes("const needsMachine = (s) => s.cluster_env !== 'in-cluster' || s.scheduler === 'ssh'"),
+    'machine-targeting predicate mirrors the six-form table')
+  assert.ok(!src.includes("id: 'run_mode'"), 'no mode row: the working form is cluster_env × scheduler')
   assert.ok(src.includes("API + '/tool'"), 'all buttons ride the single /api/tool funnel')
   assert.ok(src.includes('const callToolRoute ='), 'tool funnel helper')
   assert.ok(src.includes("action: 'status', run_id: runId"), 'poll via action=status')
@@ -2096,9 +2122,11 @@ test('client static contract: keys bilingual, tool funnel wired, staged table, p
   assert.ok(src.includes("run?.status === 'cancelled'"), 'cancelled summary line')
   // in-flight step rows render a distinct marker
   assert.ok(src.includes('const inFlight = s.ms == null && s.ok === undefined && !s.skipReason'), 'in-flight step marker')
-  // remote-switch auto-pick: the machine column only renders in remote mode
-  assert.ok(src.includes("value === 'remote' && !next.machine_id && machines.length"),
-    'remote switch must auto-pick a machine when none is set')
+  // auto-pick: the machine row only renders for a machine-targeting form, so a
+  // staged edit INTO such a form picks a machine when none is set — and only
+  // then (a deliberately cleared row keeps its red mark)
+  assert.ok(src.includes("!needsMachine(prev) && needsMachine(next)"),
+    'the auto-pick fires only when the edit enters a machine-targeting form')
   assert.ok(src.includes('next.machine_id = machines[0].id'), 'auto-pick assigns machines[0].id')
   // working-environment switch: confirm dialog gates the write
   assert.ok(src.includes('const [envDialog, setEnvDialog]'), 'pending-switch state exists')
@@ -2115,7 +2143,7 @@ test('client static contract: keys bilingual, tool funnel wired, staged table, p
 // stop action: mid-run cancel, bkill, cancelled finalize
 // ---------------------------------------------------------------------------
 
-const REMOTE_LSF = { run_mode: 'remote', machine_id: 'node1', remote_root: '/home/op/sim',
+const REMOTE_LSF = { machine_id: 'node1', remote_root: '/home/op/sim',
   remote_dir: '.harnessams/selfcheck', scheduler: 'lsf', simulator: 'spectre',
   compute_script_local: 'python', compute_script_remote: 'python' }
 
@@ -2191,7 +2219,7 @@ test('flow: spectre + remote scheduler=ssh — the 2 s worker-start gate waits, 
   // row from inside the NEXT probe instead of racing it from outside
   const gateRows = []
   f = await startFlow({
-    settings: { run_mode: 'remote', machine_id: 'node1', remote_root: '/home/op/sim', scheduler: 'ssh' },
+    settings: { machine_id: 'node1', remote_root: '/home/op/sim', scheduler: 'ssh' },
     scenario: { gateProbes: 2, onGateProbe: (n) => { if (n > 1 && f) gateRows.push(getSelfcheck(f.start.runId, f.projectPath)) } },
   })
   try {
@@ -2215,7 +2243,7 @@ test('flow: spectre + remote scheduler=ssh — a dead channel in the gate fails 
   // "not present yet", never a failure) abort the gate with an actionable
   // message; the remote chain is marked failed without waiting the budget
   const f = await startFlow({
-    settings: { run_mode: 'remote', machine_id: 'node1', remote_root: '/home/op/sim', scheduler: 'ssh' },
+    settings: { machine_id: 'node1', remote_root: '/home/op/sim', scheduler: 'ssh' },
     scenario: { gateChannelFail: true },
   })
   try {
@@ -2236,7 +2264,7 @@ test('flow: spectre + remote scheduler=ssh — a dead channel in the gate fails 
 
 test('flow: spectre + remote scheduler=local — the login-node run: detached launch, worker-start gate, progress-file poll, no fallback', async () => {
   const f = await startFlow({
-    settings: { run_mode: 'remote', machine_id: 'node1', remote_root: '/home/op/sim', scheduler: 'local' },
+    settings: { machine_id: 'node1', remote_root: '/home/op/sim', scheduler: 'local' },
     scenario: { gateProbes: 1 },
   })
   try {
@@ -2274,7 +2302,7 @@ test('flow: spectre + remote scheduler=local — the login-node run: detached la
 
 test('flow: spectre + remote scheduler=local — a failed login-node run fails the verdict; the ssh fallback is the LSF retry only', async () => {
   const f = await startFlow({
-    settings: { run_mode: 'remote', machine_id: 'node1', remote_root: '/home/op/sim', scheduler: 'local' },
+    settings: { machine_id: 'node1', remote_root: '/home/op/sim', scheduler: 'local' },
     scenario: { sshRunFail: true },
   })
   try {

@@ -11,7 +11,7 @@ import assert from 'node:assert/strict'
 import { workflowTable } from '../src/core/selfcheckWorkflow.js'
 
 const S = (over = {}) => ({
-  cluster_env: 'out-of-cluster', run_mode: 'local', scheduler: 'lsf', simulator: 'spectre',
+  cluster_env: 'out-of-cluster', scheduler: 'lsf', simulator: 'spectre',
   compute_script_local: 'python', compute_script_remote: 'python',
   machine_id: null, remote_root: null, selfcheck_remote_dir: '.harnessams/selfcheck',
   ...over,
@@ -46,7 +46,7 @@ test('workflowTable: row contents', () => {
   assert.match(submit, /omit machine_id \/ remote_root \/ remote_python \(they resolve from this config\)/)
   assert.ok(!submit.includes('documented in the batch_submit description'), 'pointer sentence dropped')
   const PIN = '/opt/tools/python3/bin/python3'
-  const pinned = workflowTable(S({ run_mode: 'remote', remote_python: PIN }))
+  const pinned = workflowTable(S({ remote_python: PIN }))
   assert.ok(!pinned.includes(PIN), 'the table never repeats a pin value')
   // Monitor: the action, not the cadence
   const monitor = t.split('\n').find((l) => l.startsWith('| Monitor |'))

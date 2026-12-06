@@ -250,7 +250,6 @@ window.__ModuleLoader__.load({
         'pset.fellBack': '远程根路径不可用，已回到用户主目录',
         'pset.colName': '项目名',
         'pset.colValue': '当前值',
-        'pset.colMode': '工作模式',
         'pset.colMachine': '远程节点',
         'pset.unsaved': '不一致',
         'pset.confirmBtn': '确认',
@@ -272,11 +271,10 @@ window.__ModuleLoader__.load({
         'pset.figsWarn': '开启后每次生成报告都会把每张图导出为 PNG 存入 Figs/；持续保存图片会造成较大磁盘占用',
         'pset.maxPoints': '单次扫描最大点数',
         'pset.maxPointsHint': 'batch_submit 拒绝点数超过该值的扫描；留空＝默认 100。超限的大网格应拆成多批（自动 Sim 命名）',
-        'pset.mode.local': '本地',
-        'pset.mode.remote': '远程',
         'pset.sched.lsf': 'LSF 队列',
         'pset.sched.ssh': 'SSH 运行',
         'pset.sched.local': '登录节点直接运行',
+        'pset.sched.localHost': '本机直接运行',
         'pset.sim.spectre': 'spectre',
         'pset.sim.none': 'none（免仿真）',
         'pset.comp.python': 'python',
@@ -552,7 +550,6 @@ window.__ModuleLoader__.load({
         'pset.fellBack': 'The remote root is unavailable; back at the user home',
         'pset.colName': 'Item',
         'pset.colValue': 'Value',
-        'pset.colMode': 'Mode',
         'pset.colMachine': 'Remote node',
         'pset.unsaved': 'out of sync',
         'pset.confirmBtn': 'Confirm',
@@ -574,11 +571,10 @@ window.__ModuleLoader__.load({
         'pset.figsWarn': 'When on, every generated report exports one PNG per chart into Figs/; continuously saving images causes significant disk usage',
         'pset.maxPoints': 'Max points per scan',
         'pset.maxPointsHint': 'batch_submit rejects scans above this point count; blank = default 100. Split an oversized grid into multiple batches (auto Sim naming)',
-        'pset.mode.local': 'local',
-        'pset.mode.remote': 'remote',
         'pset.sched.lsf': 'LSF queue',
         'pset.sched.ssh': 'ssh run',
         'pset.sched.local': 'Login node (direct run)',
+        'pset.sched.localHost': 'This host (direct run)',
         'pset.sim.spectre': 'spectre',
         'pset.sim.none': 'none (no simulation)',
         'pset.comp.python': 'python',
@@ -1985,33 +1981,35 @@ window.__ModuleLoader__.load({
     // The settings table is ROW-per-setting with three columns: the setting's
     // name / the live value (dropdown cell, PUT on every change) / that
     // setting's self-check verdict (aggregated from the run's steps
-    // server-tagged with a settingColumn). Row visibility cascades off the
-    // mode/simulator choices (a local project hides the machine/scheduler/
-    // remote-compute rows). Out-of-cluster projects are remote-only
-    // (2026-11-29): the mode row shows in-cluster only, and the server
-    // normalizes any stored or default local to remote at read time — so the
-    // machine/scheduler/remote-compute rows stay visible out-of-cluster.
+    // server-tagged with a settingColumn). Row visibility follows the working
+    // form — cluster_env × scheduler, the six cells of the server table
+    // (core/settings.js SCHEDULE_FORMS; this browser half cannot import it and
+    // mirrors the two predicates below): the local chain (in-cluster +
+    // scheduler=local) hides the remote-compute row and the remote-root line;
+    // a form that targets no machine (the local chain, in-cluster lsf) hides
+    // the machine row.
+    // remote-chain predicate: every form except in-cluster scheduler=local
+    const remoteChain = (s) => !(s.cluster_env === 'in-cluster' && s.scheduler === 'local')
+    // machine-targeting predicate: every out-of-cluster form, plus in-cluster ssh
+    const needsMachine = (s) => s.cluster_env !== 'in-cluster' || s.scheduler === 'ssh'
     const SETTING_COLS = [
-      { id: 'run_mode', labelKey: 'pset.colMode', column: 'run_mode',
-        visible: (s) => s.cluster_env === 'in-cluster',
-        options: [['local', 'pset.mode.local'], ['remote', 'pset.mode.remote']] },
       { id: 'machine_id', labelKey: 'pset.colMachine', column: 'machine', kind: 'machine',
-        visible: (s) => s.run_mode === 'remote' },
+        visible: (s) => needsMachine(s) },
       // remote_root is NOT a table row anymore: it moved into the merged
       // remote-root line above the table (browse-only — no free-typed paths)
       { id: 'scheduler', labelKey: 'pset.colSched', column: 'scheduler',
-        visible: (s) => s.run_mode === 'remote' && s.simulator === 'spectre',
-        // local (the login-node run) is an out-of-cluster schedule only:
-        // in-cluster local work is run_mode=local, where the scheduler picks
-        // lsf or ssh (the server refuses the other combination)
+        visible: (s) => s.simulator === 'spectre',
+        // the local schedule is offered in both environments; its label names
+        // where the worker runs there (this host in-cluster, the login node
+        // out-of-cluster)
         options: (s) => [['lsf', 'pset.sched.lsf'], ['ssh', 'pset.sched.ssh'],
-          ...(s.cluster_env === 'out-of-cluster' ? [['local', 'pset.sched.local']] : [])] },
+          ['local', s.cluster_env === 'in-cluster' ? 'pset.sched.localHost' : 'pset.sched.local']] },
       { id: 'simulator', labelKey: 'pset.colSim', column: 'simulator',
         options: [['spectre', 'pset.sim.spectre'], ['none', 'pset.sim.none']] },
       { id: 'compute_script_local', labelKey: 'pset.colCompLocal', column: 'compute_local',
         options: [['python', 'pset.comp.python'], ['js', 'pset.comp.js']] },
       { id: 'compute_script_remote', labelKey: 'pset.colCompRemote', column: 'compute_remote',
-        visible: (s) => s.run_mode === 'remote',
+        visible: (s) => remoteChain(s),
         options: [['python', 'pset.comp.python'], ['js', 'pset.comp.js']] },
       // NOT rows here, by ruling: the cluster toolchain pins remote_python /
       // remote_spectre_cmd (the agent writes them through harnessams_selfcheck
@@ -2071,7 +2069,11 @@ window.__ModuleLoader__.load({
     // window the cells say "not self-checked for > N min", and a null overall
     // (no run ever synced) keeps the plain dash. Per-column verdict mapping:
     // remote-section columns <- last_selfcheck_remote, local-section columns <-
-    // last_selfcheck_local, run_mode <- last_selfcheck_overall.
+    // last_selfcheck_local, the status line's "overall" column <-
+    // last_selfcheck_overall. The scheduler column follows the chain the last
+    // run took: a local-chain run (in-cluster scheduler=local) leaves
+    // last_selfcheck_remote "skipped" — its submit/poll steps are the local
+    // verdict.
     function restoredCellResult(facts, column, nowMs) {
       if (!facts || facts.last_selfcheck_overall == null) return null
       const finished = facts.last_selfcheck_finished_at
@@ -2083,9 +2085,11 @@ window.__ModuleLoader__.load({
       if (!Number.isFinite(finishedMs) || nowMs - finishedMs > freshMin * 60_000) {
         return { state: 'stale', text: tr('selfchk.stale', { min: String(freshMin) }), title }
       }
-      const which = column === 'machine' || column === 'scheduler' || column === 'compute_remote'
-        ? 'last_selfcheck_remote'
-        : column === 'simulator' || column === 'compute_local' ? 'last_selfcheck_local' : 'last_selfcheck_overall'
+      const which = column === 'scheduler' && facts.last_selfcheck_remote === 'skipped'
+        ? 'last_selfcheck_local'
+        : column === 'machine' || column === 'scheduler' || column === 'compute_remote'
+          ? 'last_selfcheck_remote'
+          : column === 'simulator' || column === 'compute_local' ? 'last_selfcheck_local' : 'last_selfcheck_overall'
       const verdict = verdictOf(facts[which])
       if (verdict == null) return null
       const text = which === 'last_selfcheck_remote' && facts[which] === 'ok-via-fallback'
@@ -2126,8 +2130,8 @@ window.__ModuleLoader__.load({
             machines.map((m) => h('option', { key: m.id, value: m.id },
               txt(m.name || m.host) + (m.host && m.host !== m.name ? ' · ' + txt(m.host) : ''))))
         }
-        // options may follow the draft (the scheduler row offers local
-        // out-of-cluster only); a stored value outside the offered list — a
+        // options may follow the draft (the local schedule's label names this
+        // host or the login node); a stored value outside the offered list — a
         // hand-edited config — stays selectable, marked "?" like the machine
         // cell, so the cell never displays a value the draft does not hold
         const opts = typeof c.options === 'function' ? c.options(draft) : c.options
@@ -2147,9 +2151,6 @@ window.__ModuleLoader__.load({
         const rowDirty = !!settings
           && JSON.stringify(draft[c.id] ?? null) !== JSON.stringify(settings[c.id] ?? null)
         const agg = selfcheckColumnResult(run, c.column)
-          ?? (c.column === 'run_mode' && run?.summary
-            ? { state: run.summary.ok ? 'ok' : 'bad', text: tr(run.summary.ok ? 'selfchk.summaryOk' : 'selfchk.summaryFail'), title: '' }
-            : null)
           ?? localPythonCell(c, draft, facts)
           ?? restoredCellResult(facts, c.column, nowMs)
         if (rowDirty) {
@@ -2187,7 +2188,7 @@ window.__ModuleLoader__.load({
           (run.summary.ok ? '✅ ' : '✗ ')
           + txt(tr(run.summary.ok ? (run.summary.fallback ? 'selfchk.summaryFallback' : 'selfchk.summaryOk') : 'selfchk.summaryFail')))
       }
-      const restored = restoredCellResult(facts, 'run_mode', nowMs)
+      const restored = restoredCellResult(facts, 'overall', nowMs)
       if (restored) {
         const finished = String(facts?.last_selfcheck_finished_at ?? '')
         const icon = restored.state === 'stale' ? '⏱' : restored.state === 'bad' ? '✗' : '✅'
@@ -2277,8 +2278,9 @@ window.__ModuleLoader__.load({
       const [promptNote, setPromptNote] = useState(null) // {ok, text} — the copy-progress-prompt button's transient note
       const machines = info?.machines ?? []
       // Remote-node default (2026-12-01 user ask): once the machine row is
-      // established (remote mode) and the dsh-ssh list is known, a still-unset
-      // machine_id stages the list's first host as the default — one shot per
+      // established (a machine-targeting working form) and the dsh-ssh list is
+      // known, a still-unset machine_id stages the list's first host as the
+      // default — one shot per
       // draft, so a deliberately cleared row keeps its red "not selected".
       // The shot re-arms with the draft reset below: a project switch
       // re-targets THIS instance (its initial draft may even be the previous
@@ -2287,7 +2289,7 @@ window.__ModuleLoader__.load({
       const machineDefaultDone = useRef(false)
       useEffect(() => {
         if (machineDefaultDone.current || !draft || !machines.length) return
-        if (draft.run_mode !== 'remote') return
+        if (!needsMachine(draft)) return
         machineDefaultDone.current = true
         if (draft.machine_id) return
         setDraft((prev) => (prev && !prev.machine_id ? { ...prev, machine_id: machines[0].id } : prev))
@@ -2401,10 +2403,11 @@ window.__ModuleLoader__.load({
       const updateSetting = (key, value) => {
         setDraft((prev) => {
           const next = { ...prev, [key]: value }
-          // The machine column only renders in remote mode, so a remote switch
-          // with machine_id unset would fail confirmation — auto-pick the first
-          // machine on the way in.
-          if (key === 'run_mode' && value === 'remote' && !next.machine_id && machines.length) {
+          // The machine row only renders for a machine-targeting form, so a
+          // staged edit INTO such a form with machine_id unset would fail
+          // confirmation — auto-pick the first machine on the way in. Only on
+          // that transition: a deliberately cleared row keeps its red mark.
+          if (prev && !next.machine_id && machines.length && !needsMachine(prev) && needsMachine(next)) {
             next.machine_id = machines[0].id
           }
           return next
@@ -2536,7 +2539,9 @@ window.__ModuleLoader__.load({
         }
       }, [checkAllPending, checkAllRunId, run?.id, run?.status])
 
-      const remote = draft?.run_mode === 'remote'
+      // the remote-root line and the remote-compute row follow the chain the
+      // draft's working form selects (everything but in-cluster scheduler=local)
+      const remote = draft ? remoteChain(draft) : true
       const machine = machines.find((m) => m.id === draft?.machine_id) ?? null
       const root = String(draft?.remote_root ?? '').replace(/\/+$/, '')
       const dirPreview = String(draft?.selfcheck_remote_dir ?? '').startsWith('/')

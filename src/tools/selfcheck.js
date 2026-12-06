@@ -134,12 +134,12 @@ export function selfcheckTools(ctx) {
       + '"status" fetches one run; "stop" cancels a running self-check (bkills LSF, finalizes '
       + 'cancelled); "env" lists local environment facts read-only; "save_agentsmd" rewrites the '
       + 'AGENTS.md config block. settings (full or partial, merged) is written BEFORE the action — '
-      + 'the single config write face. Keys: cluster_env, run_mode, machine_id, remote_root, '
-      + 'scheduler (lsf/ssh/local; local = the out-of-cluster login-node run), simulator, selfcheck_remote_dir, selfcheck_end_action (inject | '
+      + 'the single config write face. Keys: cluster_env, scheduler (lsf/ssh/local — with cluster_env one of six working forms), machine_id, remote_root, '
+      + 'simulator, selfcheck_remote_dir, selfcheck_end_action (inject | '
       + 'session, default session), compute_script_local/remote (compute language, python/js), '
       + 'remote_python/remote_spectre_cmd (ABSOLUTE-path toolchain pins — bare names refused, '
       + 'harvest via the cluster-setup skill), measured python-fact rows (null until a green run). '
-      + 'Remote mode requires absolute remote_root + machine_id unless in-cluster LSF. AGENTS.md '
+      + 'remote_root + machine_id are required except in-cluster local (neither) and in-cluster lsf (root only). AGENTS.md '
       + 'yaml edits are AUTHORITATIVE at read and write: invalid rows are refused (warning on '
       + 'agent calls, error blocks UI saves); null rows never clear a stored value.',
     parameters: {

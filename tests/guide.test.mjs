@@ -37,8 +37,8 @@ test('console page: settings-style core config and display sections', () => {
   assert.ok(src.includes('settings: { cluster_env: next }'), 'the env write stays single-key')
   assert.ok(src.includes('activeSessionProbe'), 'the console env switch rides the active-session probe')
   assert.ok(src.includes('ENV_SWITCH_LOCKED'), 'the env switch is locked (in-cluster work temporarily shelved)')
-  assert.ok(src.includes("visible: (s) => s.cluster_env === 'in-cluster'"),
-    'the mode row shows in-cluster only (out-of-cluster projects are remote-only)')
+  assert.ok(!src.includes("id: 'run_mode'"),
+    'no mode row in the settings table: the working form is cluster_env × scheduler')
 })
 
 test('guide: bilingual copy — every key exactly twice, slurm marked not supported', () => {

@@ -29,7 +29,6 @@ import { parseFacts, parseFactsSync } from './agentsmd.js'
 // yaml row key → settings key (the reconcilable mirror).
 const ROW_MAP = [
   ['cluster_env', 'cluster_env'],
-  ['run_mode', 'run_mode'],
   ['scheduler', 'scheduler'],
   ['simulator', 'simulator'],
   ['compute_local', 'compute_script_local'],

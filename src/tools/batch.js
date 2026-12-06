@@ -7,7 +7,9 @@
 // scheduler=local is the scheduler-less run — in-cluster a detached spawn on
 // THIS host (batch_poll then reads the run directory's own files),
 // out-of-cluster the same detached launch as ssh, straight on the login node
-// (the remote single machine: no queue, no second hop). Scheduler semantics
+// (the remote single machine: no queue, no second hop). Which forms those are
+// is the six-form table cluster_env × scheduler (core/settings.js
+// SCHEDULE_FORMS). Scheduler semantics
 // follow the project's working environment (cluster_env): out-of-cluster
 // every remote operation crosses dsh-ssh; in-cluster bsub runs on THIS host
 // (the official ctx.shell seam) and file "transfers" are local copies on the
@@ -65,7 +67,7 @@ import { setPollFrame, deletePollFrame } from '../core/pollframes.js'
 import {
   BgSubmitCancelled, clearLiveSubmit, isLiveSubmit, markLiveSubmit, withAliasSlot, withSubmitLock,
 } from '../core/bgsubmit.js'
-import { configPath, normalizePin } from '../core/settings.js'
+import { configPath, normalizePin, scheduleFormOf } from '../core/settings.js'
 import { overlaySettingsAt } from '../core/reconcile.js'
 import { anchorToolPath, resolveProjectTool } from '../core/project.js'
 import { effectiveSessionId } from '../subagent.js'
@@ -876,10 +878,12 @@ export function batchTools(ctx) {
         // are local copies on the shared filesystem — scheduler=ssh still
         // executes over ssh, on any other node.
         const inCluster = settings.cluster_env === 'in-cluster'
-        if (scheduler === 'local' && inCluster) {
-          // in-cluster local: the worker is a detached process on THIS host.
-          // Out-of-cluster, scheduler=local is the login-node run — it takes
-          // the remote chain below like every other remote scheduler.
+        // The working form (cluster_env × scheduler — the six-form table in
+        // core/settings.js) decides where the worker runs: only in-cluster
+        // scheduler=local is a detached process on THIS host. Out-of-cluster,
+        // scheduler=local is the login-node run — it takes the remote chain
+        // below like every other remote schedule.
+        if (scheduleFormOf(settings.cluster_env, scheduler)?.chain === 'local') {
           const local = await submitLocal(args, runDir, settings, projectPath, turnSignal)
           local.warnings = [...preCheckWarnings, ...(local.warnings || [])]
           return local

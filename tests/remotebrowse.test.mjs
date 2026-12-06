@@ -231,7 +231,7 @@ test('remotebrowse route: session->workspace mapping, root from settings, error 
   try {
     // the default root comes from the project's workspace_config.json settings
     await writeSettings(ws, {
-      run_mode: 'remote', machine_id: 'node1', remote_root: '/home/op/sim', remote_dir: '.harnessams/selfcheck',
+      machine_id: 'node1', remote_root: '/home/op/sim', remote_dir: '.harnessams/selfcheck',
       scheduler: 'lsf', simulator: 'spectre', compute_script_local: 'python', compute_script_remote: 'python',
     })
     const handler = await registerRoutes({
