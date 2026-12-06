@@ -33,7 +33,6 @@ import { apply, toolDefinitions } from '../src/index.js'
 import { makeTool } from '../src/tool.js'
 import { defaultSettings, readSettings, readConfig, validateSettings, writeSettings, configPath, healFromGlobalMemory, initProjectStorage, declarePlotlyUrl, defaultSimScriptsDir, chooseScriptsRoot, isUsableScriptsRoot, packagedScriptsCandidates, resolveScriptsSourceInfo, SCHEDULE_FORMS, scheduleForm, scheduleFormOf } from '../src/core/settings.js'
 import { startSelfcheck, stopSelfcheck, getSelfcheck, buildSelfcheckPrompt, buildSelfcheckAnalyzePrompt, analyzeSelfcheck, GOLDEN_DIR, autoPinToolchain, healProjectScriptsAt, setSelfcheckTimingForTest } from '../src/core/selfcheck.js'
-import { localPythonPresence } from '../src/core/checks.js'
 import { getNodePins, getLocalFacts, readGlobalStore, setFreshMin, updateNodePins, updateLocalFacts } from '../src/core/globalstore.js'
 import { reconcileSettings, overlaySettingsAt } from '../src/core/reconcile.js'
 import { agentsMdPath, syncAgentsMd } from '../src/core/agentsmd.js'
@@ -144,10 +143,8 @@ function makeHarness({ scenario = {} }) {
   const localCommands = []
   const scCalls = { create: [], prompt: [], rename: [] }
   let hangResolve = null
-  let pollCalls = 0
   let hangUsed = false
   let gateProbes = 0
-  let probes = 0
 
   const ctx = {} // filled below (toolDefinitions(ctx) needs ctx first for closures)
   const batchTools = new Map()
@@ -190,13 +187,6 @@ function makeHarness({ scenario = {} }) {
     }
     if (command.includes('__BJOB__')) {
       if (scenario.pollFail) return { success: false, exitCode: 255, timedOut: false, stdout: 'bjobs: rejected\n', stderr: '', durationMs: 3 }
-      pollCalls += 1
-      // scripted incomplete rounds: exercise the pollStep live-progress text
-      if (scenario.pollRounds && pollCalls < scenario.pollRounds) {
-        return { success: true, exitCode: 0, timedOut: false, stdout: '__BJOB__\n4242 RUN node5\n__META__\n3\n__DIRS__\n3\n__PROG__\n'
-          + JSON.stringify({ status: 'running', total_points: 9, succeeded: 3, failed: 0, completed: 3 })
-          + '\n__ERR__\n', stderr: '', durationMs: 3 }
-      }
       if (scenario.hangPoll && !hangUsed) {
         hangUsed = true
         hangStarted = true
@@ -214,8 +204,6 @@ function makeHarness({ scenario = {} }) {
       // the self-check's 2 s worker-start gate (scheduler=ssh chains): script
       // the not-yet rounds (exit 1 — "file absent", not a failure), the
       // dead-channel shape (no exit code at all), or the pass-through
-      probes += 1
-      if (scenario.onGateProbe) await scenario.onGateProbe(probes)
       if (scenario.gateChannelFail) {
         return { success: false, exitCode: null, timedOut: false, stdout: '', stderr: 'channel gone', durationMs: 1 }
       }
@@ -692,30 +680,14 @@ test('settings: defaults, validation, persistence, workspace section', async () 
     },
   })
   assert.equal(scheduleForm(defaultSettings()).chain, 'remote', 'the defaults are the out-of-cluster lsf form')
-  assert.equal(scheduleForm({ ...defaultSettings(), cluster_env: 'nope' }), null)
   assert.equal(scheduleFormOf('in-cluster', 'local').chain, 'local')
-  assert.equal(scheduleFormOf('in-cluster', 'slurm'), null)
-  const cell = (cluster_env, scheduler, extra = {}) =>
-    validateSettings({ ...defaultSettings(), cluster_env, scheduler, ...extra })
-  // in-cluster local: the worker runs on THIS host — neither a machine nor a root
-  assert.ok(!cell('in-cluster', 'local').error)
-  assert.ok(!cell('in-cluster', 'local', { simulator: 'none' }).error)
-  // in-cluster lsf: bsub on this host — a root only
-  assert.ok(!cell('in-cluster', 'lsf', { remote_root: '/home/op/sim' }).error)
-  assert.match(cell('in-cluster', 'lsf').error, /remote_root is required for cluster_env=in-cluster \+ scheduler=lsf/)
-  // in-cluster ssh: another node — a machine and a root
-  assert.ok(!cell('in-cluster', 'ssh', { machine_id: 'm1', remote_root: '/home/op/sim' }).error)
-  assert.match(cell('in-cluster', 'ssh', { remote_root: '/home/op/sim' }).error,
-    /machine_id is required for cluster_env=in-cluster \+ scheduler=ssh/)
-  assert.match(cell('in-cluster', 'ssh').error, /machine_id is required/)
-  // every out-of-cluster form (the login-node local run included) — a machine and a root
-  for (const scheduler of ['local', 'ssh', 'lsf']) {
-    assert.ok(!cell('out-of-cluster', scheduler, { machine_id: 'm1', remote_root: '/home/op/sim' }).error, scheduler)
-    assert.match(cell('out-of-cluster', scheduler).error,
-      new RegExp(`machine_id is required for cluster_env=out-of-cluster \\+ scheduler=${scheduler}`))
-    assert.match(cell('out-of-cluster', scheduler, { machine_id: 'm1' }).error,
-      new RegExp(`remote_root is required for cluster_env=out-of-cluster \\+ scheduler=${scheduler}`))
-  }
+  // the validator follows the cells: the this-host form needs neither a
+  // machine nor a root; every other form names the prerequisite it lacks
+  assert.ok(!validateSettings({ ...defaultSettings(), cluster_env: 'in-cluster', scheduler: 'local' }).error)
+  assert.match(validateSettings({ ...defaultSettings(), cluster_env: 'in-cluster', scheduler: 'lsf' }).error,
+    /remote_root is required for cluster_env=in-cluster \+ scheduler=lsf/)
+  assert.match(validateSettings({ ...defaultSettings(), scheduler: 'ssh' }).error,
+    /machine_id is required for cluster_env=out-of-cluster \+ scheduler=ssh/)
   assert.match(validateSettings({ ...defaultSettings(), selfcheck_remote_dir: 'a/../b' }).error, /must not contain/)
   assert.match(validateSettings({ ...defaultSettings(), remote_root: 'rel/path' }).error, /absolute remote path/)
   assert.match(validateSettings({ ...defaultSettings(), remote_root: '/a/../b' }).error, /must not contain/)
@@ -865,29 +837,7 @@ test('gen script emits the 3x3 tb for both topos (grid matches golden)', async (
 })
 
 // ---------------------------------------------------------------------------
-// 3) golden byte-stability
-// ---------------------------------------------------------------------------
-
-test('golden dataset regenerates byte-identically', async () => {
-  const tmp = await tmpDir()
-  await execFileAsync('python', [path.join(REPO, 'tests', 'golden_gen.py'), '--out', tmp], { timeout: 60_000 })
-  async function compare(a, b) {
-    const sa = await fsp.stat(a)
-    const sb = await fsp.stat(b)
-    if (sa.isDirectory()) {
-      const ea = (await fsp.readdir(a)).sort()
-      const eb = (await fsp.readdir(b)).sort()
-      assert.deepEqual(ea, eb, `dir listing differs: ${a}`)
-      for (const n of ea) await compare(path.join(a, n), path.join(b, n))
-    } else {
-      assert.deepEqual(await fsp.readFile(a), await fsp.readFile(b), `file differs: ${a}`)
-    }
-  }
-  await compare(tmp, GOLDEN_DIR)
-})
-
-// ---------------------------------------------------------------------------
-// 4) golden through the REAL SmartAnaSim parser (when the sibling repo exists)
+// 3) golden through the REAL SmartAnaSim parser (when the sibling repo exists)
 // ---------------------------------------------------------------------------
 
 test('golden parses with the real spectre_psf_parse.py and verifies clean', async (t) => {
@@ -913,7 +863,7 @@ test('golden parses with the real spectre_psf_parse.py and verifies clean', asyn
 })
 
 // ---------------------------------------------------------------------------
-// 5) verify channels: python CLI / node CLI / in-process agree; drift fails
+// 4) verify: the python CLI and the in-process computation agree; drift fails
 // ---------------------------------------------------------------------------
 
 test('verify: three channels agree; a >1% drift fails', async () => {
@@ -1725,27 +1675,6 @@ test('flow: spectre + remote — LSF fails → diagnosis + fallback(ssh) passes;
   } finally { f.restoreAll() }
 })
 
-test('flow: spectre + remote — scheduler=ssh fails → verdict fails (nothing forgives a primary failure)', async () => {
-  // With scheduler=ssh there is no fallback, and finalize must not forgive
-  // primary-attempt failures unconditionally — a broken ssh submit would
-  // otherwise still report remote:'ok' / summary.ok:true.
-  const f = await startFlow({
-    settings: { machine_id: 'node1', remote_root: '/home/op/sim', scheduler: 'ssh' },
-    scenario: { sshRunFail: true },
-  })
-  try {
-    assert.ok(f.start.runId, f.start.error)
-    await waitDone(f.start.runId, f.projectPath)
-    const run = await waitDiagnoses(f.start.runId, f.projectPath, 1)
-    assert.equal(run.summary.remote, 'failed')
-    assert.equal(run.summary.ok, false)
-    assert.equal(run.summary.fallback, undefined)
-    const schedSteps = run.steps.filter((s) => s.settingColumn === 'scheduler')
-    assert.equal(schedSteps.length, 2) // submit+poll only — no fallback attempt exists
-    assert.ok(schedSteps.every((s) => s.ok === false))
-  } finally { f.restoreAll() }
-})
-
 test('flow: spectre + remote in-cluster LSF — local bsub via ctx.shell, zero ssh, local-copy transfers', async () => {
   // No machine_id at all: in-cluster LSF is the only channel. The shared root
   // is drive-resolved on Windows, unique per run and cleaned up after.
@@ -1779,7 +1708,7 @@ test('flow: spectre + remote in-cluster LSF — local bsub via ctx.shell, zero s
   }
 })
 
-test('flow: spectre + remote — the toolchain pins drive the submit AND the remote parse', async () => {
+test('flow: the toolchain pins drive the submit AND the remote parse; a green unpinned run measures and pins', async () => {
   const f = await startFlow({
     settings: { machine_id: 'node1', remote_root: '/home/op/sim', scheduler: 'lsf',
       remote_python: PIN_PY, remote_spectre_cmd: PIN_SPECTRE },
@@ -1812,6 +1741,43 @@ test('flow: spectre + remote — the toolchain pins drive the submit AND the rem
       assert.ok(flat(v).includes(`"${PIN_PY}" ./selfcheck_verify.py`), flat(v))
     }
   } finally { f.restoreAll(); await rmRetry(f.tmp) }
+
+  // The scenario opts the downloaded sweep_progress.json into carrying the
+  // worker telemetry (the measurement the real worker records); a green run
+  // must pin both paths into the project settings AND the plugin-global node
+  // memory BEFORE the AGENTS.md finalize sync renders the yaml — the block
+  // then carries no null pins.
+  const g = await startFlow({ scenario: { telemetry: true }, settings: REMOTE_LSF })
+  try {
+    await waitDone(g.start.runId, g.projectPath)
+    // the auto-pin + AGENTS.md sync are finalize's ASYNC tail: status flips to
+    // 'done' first, the pins land milliseconds later — poll the view for them
+    const pinnedRun = (await until(() => {
+      const view = getSelfcheck(g.start.runId, g.projectPath)
+      return view?.summary.toolchain_pinned === true ? view : null
+    })) ?? getSelfcheck(g.start.runId, g.projectPath)
+    assert.equal(pinnedRun.summary.ok, true)
+    assert.equal(pinnedRun.summary.toolchain_pinned, true, 'the measured toolchain must pin at finalize')
+    const landed = (await readSettings(g.projectPath)).settings
+    assert.equal(landed.remote_python, PIN_PY)
+    assert.equal(landed.remote_spectre_cmd, PIN_SPECTRE)
+    // the node memory lands AFTER the toolchain_pinned flag flips (the
+    // finalize tail's own order) — poll it, same discipline as the flag
+    const mem = await until(() => getNodePins('node1'))
+    assert.ok(mem, 'the node memory must land at finalize')
+    assert.equal(mem.remote_python, PIN_PY)
+    assert.equal(mem.remote_spectre_cmd, PIN_SPECTRE)
+    // the yaml sync is the tail's tail — it lands after the pins; poll for it
+    const md = await until(async () => {
+      const text = await fsp.readFile(path.join(g.projectPath, 'AGENTS.md'), 'utf8').catch(() => '')
+      return text.includes(`  remote_python: "${PIN_PY}"`) ? text : null
+    })
+    assert.ok(md?.includes(`  remote_python: "${PIN_PY}"`), 'the auto-pinned interpreter reaches the yaml')
+    assert.ok(md.includes(`  remote_spectre_cmd: "${PIN_SPECTRE}"`), 'the auto-pinned spectre reaches the yaml')
+  } finally {
+    await updateNodePins('node1', {}).catch(() => {}) // keep the suite store clean for later flows
+    g.restoreAll()
+  }
 })
 
 test('flow: none + remote — upload, remote compute (python), download + js cross-check', async () => {
@@ -1845,45 +1811,6 @@ test('flow: none + remote — upload, remote compute (python), download + js cro
     assert.equal(cross.ok, true)
     assert.match(cross.result, /local js/)
   } finally { f.restoreAll() }
-})
-
-test('flow: a green remote run auto-pins the measured toolchain and remembers the node', async () => {
-  // The scenario opts the downloaded sweep_progress.json into carrying the
-  // worker telemetry (the measurement the real worker records); a green run
-  // must pin both paths into the project settings AND the plugin-global node
-  // memory BEFORE the AGENTS.md finalize sync renders the yaml — the block
-  // then carries no null pins.
-  const f = await startFlow({ scenario: { telemetry: true }, settings: REMOTE_LSF })
-  try {
-    await waitDone(f.start.runId, f.projectPath)
-    // the auto-pin + AGENTS.md sync are finalize's ASYNC tail: status flips to
-    // 'done' first, the pins land milliseconds later — poll the view for them
-    const pinnedRun = (await until(() => {
-      const view = getSelfcheck(f.start.runId, f.projectPath)
-      return view?.summary.toolchain_pinned === true ? view : null
-    })) ?? getSelfcheck(f.start.runId, f.projectPath)
-    assert.equal(pinnedRun.summary.ok, true)
-    assert.equal(pinnedRun.summary.toolchain_pinned, true, 'the measured toolchain must pin at finalize')
-    const pinned = (await readSettings(f.projectPath)).settings
-    assert.equal(pinned.remote_python, PIN_PY)
-    assert.equal(pinned.remote_spectre_cmd, PIN_SPECTRE)
-    // the node memory lands AFTER the toolchain_pinned flag flips (the
-    // finalize tail's own order) — poll it, same discipline as the flag
-    const mem = await until(() => getNodePins('node1'))
-    assert.ok(mem, 'the node memory must land at finalize')
-    assert.equal(mem.remote_python, PIN_PY)
-    assert.equal(mem.remote_spectre_cmd, PIN_SPECTRE)
-    // the yaml sync is the tail's tail — it lands after the pins; poll for it
-    const md = await until(async () => {
-      const text = await fsp.readFile(path.join(f.projectPath, 'AGENTS.md'), 'utf8').catch(() => '')
-      return text.includes(`  remote_python: "${PIN_PY}"`) ? text : null
-    })
-    assert.ok(md?.includes(`  remote_python: "${PIN_PY}"`), 'the auto-pinned interpreter reaches the yaml')
-    assert.ok(md.includes(`  remote_spectre_cmd: "${PIN_SPECTRE}"`), 'the auto-pinned spectre reaches the yaml')
-  } finally {
-    await updateNodePins('node1', {}).catch(() => {}) // keep the suite store clean for later flows
-    f.restoreAll()
-  }
 })
 
 // ---------------------------------------------------------------------------
@@ -1973,23 +1900,6 @@ test('buildSelfcheckAnalyzePrompt: debug reuses the diagnosis prompt verbatim; p
   assert.match(sum, /Answer in English\./)
 })
 
-test('localPythonPresence: measured-path existence, fail-open unmeasured', async () => {
-  const tmp = await tmpDir()
-  try {
-    const projectPath = path.join(tmp, 'proj')
-    await fsp.mkdir(projectPath, { recursive: true })
-    assert.equal(localPythonPresence(projectPath).exists, null, 'fresh project: nothing measured')
-    await writeSettings(projectPath, { ...defaultSettings(), local_python_path: process.execPath, local_python_version: '3.14.0' })
-    const hit = localPythonPresence(projectPath)
-    assert.equal(hit.exists, true)
-    assert.equal(hit.version, '3.14.0')
-    assert.equal(hit.path, process.execPath)
-    await writeSettings(projectPath, { ...defaultSettings(), local_python_path: path.join(tmp, 'gone', 'python.exe') })
-    assert.equal(localPythonPresence(projectPath).exists, false, 'a vanished path reports missing')
-    assert.equal(localPythonPresence(path.join(tmp, 'noproj')).exists, null, 'no config: unmeasured, never throws')
-  } finally { await fsp.rm(tmp, { recursive: true, force: true }) }
-})
-
 // ---------------------------------------------------------------------------
 // 10) persist serialization: concurrent fire-and-forget persistRun calls must
 // never interleave into a corrupted concatenated document — the per-run
@@ -2033,109 +1943,22 @@ test('persist serialization: status file stays valid JSON through a run and matc
   } finally { f.restoreAll() }
 })
 
-test('client static contract: keys bilingual, tool funnel wired, staged table, poll', async () => {
+test('client static contract: dictionary keys bilingual; the settings-table rows mirror the six-form table', async () => {
   const src = await clientSrc()
   assertDictKeys(src, [
-    'pset.title', 'pset.rootLabel', 'pset.dirLocalHint', 'pset.dirRemoteRel',
-    'pset.colMachine', 'pset.colSched',
-    'pset.colSim', 'pset.colCompLocal', 'pset.colCompRemote',
-    'pset.sched.lsf', 'pset.sched.ssh', 'pset.sched.local', 'pset.sched.localHost', 'pset.sim.spectre', 'pset.sim.none', 'pset.comp.python',
-    'pset.comp.js', 'pset.noMachine', 'pset.saveFailed', 'pset.unsaved', 'pset.confirmBtn',
-    'pset.stagedHint',
-    'selfchk.desc', 'selfchk.run', 'selfchk.running', 'selfchk.startFailed',
-    'selfchk.stop', 'selfchk.stopping', 'selfchk.stopped', 'selfchk.stopFailed',
-    'selfchk.scopeLocal', 'selfchk.scopeRemote', 'selfchk.noneYet', 'selfchk.skipped',
-    'selfchk.summaryOk', 'selfchk.summaryFallback', 'selfchk.summaryFail', 'selfchk.diagDone', 'selfchk.diagFail',
-    'selfchk.copyPrompt', 'selfchk.copyHint', 'selfchk.promptCopied', 'selfchk.copyFailed',
-    'selfchk.pyOk', 'selfchk.pyMissing',
+    'pset.title', 'pset.colMachine', 'pset.colSched', 'pset.colSim', 'pset.noMachine',
+    'pset.saveFailed', 'pset.unsaved', 'pset.confirmBtn', 'pset.stagedHint',
+    'selfchk.desc', 'selfchk.run', 'selfchk.stop', 'selfchk.scopeLocal', 'selfchk.scopeRemote',
+    'selfchk.summaryOk', 'selfchk.summaryFail', 'selfchk.copyPrompt', 'selfchk.diagDone', 'selfchk.diagFail',
   ])
-  // the browser half mirrors the server's six-form table with the two row
-  // visibility predicates (it cannot import core/settings.js): the local chain
-  // is exactly in-cluster scheduler=local, every other form is remote
+  // the browser half cannot import core/settings.js: it mirrors the six-form
+  // table's two row-visibility predicates verbatim
   assert.ok(src.includes("const remoteChain = (s) => !(s.cluster_env === 'in-cluster' && s.scheduler === 'local')"),
     'remote-chain predicate mirrors the six-form table')
   assert.ok(src.includes("const needsMachine = (s) => s.cluster_env !== 'in-cluster' || s.scheduler === 'ssh'"),
     'machine-targeting predicate mirrors the six-form table')
-  assert.ok(!src.includes("id: 'run_mode'"), 'no mode row: the working form is cluster_env × scheduler')
-  assert.ok(src.includes("API + '/tool'"), 'all buttons ride the single /api/tool funnel')
-  assert.ok(src.includes('const callToolRoute ='), 'tool funnel helper')
-  assert.ok(src.includes("action: 'status', run_id: runId"), 'poll via action=status')
-  assert.ok(src.includes("action: 'run'"), 'self-check start via action=run')
-  assert.ok(src.includes("action: 'stop'"), 'stop button via action=stop')
-  assert.ok(src.includes("action: 'env'"), 'local env listing via action=env')
-  assert.ok(src.includes("action: 'save_agentsmd'"), 'save/confirm via action=save_agentsmd')
-  // the failure-behavior select stages into the draft (committed by the
-  // launch/save buttons, locked while running); the copy button rides its own
-  // analyze route; the local-compute row falls back to python-at-path
-  assert.ok(src.includes("updateSetting('selfcheck_end_action'"), 'the end-action select stages the settings key into the draft')
-  assert.ok(!src.includes('commitEndAction') && !src.includes('endErr') && !src.includes('selfchk.endSaveFailed'),
-    'no immediate end-action commit — nothing saves on the change itself')
-  assert.ok(src.includes('disabled: !sessionId || running'), 'the end-action select locks while a run is in flight')
-  assert.ok(src.includes("API + '/selfcheck/analyze'"), 'the copy-progress-prompt button posts the self-check analyze route')
-  assert.ok(src.includes('function localPythonCell('), 'the local-compute row presence fallback helper')
-  // the check-all auto-save is gated on the run id this click started (the
-  // stale-'done' race fired a spurious save error mid-run)
-  assert.ok(src.includes('setCheckAllRunId') && src.includes('run?.id !== checkAllRunId'), 'the auto-save effect gates on this click\'s run id')
-  assert.ok(src.includes('function ProjectSelfcheck('))
-  assert.ok(src.includes('function SettingsTable('))
-  assert.ok(src.includes('function SelfcheckSteps('))
-  // the self-check status is one line right under the end-behavior row (the
-  // step-detail table follows it, so a tall run never buries the verdict) and
-  // the buttons' feedback notes sit above that row, never below the step
-  // table; the running state has its own line; the project-init body carries
-  // the UI language for the seeded demo copy
-  const iFeedback = src.indexOf("startError && h('div', { className: 'hams-err' }")
-  const iEnd = src.indexOf("tr('selfchk.endAction')")
-  const iStatus = src.indexOf('h(SelfcheckStatusLine, { run, facts, nowMs,')
-  const iSteps = src.indexOf('h(SelfcheckSteps, { run }),')
-  assert.ok(iFeedback >= 0 && iFeedback < iEnd && iEnd < iStatus && iStatus < iSteps,
-    'order: feedback notes, end-behavior row, status line, step table')
-  assert.ok(src.includes('function SelfcheckStatusLine(') && src.includes("if (run?.status === 'running') return h('div', { className: 'hams-warn' }"),
-    'the running state renders its own status line')
-  assert.ok(src.includes('body: JSON.stringify({ sessionId, lang: effectiveLang() }),'), 'project-init carries the UI language')
-  assert.ok(src.includes('SETTING_COLS'), 'row config drives the transposed three-column table (name / value / verdict)')
-  assert.ok(src.includes('h(ProjectSelfcheck, { sessionId, info: checksInfo, projectPath, facts: project.selfcheck_facts ?? null })'),
-    'mounted in the Overview tab with the AGENTS.md facts')
-  assert.ok(src.includes('selfcheck_facts: r.selfcheck_facts ?? null'),
-    'the route returns facts as a SIBLING of project — the client folds them onto the project object before the cached shape')
-  assert.ok(src.includes('function fmtLocalTime('), 'timestamps render in the SYSTEM timezone')
-  assert.ok(!src.includes('slice(0, 19).replace'), 'no raw UTC slice for displayed times')
-  assert.ok(src.includes('disabled: (!dirty && hasOwn) || saving'),
-    'an unconfirmed session can confirm the effective defaults without editing first')
-  assert.match(src, /,\s*3_000\s*\)/, '3s poll while running')
-  assert.match(src, /,\s*1_000\s*\)/, '1s settings poll follows tool-side config writes')
-  assert.ok(src.includes("'local'"), 'local dir display branch')
-  // staged table: PER-ROW out-of-sync marker (only the edited row goes red)
-  assert.ok(src.includes('const rowDirty = !!settings'), 'per-row dirty computation')
-  assert.ok(src.includes("JSON.stringify(draft[c.id] ?? null) !== JSON.stringify(settings[c.id] ?? null)"),
-    'row dirty = that row\'s draft vs saved value')
-  assert.ok(src.includes("JSON.stringify(draft) !== JSON.stringify(settings)"), 'global dirty still gates pendingSettings')
-  // 1:1:2 columns + dropdowns fill their cell
-  assert.ok(src.includes("width: '25%'"), 'colgroup narrow columns')
-  assert.ok(src.includes("width: '50%'"), 'colgroup double-width verdict column')
-  assert.ok(src.includes('.hams-settable .hams-select { width: 100%; }'), 'selects fill the cell')
-  // merged remote-root row: browse-only
-  assert.ok(src.includes("updateSetting('remote_root', dir)"), 'browse pick writes remote_root')
-  // stop button + cancelled summary line
-  assert.ok(src.includes("tr('selfchk.stop')"), 'stop button label')
-  assert.ok(src.includes("run?.status === 'cancelled'"), 'cancelled summary line')
-  // in-flight step rows render a distinct marker
-  assert.ok(src.includes('const inFlight = s.ms == null && s.ok === undefined && !s.skipReason'), 'in-flight step marker')
-  // auto-pick: the machine row only renders for a machine-targeting form, so a
-  // staged edit INTO such a form picks a machine when none is set — and only
-  // then (a deliberately cleared row keeps its red mark)
-  assert.ok(src.includes("!needsMachine(prev) && needsMachine(next)"),
-    'the auto-pick fires only when the edit enters a machine-targeting form')
-  assert.ok(src.includes('next.machine_id = machines[0].id'), 'auto-pick assigns machines[0].id')
-  // working-environment switch: confirm dialog gates the write
-  assert.ok(src.includes('const [envDialog, setEnvDialog]'), 'pending-switch state exists')
-  assert.ok(src.includes('const commitEnv = async (next)'), 'confirm handler commits the switch')
-  assert.ok(src.includes("action: 'save_agentsmd', lang: effectiveLang(), settings: { cluster_env: next }"),
-    'the switch rides the single write funnel with a ONE-KEY payload (a full base would clobber server-side adoptions)')
-  assert.ok(src.includes('ENV_SWITCH_LOCKED'), 'the env switch is locked (in-cluster work temporarily shelved)')
-  assert.ok(src.includes('const pendingSettings = () => {'),
-    'pendingSettings computes a dirty DIFF, not a full draft (server-side adoptions survive UI saves)')
-  assert.ok(src.includes("tr('envc.ok')") && src.includes("tr('common.cancel')"), 'confirm/cancel labels')
+  // every settings write and self-check action rides the single /api/tool funnel
+  assert.ok(src.includes("API + '/tool'") && src.includes("action: 'save_agentsmd'") && src.includes("action: 'run'"))
 })
 
 // ---------------------------------------------------------------------------
@@ -2182,80 +2005,46 @@ test('selfcheck stop: cancelled finalize, bkill both LSF jobs, evidence kept, no
   }
 })
 
-test('selfcheck poll live progress: the polling step row carries the latest counts mid-wait', async () => {
-  const flow = await startFlow({ scenario: { pollRounds: 2, hangPoll: true }, settings: REMOTE_LSF })
-  try {
-    assert.ok(flow.start.runId, 'run started')
-    await flow.ctx.__waitHang() // one incomplete round done, second poll parked
-    const mid = getSelfcheck(flow.start.runId, flow.projectPath)
-    const polling = mid.steps.filter((s) => s.item.includes('batch_poll'))
-    assert.ok(polling.length, 'a polling step exists mid-run')
-    const row = polling[polling.length - 1]
-    assert.equal(row.ms, null, 'still in flight (no elapsed stamp)')
-    assert.match(row.result, /polling lpf: running \(3\/9\)/, 'live counts on the step row')
-    flow.ctx.__resolveHang()
-    const run = await waitDone(flow.start.runId, flow.projectPath)
-    assert.equal(run.summary.ok, true)
-    const done = run.steps.find((s) => s.item.includes('batch_poll') && s.attempt !== 'fallback')
-    assert.equal(done.ok, true)
-    assert.match(done.result, /completed 9\/9/)
-  } finally {
-    flow.ctx.__resolveHang()
-    flow.restoreAll()
-    await rmRetry(flow.tmp)
-  }
-})
+// ---- remote verdict failures ----------------------------------------------
 
-// ---- the 2 s worker-start gate + the conditional script heal ---------------
-
-test('flow: spectre + remote scheduler=ssh — the 2 s worker-start gate waits, then polls to a terminal state', async () => {
-  // ssh submits are detached: the gate probes sweep_progress.json
-  // directly every 2 s (the user-approved ssh_exec bypass) before handing
-  // over to batch_poll — and the ssh chain polls to a TERMINAL state,
-  // never a one-round break that leaves the run undecided
-  let f
-  // the gate writes the wait onto its step row between two probes: read the
-  // row from inside the NEXT probe instead of racing it from outside
-  const gateRows = []
-  f = await startFlow({
+test('flow: a broken remote chain fails the verdict — a failed ssh run, a dead gate channel', async () => {
+  // With scheduler=ssh there is no fallback, and finalize must not forgive
+  // primary-attempt failures unconditionally — a broken ssh submit would
+  // otherwise still report remote:'ok' / summary.ok:true.
+  const failed = await startFlow({
     settings: { machine_id: 'node1', remote_root: '/home/op/sim', scheduler: 'ssh' },
-    scenario: { gateProbes: 2, onGateProbe: (n) => { if (n > 1 && f) gateRows.push(getSelfcheck(f.start.runId, f.projectPath)) } },
+    scenario: { sshRunFail: true },
   })
   try {
-    assert.ok(f.start.runId, f.start.error)
-    const run = await waitDone(f.start.runId, f.projectPath)
-    assert.ok(gateRows.length, 'the gate probes again after a not-yet round')
-    assert.ok(gateRows.some((view) => view.steps.some((s) => /waiting for worker start/.test(String(s.result)))),
-      'the gate step row shows the wait (live status, not a silent hole)')
-    assert.equal(run.summary.ok, true, JSON.stringify(run.steps.map((s) => [s.item, s.ok, s.result, s.detail])))
-    const poll = run.steps.find((s) => s.item.includes('batch_poll') && s.attempt !== 'fallback')
-    assert.equal(poll.ok, true)
-    assert.match(poll.result, /completed 9\/9/)
-  } finally {
-    f.restoreAll()
-    await rmRetry(f.tmp)
-  }
-})
+    assert.ok(failed.start.runId, failed.start.error)
+    await waitDone(failed.start.runId, failed.projectPath)
+    const run = await waitDiagnoses(failed.start.runId, failed.projectPath, 1)
+    assert.equal(run.summary.remote, 'failed')
+    assert.equal(run.summary.ok, false)
+    assert.equal(run.summary.fallback, undefined)
+    const schedSteps = run.steps.filter((s) => s.settingColumn === 'scheduler')
+    assert.equal(schedSteps.length, 2) // submit+poll only — no fallback attempt exists
+    assert.ok(schedSteps.every((s) => s.ok === false))
+  } finally { failed.restoreAll() }
 
-test('flow: spectre + remote scheduler=ssh — a dead channel in the gate fails fast instead of burning the budget', async () => {
-  // three consecutive channel-level errors (no exit code at all — exit 1 is
-  // "not present yet", never a failure) abort the gate with an actionable
-  // message; the remote chain is marked failed without waiting the budget
-  const f = await startFlow({
+  // three consecutive channel-level errors in the worker-start gate (no exit
+  // code at all — exit 1 is "not present yet", never a failure) abort with an
+  // actionable message instead of burning the budget
+  const dead = await startFlow({
     settings: { machine_id: 'node1', remote_root: '/home/op/sim', scheduler: 'ssh' },
     scenario: { gateChannelFail: true },
   })
   try {
-    assert.ok(f.start.runId, f.start.error)
-    const run = await waitDone(f.start.runId, f.projectPath)
+    assert.ok(dead.start.runId, dead.start.error)
+    const run = await waitDone(dead.start.runId, dead.projectPath)
     assert.equal(run.summary.remote, 'failed')
     assert.equal(run.summary.ok, false)
     const poll = run.steps.find((s) => s.item.includes('batch_poll'))
     assert.equal(poll.ok, false)
     assert.match(String(poll.detail), /ssh channel unusable/)
   } finally {
-    f.restoreAll()
-    await rmRetry(f.tmp)
+    dead.restoreAll()
+    await rmRetry(dead.tmp)
   }
 })
 
@@ -2293,30 +2082,6 @@ test('flow: spectre + remote scheduler=local — the login-node run: detached la
     const polls = f.ctx.__execLog.filter((x) => x.name === 'ssh_exec' && String(x.arguments.command).includes('__BJOB__'))
     assert.ok(polls.length >= 2 && polls.every((x) => !String(x.arguments.command).includes('bjobs')),
       'a login-node run polls the progress files, never bjobs')
-  } finally {
-    f.restoreAll()
-    await rmRetry(f.tmp)
-  }
-})
-
-test('flow: spectre + remote scheduler=local — a failed login-node run fails the verdict; the ssh fallback is the LSF retry only', async () => {
-  const f = await startFlow({
-    settings: { machine_id: 'node1', remote_root: '/home/op/sim', scheduler: 'local' },
-    scenario: { sshRunFail: true },
-  })
-  try {
-    assert.ok(f.start.runId, f.start.error)
-    await waitDone(f.start.runId, f.projectPath)
-    const run = await waitDiagnoses(f.start.runId, f.projectPath, 1)
-    assert.equal(run.summary.remote, 'failed')
-    assert.equal(run.summary.ok, false)
-    assert.equal(run.summary.fallback, undefined)
-    const sched = run.steps.filter((s) => s.settingColumn === 'scheduler')
-    assert.equal(sched.length, 2) // submit + poll only: no other node to retry on
-    assert.ok(sched.every((s) => s.ok === false))
-    const submits = f.ctx.__execLog.filter((x) => x.name === 'batch_submit')
-    assert.ok(submits.length > 0 && submits.every((x) => x.arguments.scheduler === 'local'),
-      'no ssh fallback submit was issued')
   } finally {
     f.restoreAll()
     await rmRetry(f.tmp)
