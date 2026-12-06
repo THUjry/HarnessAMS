@@ -1,15 +1,5 @@
 // The add-report picking surface, unified (2026-11-26): every way the
 // dashboard's "add report" flow can point at a report HTML lives here.
-//   pickDirectory(ctx) — the host-borrowed FOLDER chooser (D-010 shape,
-//     moved from server/pickdir.js): the DSH host composes a
-//     'directoryPicker' service on every web instance (the same OS dialog
-//     the host's own add-workspace flow uses), consumed read-only through
-//     ctx.get — the ONE cordis channel that reads a service WITHOUT an
-//     inject declaration (undefined when not provided; a static inject
-//     would leave this plugin PENDING forever in headless compositions).
-//     No longer chained into the add flow — the file picker below replaced
-//     its folder-then-one-html detour — but POST /api/pick-directory stays
-//     a public route.
 //   pickFile(opts) — OUR OWN native FILE-open dialog, because the host has
 //     none (0.2.2-rc.5 ships directory pickers only; its native backend
 //     hardcodes FOS_PICKFOLDERS). win32 spawns the STA PowerShell script
@@ -23,8 +13,8 @@
 //     workspace ACLs differ.
 //   browseDir(target, fallback) — the self-made one-level listing behind
 //     the fallback dialog (moved from server/dashboard.js).
-// All three resolve { path } / { canceled: true } / { error, code } shapes
-// for the routes to translate; none of them ever throws.
+// Both resolve { path } / { canceled: true } / { error, code } shapes for
+// the routes to translate; neither of them ever throws.
 // (covered by tests/dashboard.test.mjs — the picker groups)
 import { spawn } from 'node:child_process'
 import fsp from 'node:fs/promises'
@@ -32,49 +22,6 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const PICK_TIMEOUT_MS = 600_000
-
-// ---------------------------------------------------------------------------
-// Host-borrowed folder chooser (D-010 shape, moved from server/pickdir.js)
-// ---------------------------------------------------------------------------
-
-// Resolve the optional host directory-picker service, or null. Never throws.
-function resolvePicker(ctx) {
-  try {
-    if (ctx && typeof ctx.get === 'function') return ctx.get('directoryPicker') ?? null
-  } catch { /* undeclared-read proxies / hand-rolled embeds: no picker here */ }
-  return null
-}
-
-// Open the native OS folder chooser. Resolves { path } with the chosen
-// absolute directory, { canceled: true } when the user dismisses the dialog,
-// or { error, code } for the route to translate (503 when no native picker
-// exists on this host, 500 when the pick itself fails or the path is not a
-// usable string). Never throws. The pick lives on the CAPABILITY object, not
-// the service body: capability() returns { kind: 'native', pick(signal) } on
-// the native backend (the browse backend returns list/createDirectory), and
-// reading `service.pick` yields undefined — live-caught 2026-11-26. The
-// host's own pick route has no timeout; we bound a hung dialog at 10 minutes.
-export async function pickDirectory(ctx) {
-  const picker = resolvePicker(ctx)
-  if (!picker || typeof picker.capability !== 'function') {
-    return { error: 'directory picker unavailable on this host', code: 503 }
-  }
-  let cap
-  try { cap = picker.capability() } catch { cap = undefined }
-  if (!cap || cap.kind !== 'native' || typeof cap.pick !== 'function') {
-    // the browse backend has list/createDirectory but no pick — the dialog's
-    // own listing is the fallback there, so this is a plain "not available"
-    return { error: `directory picker is not native on this host (kind: ${cap?.kind ?? 'unknown'})`, code: 503 }
-  }
-  try {
-    const p = await cap.pick(AbortSignal.timeout(PICK_TIMEOUT_MS))
-    if (p === null || p === undefined) return { canceled: true }
-    if (typeof p !== 'string' || !p.trim()) return { error: 'directory picker returned an invalid path', code: 500 }
-    return { path: p }
-  } catch (e) {
-    return { error: `directory picker failed: ${String(e?.message ?? e)}`, code: 500 }
-  }
-}
 
 // ---------------------------------------------------------------------------
 // Our own native file dialog
@@ -198,11 +145,11 @@ async function pickFileLinux({ title, timeoutMs }, spawnImpl) {
   return { error: 'no supported native file picker found (install zenity or kdialog)', code: 503 }
 }
 
-// Open the native OS file chooser. Same result contract as pickDirectory:
-// { path } / { canceled: true } / { error, code } — never throws. win32 and
-// linux have arms; every other platform reports unsupported so the route's
-// client falls back to the self-made listing. `internals` (platform,
-// spawnImpl) exists for the test face — production always uses the real ones.
+// Open the native OS file chooser, resolving { path } / { canceled: true } /
+// { error, code } — never throws. win32 and linux have arms; every other
+// platform reports unsupported so the route's client falls back to the
+// self-made listing. `internals` (platform, spawnImpl) exists for the test
+// face — production always uses the real ones.
 export async function pickFile(opts = {}, internals = {}) {
   const platform = internals.platform ?? process.platform
   const spawnImpl = internals.spawnImpl ?? spawn

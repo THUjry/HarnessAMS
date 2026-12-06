@@ -3622,9 +3622,7 @@ window.__ModuleLoader__.load({
       // contract with no indirect one-html-per-folder judgment. ANY failure
       // (no desktop on web-SSH remote sessions, spawn failure, the 10-minute
       // timeout, a non-html pick) silently opens the self-made listing; a
-      // user cancel does nothing. The folder chooser (POST
-      // /api/pick-directory) stays a public route but no longer chains here —
-      // the file picker replaced its folder-then-one-html detour.
+      // user cancel does nothing.
       const addBusy = useRef(false)
       const openAdd = () => {
         if (addBusy.current) return

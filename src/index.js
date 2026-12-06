@@ -31,11 +31,7 @@
 // POST /api/open-local (view a report with the OS default application —
 // viewable-extension whitelist + existing regular file + quoting-safe
 // characters, same-origin) and POST /api/pick-file (the native file chooser —
-// a .html/.htm filter and an absolute path, same-origin). POST
-// /api/pick-directory pops the HOST's native folder dialog through the
-// 'directoryPicker' service (read via ctx.get without an inject declaration;
-// headless embeds simply get 503) and is no longer chained into the add-report
-// flow — it stays a public route.
+// a .html/.htm filter and an absolute path, same-origin).
 // Remote connectivity is delegated entirely to @linxin666/dsh-ssh (ssh_* tools
 // by alias, zero gating); each project's remote root is its own setting
 // (workspace_config.json settings.remote_root — the family harnessams.json and
@@ -70,7 +66,7 @@ import { serveAsset, assetsStatus } from './server/assets.js'
 import { resolveReportFile } from './server/dashboard.js'
 import { createDashOrigin } from './server/dashorigin.js'
 import { resolveOpenableFile, openWithDefaultApp } from './channel/openlocal.js'
-import { pickDirectory, pickFile, browseDir } from './channel/picker.js'
+import { pickFile, browseDir } from './channel/picker.js'
 import { seedProjectPlotly } from './core/report_render.js'
 import { progressPayload, progressSummaryPayload, progressFence } from './server/progress.js'
 import { progressRemotePayload } from './server/progressRemote.js'
@@ -534,22 +530,6 @@ async function handle(req, res, ctx, dashOrigin = null) {
       }
       return
     }
-    if (req.method === 'POST' && route === '/api/pick-directory') {
-      // Pop the host's native OS folder chooser (2026-11-26 ruling: system
-      // open first for local directory access; ANY failure here silently
-      // falls back to the self-made listing in the client). No body, no
-      // sessionId — a folder pick has no project dependency. Delegates to the
-      // host 'directoryPicker' service through picker.js (ctx.get, no inject
-      // declaration — headless embeds where the service never exists just
-      // get 503). Same-origin guard as open-local: an untokened route that
-      // disturbs the host desktop with a modal dialog accepts same-origin
-      // fetches only. Not chained into the add-report flow anymore (the file
-      // picker below replaced its folder detour); kept as a public route.
-      const r = await pickDirectory(ctx)
-      if (r.error) { json(r.code ?? 500, { error: r.error }); return }
-      json(200, { ok: true, ...(r.canceled ? { canceled: true } : { path: r.path }) })
-      return
-    }
     if (req.method === 'POST' && route === '/api/pick-file') {
       // Pop OUR OWN native OS FILE chooser (2026-11-26: the host ships no
       // file-picker service, so picker.ps1 + picker.js implement it). The
@@ -560,8 +540,8 @@ async function handle(req, res, ctx, dashOrigin = null) {
       // web-SSH remote sessions, spawn failure, the 10-minute timeout, a
       // non-html pick) is an error the client silently trades for the
       // self-made listing; a cancel is a 200 no-op. Same-origin guard as
-      // pick-directory: same desktop-disturbing modal, same rule. No body,
-      // no sessionId.
+      // open-local: a route that disturbs the host desktop accepts
+      // same-origin fetches only. No body, no sessionId.
       // optional ctx seam (the openLauncher pattern): a plain-object test
       // harness injects spawnImpl; the real host ctx is a proxy that THROWS
       // on undeclared reads, so the probe is guarded and production always
@@ -588,7 +568,7 @@ async function handle(req, res, ctx, dashOrigin = null) {
       json(200, { ok: true, selfcheck_fresh_min: r.value })
       return
     }
-      json(405, { error: 'GET only (PUT /api/session-config, PUT /api/global-config, POST /api/tool, POST /api/automation/run, POST /api/automation/update, POST /api/automation/analyze, POST /api/automation/delete, POST /api/project-init, POST /api/open-local, POST /api/remote-browse/mkdir, POST /api/pick-directory, POST /api/pick-file)' })
+      json(405, { error: 'GET only (PUT /api/session-config, PUT /api/global-config, POST /api/tool, POST /api/automation/run, POST /api/automation/update, POST /api/automation/analyze, POST /api/automation/delete, POST /api/project-init, POST /api/open-local, POST /api/remote-browse/mkdir, POST /api/pick-file)' })
     return
   }
 

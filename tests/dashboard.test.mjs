@@ -5,10 +5,9 @@
 // (GET /api/dash-base — the report iframe is served by the listener tested
 // in dashorigin.test.mjs), the system-browser open action
 // (openlocal.js + POST /api/open-local; route-level, through the
-// apply()-registered handler), and the picking surface (picker.js: the
-// host-borrowed folder chooser POST /api/pick-directory, our own native FILE
-// dialog POST /api/pick-file — the add button's file-first flow, ANY failure
-// silently falling back to the listing).
+// apply()-registered handler), and the picking surface (picker.js: our own
+// native FILE dialog POST /api/pick-file — the add button's file-first flow,
+// ANY failure silently falling back to the listing).
 // Run: bare `node --test` from the repo root.
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -21,7 +20,7 @@ import { PassThrough } from 'node:stream'
 import { writeSessionConfig, readSessionConfigs } from '../src/core/project.js'
 import { mimeFor, resolveReportFile } from '../src/server/dashboard.js'
 import { resolveOpenableFile, openWithDefaultApp } from '../src/channel/openlocal.js'
-import { pickDirectory, pickFile, browseDir } from '../src/channel/picker.js'
+import { pickFile, browseDir } from '../src/channel/picker.js'
 import { registerRoutes, callGet, fakeRes, clientSrc, settleRoute, assertDictKeys } from './helpers.mjs'
 
 const SID = 'session-dash1111-2222-3332-4444-555555555555'
@@ -404,100 +403,8 @@ test('openlocal: POST /api/open-local guards origin, fences the path, launches t
   }
 })
 
-// ---- system pickers (picker.js: POST /api/pick-directory — the host's
-// folder chooser; POST /api/pick-file — OUR native file dialog, the add
-// button's file-first flow with silent fallback to the listing) ------------
-
-test('pickdir: pickDirectory drives the capability object without inject, value-shaped', async () => {
-  const seen = { signal: null }
-  // the seam is ctx.get('directoryPicker') — read WITHOUT an inject
-  // declaration (a static one would leave the plugin PENDING in headless);
-  // the pick itself lives on the CAPABILITY object (service.pick is undefined —
-  // the live first-build 503 while the kind probe said 'native')
-  const ctxOf = (picker) => ({ get: (name) => (name === 'directoryPicker' ? picker : undefined) })
-  const nativeCap = () => ({
-    kind: 'native',
-    pick: async (signal) => { seen.signal = signal; return 'D:\\picked dir' },
-  })
-
-  const r = await pickDirectory(ctxOf({ capability: nativeCap }))
-  assert.equal(r.path, 'D:\\picked dir')
-  assert.ok(seen.signal instanceof AbortSignal, 'pick must receive an abort signal (the timeout fence)')
-  assert.ok(!seen.signal.aborted)
-
-  // user cancel resolves null -> { canceled }, never an error
-  assert.deepEqual(
-    await pickDirectory(ctxOf({ capability: () => ({ kind: 'native', pick: async () => null }) })),
-    { canceled: true })
-
-  // browse backend / capability without pick / throwing capability / malformed
-  // service -> 503, no throw (the client turns ANY failure into the fallback)
-  assert.equal((await pickDirectory(ctxOf({ capability: () => ({ kind: 'browse', list: async () => ({}) }) }))).code, 503)
-  assert.equal((await pickDirectory(ctxOf({ capability: () => ({ kind: 'native' }) }))).code, 503)
-  assert.equal((await pickDirectory(ctxOf({ capability: () => { throw new Error('kaput') } }))).code, 503)
-  assert.equal((await pickDirectory({})).code, 503)
-  assert.equal((await pickDirectory(null)).code, 503)
-
-  // a failing / lying pick surfaces as a 500 value error
-  assert.equal((await pickDirectory(ctxOf({ capability: () => ({ kind: 'native', pick: async () => { throw new Error('dialog crashed') } }) }))).code, 500)
-  assert.match((await pickDirectory(ctxOf({ capability: () => ({ kind: 'native', pick: async () => 42 }) }))).error, /invalid path/)
-
-  // the REAL cordis ctx is a proxy that THROWS on reads of undeclared
-  // properties — the ctx.get probe itself must survive it: value-shaped,
-  // never a throw
-  const throwingCtx = new Proxy({}, {
-    get: (t, k) => { throw new Error(`cannot get property "${String(k)}" without inject`) },
-  })
-  assert.equal((await pickDirectory(throwingCtx)).code, 503)
-})
-
-test('pickdir: POST /api/pick-directory picks, cancels, guards origin, falls back value-shaped', async () => {
-  // mutable pick outcome: path -> canceled across calls
-  let outcome = 'D:\\Reports\\Pi11dB'
-  const picker = { capability: () => ({ kind: 'native', pick: async () => outcome }) }
-  const handler = await registerRoutes({ get: (name) => (name === 'directoryPicker' ? picker : undefined) })
-
-  const postCall = async (hdl, url, headers = {}) => {
-    const res = fakeRes()
-    hdl({ method: 'POST', url, headers,
-      async *[Symbol.asyncIterator]() { yield Buffer.from('{}') } }, res)
-    await settleRoute(res, url)
-    return { code: res.code, body: res.body ? JSON.parse(res.body) : null }
-  }
-  const url = 'http://127.0.0.1/harnessams/api/pick-directory'
-
-  // happy path: same-origin browser headers; no sessionId requirement by design
-  const sameOrigin = { 'sec-fetch-site': 'same-origin', origin: 'http://127.0.0.1:1', host: '127.0.0.1:1' }
-  const ok = await postCall(handler, url, sameOrigin)
-  assert.equal(ok.code, 200)
-  assert.equal(ok.body.ok, true)
-  assert.equal(ok.body.path, 'D:\\Reports\\Pi11dB')
-
-  // user cancel is a 200 no-op payload
-  outcome = null
-  const canceled = await postCall(handler, url, sameOrigin)
-  assert.equal(canceled.code, 200)
-  assert.equal(canceled.body.canceled, true)
-
-  // cross-site metadata / mismatched origin rejected before any dialog pops
-  assert.equal((await postCall(handler, url, { 'sec-fetch-site': 'cross-site' })).code, 403)
-  assert.equal((await postCall(handler, url, { origin: 'http://evil.example', host: '127.0.0.1:1' })).code, 403)
-
-  // no browser headers (curl/tests) pass; the browse backend has no pick -> 503
-  const browse = await registerRoutes({ get: () => ({ capability: () => ({ kind: 'browse', list: async () => ({}) }) }) })
-  const declined = await postCall(browse, url)
-  assert.equal(declined.code, 503)
-  assert.match(declined.body.error, /not native/)
-
-  // default fake ctx (no ctx.get at all — headless/hand-rolled embeds) -> 503
-  const bare = await registerRoutes({})
-  assert.equal((await postCall(bare, url)).code, 503)
-
-  // the 405 hint lists the POST route
-  const wrong = await postCall(handler, 'http://127.0.0.1/harnessams/api/browse')
-  assert.equal(wrong.code, 405)
-  assert.match(wrong.body.error, /pick-directory/)
-})
+// ---- the add button's file-first flow (static contract: POST /api/pick-file
+// with a silent fallback to the listing) ------------------------------------
 
 test('dashboard: the add button pops the system FILE picker first, then silently falls back (static contract)', async () => {
   const src = await clientSrc()
@@ -506,7 +413,6 @@ test('dashboard: the add button pops the system FILE picker first, then silently
   // so it registers directly; ANY failure opens the listing without
   // surfacing an error, a cancel keeps it shut
   assert.match(src, /fetchJson\(API \+ '\/pick-file', \{/)
-  assert.ok(!src.includes("fetchJson(API + '/pick-directory'"), 'the folder chooser stays out of the add flow')
   assert.match(src, /setDialogCwd\(null\); setDialogOpen\(true\) \/\/ silent fallback/)
   // the manual path field carries its own .html gate (the client-side half
   // of the forced single-html contract)
