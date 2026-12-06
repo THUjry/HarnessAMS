@@ -433,6 +433,8 @@ function makeHarness({ scenario = {} }) {
           rename: async ({ sessionId, title }) => { scCalls.rename.push({ sessionId, title }) },
         }
       }
+      // the SmartAnaSim python resolver as the plugin publishes it: this host's python
+      if (n === 'dshSmartAnaSim') return { pythonFallback: async () => ({ command: 'python' }) }
       return undefined
     },
     __execLog: execLog,

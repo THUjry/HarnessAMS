@@ -118,6 +118,15 @@ function registryFor(project) {
   return { list: () => [{ id: 'ws-fixture', path: project, title: 'fixture' }] }
 }
 
+// The SmartAnaSim python resolver as the plugin publishes it: this host's
+// python. A job registry rides the same optional-service channel.
+const SAS_PYTHON = { pythonFallback: async () => ({ command: 'python' }) }
+const serviceGet = (jobs) => (name) => {
+  if (name === 'jobs') return jobs
+  if (name === 'dshSmartAnaSim') return SAS_PYTHON
+  return undefined
+}
+
 function makeCtx({ poll = {}, pollSeq = null, archive = null, failUpload = false, existing = 0, ls = '', post = '777 RUN\n__STARTED__\n', preCheck = {}, project = null, jobs = null, route = null } = {}) {
   const calls = []
   const ok = (value) => ({ isError: false, value })
@@ -129,7 +138,7 @@ function makeCtx({ poll = {}, pollSeq = null, archive = null, failUpload = false
     __fixtureProject: proj,
     // a host job registry (the background-submit group): read through ctx.get,
     // the way the tool probes it
-    ...(jobs ? { get: (name) => (name === 'jobs' ? jobs : undefined) } : {}),
+    get: serviceGet(jobs),
     workspaceRegistry: registryFor(proj),
     tools: {
       // spectre_pre_check: registered by default (a passing check); the
@@ -240,7 +249,7 @@ function makeShellCtx({ existing = 0, poll = null, project = null, jobs = null }
   return {
     commands,
     __fixtureProject: proj,
-    ...(jobs ? { get: (name) => (name === 'jobs' ? jobs : undefined) } : {}),
+    get: serviceGet(jobs),
     workspaceRegistry: registryFor(proj),
     shell: {
       resolve: (req) => ({ onExpiry: 'kill', stdoutMaxBytes: 1 << 20, ...req, workdir: req.workdir || process.cwd() }),
@@ -1211,6 +1220,14 @@ test('scheduler=local: detached worker + local poll, zero ssh (in-cluster projec
     } finally {
       process.env.PATH = savedPath
     }
+    // no SmartAnaSim resolver and no pin: nothing spawns and no job file lands
+    const bare = makeCtx({ project: proj })
+    bare.get = undefined
+    const noResolverRun = makeRunDir({ under: proj })
+    await assert.rejects(
+      () => tool(bare, 'batch_submit').execute({ run_dir: noResolverRun, worker: 'spectre/spectre_sweep_worker.py', scheduler: 'local' }, {}),
+      /cannot start the local worker: no python on this host/)
+    assert.ok(!fs.existsSync(path.join(noResolverRun, '.batch_job.json')))
     assert.equal(ctx.calls.filter((c) => c.name.startsWith('ssh_')).length, 0, 'none of the local paths touches an ssh tool')
   } finally {
     restoreEnv()

@@ -4,6 +4,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtemp, mkdir, writeFile, readFile, rm, statfs } from 'node:fs/promises'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { batchOf, firstCall } from './helpers.mjs'
@@ -416,23 +418,42 @@ test('remote: listMachines degrades when ssh_list is missing or empty', async ()
 
 // ---- local environment checks (checks.js) ----
 
-test('checks: localEnvFacts carries node version + absolute path, python degrades softly', async () => {
-  const env = await localEnvFacts()
+// The SmartAnaSim python resolver as the plugin publishes it: this host's real
+// python, answered the way the plugin does (null command = no python here).
+let realPython
+const SAS_CTX = {
+  get: (name) => (name === 'dshSmartAnaSim' ? {
+    pythonFallback: async () => {
+      realPython ??= await promisify(execFile)('python', ['-c', 'import sys; print(sys.version.split()[0]); print(sys.executable); print("fallback")'])
+        .then(({ stdout }) => { const [version, executable, numpy] = stdout.trim().split(/\r?\n/); return { command: 'python', version, executable, numpy } })
+        .catch(() => ({ command: null }))
+      return realPython
+    },
+  } : undefined),
+}
+
+test('checks: localEnvFacts carries node version + absolute path; the python facts are the resolver\'s', async () => {
+  const env = await localEnvFacts(SAS_CTX)
   assert.equal(env.node.version, process.version)
   assert.equal(env.node.path, process.execPath)
   assert.ok(path.isAbsolute(env.node.path))
   if (env.python.version) {
     assert.match(env.python.version, /^\d+\.\d+/)
     assert.equal(env.python.error, '')
+    assert.ok(path.isAbsolute(env.python.path))
   } else {
     assert.ok(env.python.error, 'a missing python must surface .error, not a silent fake')
   }
+  // no resolver at all (the plugin absent): the facts degrade to .error, never a throw
+  const bare = await localEnvFacts({})
+  assert.equal(bare.python.version, '')
+  assert.match(bare.python.error, /no python on this host/)
 })
 
 test('checks: runLocalChecks rows — no sky130, Node/Python carry absolute paths', async () => {
   const dir = await mkdtemp(path.join(tmpdir(), 'hams-localchk-'))
   try {
-    const results = await runLocalChecks(dir)
+    const results = await runLocalChecks(dir, SAS_CTX)
     const items = results.map((r) => r.item)
     assert.deepEqual(items, ['Connectivity (local)', 'Node', 'Python', 'Disk capacity (workspace)', 'Workspace writable'])
     const node = results.find((r) => r.item === 'Node')

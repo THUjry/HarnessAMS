@@ -58,7 +58,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { spawn } from 'node:child_process'
-import { resolveDir } from '../channel/py.js'
+import { hostPython, NO_HOST_PYTHON, resolveDir } from '../channel/py.js'
 import { callTool, resolveMachine, shq, buildChannel } from '../channel/remote.js'
 import { readJsonTolerant } from '../lib/io.js'
 import { defaultRemoteScriptsDir, remoteJoin, resolveRemoteDir, sanitizeRel } from '../lib/remotepath.js'
@@ -176,7 +176,8 @@ const BUNDLED_SPECTRE_WORKER = 'spectre/spectre_sweep_worker.py'
 // The interpreter that runs one worker: a per-call remote_python (which must
 // be an absolute path too — a bare name resolves through whatever PATH the
 // shell startup chain left behind, the 2026-11-24 incident) > the project's
-// remote_python pin > the bare `fallback` (python3 remote, python locally).
+// remote_python pin > the `fallback` (python3 remote; on this host the python
+// the SmartAnaSim plugin resolves — never a bare name of our own).
 function resolvePython(argValue, settings, fallback) {
   if (argValue != null && argValue !== '') {
     const p = normalizePin(String(argValue), 'remote_python')
@@ -208,7 +209,7 @@ function underRoot(root, candidate) {
 // (D-006) apply here: the pinned interpreter spawns the worker, the pinned
 // spectre rides as --spectre-cmd for the bundled worker. (Out-of-cluster,
 // scheduler=local is the login-node run and takes the remote chain below.)
-async function submitLocal(args, runDir, settings, projectPath, signal) {
+async function submitLocal(args, runDir, settings, projectPath, signal, pythonFallback) {
   // D-004: abort before the spawn cancels the launch; once spawned the
   // worker is a detached orphan by design (same ruling as the ssh nohup
   // launch) — the job file still lands so a later poll can attach.
@@ -231,7 +232,8 @@ async function submitLocal(args, runDir, settings, projectPath, signal) {
   try { sweepConfig = JSON.parse(fs.readFileSync(path.join(runDir, 'sweep_config.json'), 'utf8')) } catch { sweepConfig = null }
   templateUploadPlan(runDir, collectRunFiles(runDir, args.files), sweepConfig)
 
-  const python = resolvePython(args.remote_python, settings, 'python')
+  const python = resolvePython(args.remote_python, settings, pythonFallback)
+  if (!python) throw new Error(`cannot start the local worker: ${NO_HOST_PYTHON}`)
   const workerArgs = withSpectrePin(rel, args.worker_args, settings)
   if (!workerArgs.includes('--work-dir')) workerArgs.push('--work-dir', runDir)
   const out = fs.openSync(path.join(runDir, '.batch_local.out'), 'a')
@@ -884,7 +886,9 @@ export function batchTools(ctx) {
         // scheduler=local is the login-node run — it takes the remote chain
         // below like every other remote schedule.
         if (scheduleFormOf(settings.cluster_env, scheduler)?.chain === 'local') {
-          const local = await submitLocal(args, runDir, settings, projectPath, turnSignal)
+          // the project pin outranks the SmartAnaSim-resolved python; a
+          // per-call remote_python outranks both inside submitLocal
+          const local = await submitLocal(args, runDir, settings, projectPath, turnSignal, await hostPython(ctx, settings.remote_python))
           local.warnings = [...preCheckWarnings, ...(local.warnings || [])]
           return local
         }

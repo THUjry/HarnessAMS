@@ -99,11 +99,11 @@ export async function runSelfcheckAction(ctx, { sessionId, project, action, sett
     return withWarnings(stopSelfcheck(runId, project.path))
   }
   if (action === 'env') {
-    // read-only listing: local node/python facts (python probed live, numpy
-    // tri-state included — the persisted copies land via a self-check run)
-    // plus workspace probe rows; the persisted rows enter AGENTS.md via
-    // save_agentsmd / the finalize sync
-    const [facts, checks] = await Promise.all([localEnvFacts(project.path), runLocalChecks(project.path)])
+    // read-only listing: local node/python facts (the python ones are the
+    // SmartAnaSim resolver's probe; the persisted copies land via a
+    // self-check run) plus workspace probe rows; the persisted rows enter
+    // AGENTS.md via save_agentsmd / the finalize sync
+    const [facts, checks] = await Promise.all([localEnvFacts(ctx), runLocalChecks(project.path, ctx)])
     return withWarnings({ ok: true, facts, checks })
   }
   if (action === 'save_agentsmd') {

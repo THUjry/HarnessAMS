@@ -52,7 +52,7 @@ import fs from 'node:fs'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
-import { runPython } from '../channel/py.js'
+import { hostPython, NO_HOST_PYTHON } from '../channel/py.js'
 import { callTool, shq, buildChannel, lookupMachine } from '../channel/remote.js'
 import { DEFAULT_REMOTE_NODE, DEFAULT_REMOTE_PYTHON, readJob, simScriptsDir } from './batch.js'
 import { remoteJoin, resolveRemoteDir } from '../lib/remotepath.js'
@@ -68,8 +68,9 @@ import { sanitizeFailed, createDiagnosisSession, injectDiagnosisPrompt } from '.
 
 export const SELFCHECK_ASSETS = path.join(PKG_ROOT, 'selfcheck')
 export const GOLDEN_DIR = path.join(SELFCHECK_ASSETS, 'golden')
+const VERIFY_PY = path.join(PKG_ROOT, 'scripts', 'selfcheck', 'selfcheck_verify.py')
 export const VERIFY_ASSETS = [
-  path.join(PKG_ROOT, 'scripts', 'selfcheck', 'selfcheck_verify.py'),
+  VERIFY_PY,
   path.join(PKG_ROOT, 'scripts', 'selfcheck', 'selfcheck_verify.mjs'),
 ]
 
@@ -634,20 +635,25 @@ function parseMarkerJson(stdout) {
 
 // The interpreter for the local chain's direct script calls (parser, verify).
 // In-cluster the remote_python pin is a path on THIS host and applies — on a
-// cluster whose bare python is 2.x the parsers must agree with the worker
-// the pin just ran; out-of-cluster the pin names a cluster path this host
-// does not have, so the host's own python runs.
-function localChainPython(settings) {
-  return settings.cluster_env === 'in-cluster' && settings.remote_python ? settings.remote_python : 'python'
+// cluster whose bare python is 2.x the parsers must agree with the worker the
+// pin just ran; otherwise the python the SmartAnaSim plugin resolves on this
+// host (never a bare name of our own). null = no python here.
+async function localChainPython(run) {
+  const { ctx, settings } = run._priv
+  return hostPython(ctx, settings.cluster_env === 'in-cluster' ? settings.remote_python : null)
 }
 
-async function runVerifyLocal(lang, topo, dir, python = 'python') {
+async function runVerifyLocal(lang, topo, dir, python) {
   if (lang === 'js') {
     const mod = await import('../scripts/selfcheck/selfcheck_verify.mjs')
     return mod.verifyRun(dir, topo, TOLERANCE)
   }
-  const { stdout } = await runPython('selfcheck/selfcheck_verify.py',
-    ['--run-dir', dir, '--topo', topo, '--tolerance', String(TOLERANCE)], 120_000, { python })
+  if (!python) throw new Error(NO_HOST_PYTHON)
+  const { stdout } = await execFileAsync(python,
+    [VERIFY_PY, '--run-dir', dir, '--topo', topo, '--tolerance', String(TOLERANCE)], {
+      timeout: 120_000, windowsHide: true, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024,
+      env: { ...process.env, PYTHONUTF8: '1' },
+    })
   const json = parseMarkerJson(stdout)
   if (!json) throw new Error('verify script produced no [selfcheck] marker line')
   return json
@@ -1002,12 +1008,14 @@ async function runParseStep(run, prerequisiteOk, label) {
     } catch (e) {
       return { ok: false, result: 'parser not found', detail: String(e?.message ?? e) }
     }
+    const python = await localChainPython(run)
+    if (!python) return { ok: false, result: 'no python interpreter', detail: NO_HOST_PYTHON }
     for (const topo of TOPOS) {
       const dir = path.join(run.runDir, topo)
       // script-face parsing (2026-11-23): run the standalone parser directly —
       // data processing is not tool-shaped anymore
       try {
-        await execFileAsync(localChainPython(run._priv.settings), [parser, '--work-dir', dir, '--format', 'csv'], {
+        await execFileAsync(python, [parser, '--work-dir', dir, '--format', 'csv'], {
           timeout: 600_000, windowsHide: true, encoding: 'utf8',
           env: { ...process.env, PYTHONUTF8: '1' },
           signal: run._priv.cancel.controller.signal,
@@ -1039,6 +1047,7 @@ async function runVerifyStep(run, prerequisiteOk) {
   }
   await timedStep(run, spec, async () => {
     checkBudget(run)
+    const python = await localChainPython(run)
     const parts = []
     let ok = true
     for (const topo of TOPOS) {
@@ -1046,7 +1055,7 @@ async function runVerifyStep(run, prerequisiteOk) {
       // other its verification row
       let sum
       try {
-        const json = await runVerifyLocal(lang, topo, path.join(run.runDir, topo), localChainPython(run._priv.settings))
+        const json = await runVerifyLocal(lang, topo, path.join(run.runDir, topo), python)
         sum = verifySummary(topo, json)
       } catch (e) {
         sum = { ok: false, text: `${topo}: verify failed (${String(e?.message ?? e)})` }
@@ -1347,6 +1356,7 @@ async function remoteVerifyAndFetch(run, { parserFromScriptsDir }) {
   }, async () => {
     checkBudget(run)
     const localLang = settings.compute_script_local
+    const localPython = await localChainPython(run)
     const parts = []
     let ok = true
     for (const topo of TOPOS) {
@@ -1369,7 +1379,7 @@ async function remoteVerifyAndFetch(run, { parserFromScriptsDir }) {
         parts.push(`${topo}: downloaded ${got}/18 result files (metas + psf CSVs)`)
         continue
       }
-      const localJson = await runVerifyLocal(localLang, topo, staging, localChainPython(settings))
+      const localJson = await runVerifyLocal(localLang, topo, staging, localPython)
       const remoteJson = run._priv.remoteVerify?.[topo] ?? null
       const cons = consistency(localJson, remoteJson)
       if (!localJson.ok || !cons.ok) ok = false
@@ -1489,15 +1499,15 @@ export async function autoPinToolchain(run) {
   }
 }
 
-// D-008: measure THIS host's python facts once (version + executable + the
-// numpy tri-state, one probe with the project's staged numfallback asset in
-// scope) and persist them into the settings AND the plugin-global local
-// memory — the finalize sync right after renders the fresh rows, and fresh
-// projects on this machine prefill from the memory. Best-effort: a degraded
-// probe (no executable path) keeps the existing facts untouched.
+// D-008: THIS host's python facts (version + executable + the numpy tri-state,
+// the SmartAnaSim resolver's own probe) persist into the settings AND the
+// plugin-global local memory — the finalize sync right after renders the fresh
+// rows, and fresh projects on this machine prefill from the memory.
+// Best-effort: a degraded probe (no executable path) keeps the existing facts
+// untouched.
 async function persistLocalFacts(run) {
   const project = run._priv.project
-  const facts = await localEnvFacts(project.path).catch(() => null)
+  const facts = await localEnvFacts(run._priv.ctx).catch(() => null)
   const p = facts?.python
   if (!p?.version || !p?.path) return
   const patch = {
