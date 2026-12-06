@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "HarnessAMS",
-    "description": "HarnessAMS 顶层插件：三层界面（/harnessams API 之上的全局控制台页、项目=DSH 工作区、按会话的侧栏），附远程机器（@linxin666/dsh-ssh）、项目自检、磁盘占用、数字资产、规范化扫描通道（batch_submit 三模式提交、batch_poll 轮询并在完成时自动取回）与仿真器无关的工具（gen_sweep_report/safe_trash）"
+    "description": "HarnessAMS实现了一套原生Agentic的AMS设计工作流。核心是将各个EDA工具进行CLI化改造，在原有工作流之外并行操作。将检查、批量提交、监控、取回、报告等确定性环节做成工具，各环节之间由智能体自由编排，通过注册常开安全红线的方式对智能体加以约束。提供了GUI操作界面、html报告、工作流自动化和自检等用户友好的功能。工具与技能面随工作流持续扩展；面向仿真器的一半在 SmartAnaSim。"
   }
 }

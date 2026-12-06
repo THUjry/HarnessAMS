@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "HarnessAMS",
-    "description": "HarnessAMS top-level plugin: three-tier UI (global console page over /harnessams APIs, project = DSH workspace, per-session sidebar) plus remote machines over @linxin666/dsh-ssh, the project self-check, disk usage, digital assets, the managed scan channel (batch_submit with its local/ssh/lsf schedulers per cluster_env, batch_poll monitoring with terminal auto-fetch) and the simulator-agnostic tools (gen_sweep_report/safe_trash)"
+    "description": "HarnessAMS implements a native agentic AMS design workflow. Its core is to CLI-ify the individual EDA tools so they can be operated in parallel outside the existing workflow. Deterministic steps — checking, batch submission, monitoring, retrieval, reporting — become tools that the agent orchestrates freely, while registered always-on safety red lines constrain the agent. It also provides user-friendly surfaces: a GUI, HTML reports, workflow automation and a self-check. The tool and skill surface keeps growing with the workflow; the simulator-facing half lives in SmartAnaSim."
   }
 }

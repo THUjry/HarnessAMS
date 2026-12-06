@@ -4,7 +4,9 @@
 
 [Chinese](README-zh.md) | **English**
 
-> HarnessAMS top-level entry repo: plugin index + install guide + compatibility matrix; also hosts the aggregate bundle `dsh-harnessams-suite`. Mission: an open-source project doing AMS (analog/mixed-signal) design with an LLM harness, built on the DSH (`@deepseek-ai/dsh`) plugin system — "everything is a plugin". **Current status**: stage 1 (core entry + pre-layout simulation) development complete and feature-frozen; plugins are implemented and smoke-tested but **not yet published** — the npm install commands below become usable after the v0.1.0 release; use the dev-mount until then. This repo's docs describe the current implementation only; development history lives in the root HarnessAMSproject repo's stage chronicle.
+> HarnessAMS implements a native agentic AMS design workflow. Its core is to CLI-ify the individual EDA tools so they can be operated in parallel outside the existing workflow. Deterministic steps — checking, batch submission, monitoring, retrieval, reporting — become tools that the agent orchestrates freely, while registered always-on safety red lines constrain the agent. It also provides user-friendly surfaces: a GUI, HTML reports, workflow automation and a self-check. The tool and skill surface keeps growing with the workflow; the simulator-facing half lives in SmartAnaSim.
+>
+> HarnessAMS top-level entry repo: plugin index + install guide + compatibility matrix; also hosts the aggregate bundle `dsh-harnessams-suite`. Built as plugins on the DSH (`@deepseek-ai/dsh`) plugin system — "everything is a plugin". **Current status**: stage 1 (core entry + pre-layout simulation) development complete and feature-frozen; plugins are implemented and smoke-tested but **not yet published** — the npm install commands below become usable after the v0.1.0 release; use the dev-mount until then. This repo's docs describe the current implementation only; development history lives in the root HarnessAMSproject repo's stage chronicle.
 
 ## Plugin index
 
