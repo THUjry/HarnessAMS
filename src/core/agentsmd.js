@@ -84,8 +84,6 @@ function yamlLines({ syncedAt, workspaceRoot, settings, env, run }) {
   row('cluster_env', s.cluster_env)
   row('scheduler', s.scheduler)
   row('simulator', s.simulator)
-  row('compute_local', s.compute_script_local)
-  row('compute_remote', s.compute_script_remote)
   if (s.machine_id) {
     row('machine_id', s.machine_id)
   }

@@ -78,7 +78,6 @@ import { safeTrashTool } from './tools/trash.js'
 import { automationTools } from './tools/automation.js'
 import { readAutomations, runAutomation, updateAutomation, analyzeAutomation, deleteAutomation, ensureDefaultAutomation, commandFileMeta, readRunStatus, readRunMemory } from './core/automation.js'
 import { analyzeSelfcheck } from './core/selfcheck.js'
-import { localPythonPresence } from './core/checks.js'
 import { registerSkills } from './skills.js'
 
 export const name = 'dsh-harnessams'
@@ -723,13 +722,10 @@ async function handle(req, res, ctx, dashOrigin = null) {
     const mapped = sessionProject(ctx.workspaceRegistry, url.searchParams.get('sessionId'))
     // the AGENTS.md self-check facts ride along (D-003): the sidebar restores
     // its status display from the yaml block after a page reload — no global
-    // "latest run" surface, the block is the per-project record. The
-    // local-python presence fold (2026-11-30): the "local compute" row's
-    // fallback verdict — python at the measured path is enough (fs check, no
-    // interpreter run), null while nothing is measured.
+    // "latest run" surface, the block is the per-project record.
     if (mapped.project?.path) {
       const facts = await parseFacts(mapped.project.path)
-      if (facts) mapped.selfcheck_facts = { ...facts, fresh_min: await getFreshMin(), local_python: localPythonPresence(mapped.project.path) }
+      if (facts) mapped.selfcheck_facts = { ...facts, fresh_min: await getFreshMin() }
     }
     json(200, { ok: true, ...mapped })
     return

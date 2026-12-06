@@ -9,7 +9,8 @@
 //                      spectre_pre_check netlist gate internally) -> batch_poll ->
 //                      the standalone parser run directly -> pointwise verify
 //                      (local), or batch_submit/poll (remote LSF/ssh/local)
-//                      -> remote parse+verify -> psf CSV download + cross-check
+//                      -> remote parse+verify -> result download + local
+//                      cross-check
 //                      (an LSF failure is diagnosed and retried once with
 //                      scheduler=ssh, when an ssh target is configured).
 //   simulator=none     no simulation: the bundled golden dataset (src/selfcheck/
@@ -28,10 +29,11 @@
 //
 // The verification is POINTWISE (not a -3dB extraction): every frequency sample
 // of every sweep point is compared against the analytic RC response with a 1%
-// tolerance (selfcheck_verify.py / .mjs — same JSON contract, python and node).
-// The compute language is a per-project setting for local AND remote (the remote
-// js channel needs node on the remote host; its absence is exactly the kind of
-// fault this check exists to surface).
+// tolerance. Remotely the one runtime is python: the chain runs
+// scripts/selfcheck/selfcheck_verify.py next to the data and never assumes
+// node. Locally the same script runs python-first, under the interpreter the
+// SmartAnaSim plugin resolves; with no python on this host the identical
+// comparison runs in-process (verifyRun below) and the step carries a warn.
 //
 // Everything here is plain server code — no LLM anywhere in the flow. The only
 // model involvement is FAILURE handling: failed steps are handed to a newly
@@ -54,7 +56,7 @@ import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { hostPython, NO_HOST_PYTHON } from '../channel/py.js'
 import { callTool, shq, buildChannel, lookupMachine } from '../channel/remote.js'
-import { DEFAULT_REMOTE_NODE, DEFAULT_REMOTE_PYTHON, readJob, simScriptsDir } from './batch.js'
+import { DEFAULT_REMOTE_PYTHON, readJob, simScriptsDir } from './batch.js'
 import { remoteJoin, resolveRemoteDir } from '../lib/remotepath.js'
 import { execFileAsync, atomicWrite } from '../lib/io.js'
 import { PKG_ROOT } from '../lib/paths.js'
@@ -68,11 +70,10 @@ import { sanitizeFailed, createDiagnosisSession, injectDiagnosisPrompt } from '.
 
 export const SELFCHECK_ASSETS = path.join(PKG_ROOT, 'selfcheck')
 export const GOLDEN_DIR = path.join(SELFCHECK_ASSETS, 'golden')
-const VERIFY_PY = path.join(PKG_ROOT, 'scripts', 'selfcheck', 'selfcheck_verify.py')
-export const VERIFY_ASSETS = [
-  VERIFY_PY,
-  path.join(PKG_ROOT, 'scripts', 'selfcheck', 'selfcheck_verify.mjs'),
-]
+// The verify script the remote chain uploads next to the run directory (and
+// the local chain runs python-first). Its in-process twin is verifyRun below.
+export const VERIFY_PY = path.join(PKG_ROOT, 'scripts', 'selfcheck', 'selfcheck_verify.py')
+export const VERIFY_ASSETS = [VERIFY_PY]
 
 // The standalone parser under the project's sim_scripts_dir (the SmartAnaSim
 // scripts tree). Data processing is script-face since 2026-11-23 — the parse
@@ -251,7 +252,7 @@ export function buildSelfcheckPrompt({ scope, runDir, machine, remotePath, proje
   lines.push('')
   lines.push('A project self-check reported problems. Diagnose the root cause. Context:')
   lines.push(`- Self-check settings: mode=${scope?.mode} env=${scope?.cluster_env ?? 'n/a'} simulator=${scope?.simulator} `
-    + `scheduler=${scope?.scheduler ?? 'n/a'} compute=local:${scope?.compute_local}/remote:${scope?.compute_remote}`)
+    + `scheduler=${scope?.scheduler ?? 'n/a'}`)
   if (machine) {
     // a run record names the machine by alias only; the endpoint renders when
     // the caller holds the registry projection (the live run's own machine)
@@ -289,7 +290,7 @@ export function buildSelfcheckPrompt({ scope, runDir, machine, remotePath, proje
   } else {
     lines.push('- You may run read-only local commands to verify (the workspace is this machine\'s HarnessAMS workspace).')
   }
-  lines.push('- The likely fault families: missing simulator/python/node executable, dsh-ssh connectivity or permissions (upload/write), LSF submission/queue, netlist/parse errors, compute-script numeric drift. Identify which one this is.')
+  lines.push('- The likely fault families: missing simulator or python executable, dsh-ssh connectivity or permissions (upload/write), LSF submission/queue, netlist/parse errors, verify-script numeric drift. Identify which one this is.')
   lines.push('- Give: (1) the most likely root cause, (2) the evidence for it, (3) the next concrete read-only command(s) to confirm, and, when obvious, (4) what a fix would look like — without applying it.')
   lines.push('- Keep the answer compact and structured.')
   lines.push('')
@@ -381,7 +382,7 @@ export function buildSelfcheckAnalyzePrompt({ run, phase, remoteRoot, projectTit
   }
   lines.push('Context:')
   lines.push(`- Self-check settings: mode=${run.scope?.mode} env=${run.scope?.cluster_env ?? 'n/a'} simulator=${run.scope?.simulator} `
-    + `scheduler=${run.scope?.scheduler ?? 'n/a'} compute=local:${run.scope?.compute_local}/remote:${run.scope?.compute_remote}`)
+    + `scheduler=${run.scope?.scheduler ?? 'n/a'}`)
   if (run.scope?.machine) {
     lines.push(`- Machine: ${run.scope.machine.name}`)
     if (remoteRoot) lines.push(`- Remote root: ${remoteRoot}`)
@@ -549,8 +550,6 @@ export async function startSelfcheck(ctx, { sessionId, project, lang }) {
       cluster_env: settings.cluster_env,
       simulator: settings.simulator,
       scheduler: settings.simulator === 'spectre' ? settings.scheduler : null,
-      compute_local: settings.compute_script_local,
-      compute_remote: settings.compute_script_remote,
       machine: machine ? { id: machine.id, name: machine.name } : null,
     },
     steps: [],
@@ -633,6 +632,131 @@ function parseMarkerJson(stdout) {
   try { return JSON.parse(line.slice('[selfcheck] '.length)) } catch { return null }
 }
 
+// The in-process twin of selfcheck_verify.py: the same pointwise comparison
+// and the same result shape (snake_case keys, so a remote result and a local
+// one compare field for field). It is what a host without python computes with.
+const SI_SUFFIX = [
+  ['t', 1e12], ['g', 1e9], ['meg', 1e6], ['k', 1e3],
+  ['m', 1e-3], ['u', 1e-6], ['n', 1e-9], ['p', 1e-12], ['f', 1e-15],
+]
+
+export function siValue(text) {
+  const s = String(text).trim()
+  const n = Number(s)
+  if (s !== '' && Number.isFinite(n)) return n
+  // 'M' is mega and 'm' is milli (the script's rule, aligned with the
+  // common_units frequency table): lowercasing first read 10M as 0.01.
+  if (s.endsWith('M')) {
+    const v = Number(s.slice(0, -1))
+    if (Number.isFinite(v)) return v * 1e6
+  }
+  const low = s.toLowerCase()
+  for (const [suffix, factor] of SI_SUFFIX) {
+    if (low.endsWith(suffix)) {
+      const v = Number(low.slice(0, -suffix.length))
+      if (Number.isFinite(v)) return v * factor
+    }
+  }
+  throw new Error(`not an SI number: ${JSON.stringify(text)}`)
+}
+
+function theoryMag(topo, freq, r, c) {
+  const fc = 1 / (2 * Math.PI * r * c)
+  const x = freq / fc
+  if (topo === 'lpf') return 1 / Math.sqrt(1 + x * x)
+  return x / Math.sqrt(1 + x * x)
+}
+
+function loadCurve(csvPath) {
+  const text = fs.readFileSync(csvPath, 'utf8')
+  const lines = text.split(/\r?\n/)
+  const header = (lines[0] ?? '').trim()
+  if (header !== 'point,signal,index,sweep_value,re,im') {
+    throw new Error(`unexpected CSV header in ${csvPath}: ${JSON.stringify(header)}`)
+  }
+  const curves = {}
+  for (const line of lines.slice(1)) {
+    if (!line.trim()) continue
+    const parts = line.split(',')
+    if (parts.length < 6) continue
+    const [, signal, idx, , reText, imText] = parts
+    const series = (curves[signal] ??= {})
+    series[Number(idx)] = [Number(reText), imText.trim() === '' ? null : Number(imText)]
+  }
+  return curves
+}
+
+function pointNames(runDir) {
+  return fs.readdirSync(runDir, { withFileTypes: true })
+    .filter((e) => e.isDirectory() && /^\d{2,}$/.test(e.name))
+    .map((e) => e.name)
+    .sort()
+}
+
+export function verifyRun(runDir, topo, tolerance = 0.01) {
+  const abs = path.resolve(String(runDir))
+  if (!fs.existsSync(abs) || !fs.statSync(abs).isDirectory()) {
+    throw new Error(`run dir does not exist: ${abs}`)
+  }
+  const points = []
+  let maxRel = 0
+  let failed = 0
+  for (const name of pointNames(abs)) {
+    const meta = JSON.parse(fs.readFileSync(path.join(abs, name, 'point_meta.json'), 'utf8'))
+    const params = meta.params ?? {}
+    const r = siValue(params.r_val)
+    const c = siValue(params.c_val)
+    const curves = loadCurve(path.join(abs, 'psf', `${name}_psf.csv`))
+    const freqSeries = curves.ac_freq
+    const voutSeries = curves.ac_vout
+    if (!freqSeries || !voutSeries) throw new Error(`missing ac_freq/ac_vout curves for point ${name}`)
+    let pointMax = 0
+    let worstFreq = null
+    let n = 0
+    for (const idx of Object.keys(freqSeries).map(Number).sort((a, b) => a - b)) {
+      if (!(idx in voutSeries)) continue
+      const freq = freqSeries[idx][0]
+      const [reV, imV] = voutSeries[idx]
+      const mag = Math.hypot(reV, imV ?? 0)
+      const theory = theoryMag(topo, freq, r, c)
+      // a NaN/Inf sample (a malformed CSV cell) must fail the point, never
+      // pass it silently the way a false `rel > pointMax` would
+      if (!Number.isFinite(mag) || !Number.isFinite(theory)) {
+        pointMax = Infinity
+        worstFreq = freq
+        n += 1
+        continue
+      }
+      // theory == 0 happens at f = 0 for the HPF: compare magnitudes in
+      // absolute terms instead of dividing (the script's rule)
+      const rel = theory > 0 ? Math.abs(mag - theory) / theory : (Math.abs(mag) <= tolerance ? 0 : Infinity)
+      n += 1
+      if (rel > pointMax) { pointMax = rel; worstFreq = freq }
+    }
+    const ok = pointMax <= tolerance
+    if (!ok) failed += 1
+    maxRel = Math.max(maxRel, pointMax)
+    points.push({
+      point: name,
+      r: String(params.r_val),
+      c: String(params.c_val),
+      n_freq: n,
+      fc_hz: 1 / (2 * Math.PI * r * c),
+      max_rel_err: pointMax,
+      worst_freq_hz: worstFreq,
+      pass: ok,
+    })
+  }
+  return {
+    ok: failed === 0 && points.length > 0,
+    topo,
+    tolerance,
+    points,
+    max_rel_err: maxRel,
+    failed_points: failed,
+  }
+}
+
 // The interpreter for the local chain's direct script calls (parser, verify).
 // In-cluster the remote_python pin is a path on THIS host and applies — on a
 // cluster whose bare python is 2.x the parsers must agree with the worker the
@@ -643,12 +767,14 @@ async function localChainPython(run) {
   return hostPython(ctx, settings.cluster_env === 'in-cluster' ? settings.remote_python : null)
 }
 
-async function runVerifyLocal(lang, topo, dir, python) {
-  if (lang === 'js') {
-    const mod = await import('../scripts/selfcheck/selfcheck_verify.mjs')
-    return mod.verifyRun(dir, topo, TOLERANCE)
-  }
-  if (!python) throw new Error(NO_HOST_PYTHON)
+// One local verification: python first — the resolved interpreter runs the
+// same script the remote chain runs — and the in-process computation only when
+// this host has no python (the step then carries a warn). A python that is
+// there is trusted: a failing script is a real failure, never a reason to
+// switch runtimes.
+async function verifyLocal(run, topo, dir) {
+  const python = await localChainPython(run)
+  if (!python) return { json: verifyRun(dir, topo, TOLERANCE), runtime: 'js', python: null, warn: `${NO_HOST_PYTHON}; this step computed in-process` }
   const { stdout } = await execFileAsync(python,
     [VERIFY_PY, '--run-dir', dir, '--topo', topo, '--tolerance', String(TOLERANCE)], {
       timeout: 120_000, windowsHide: true, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024,
@@ -656,7 +782,7 @@ async function runVerifyLocal(lang, topo, dir, python) {
     })
   const json = parseMarkerJson(stdout)
   if (!json) throw new Error('verify script produced no [selfcheck] marker line')
-  return json
+  return { json, runtime: 'python', python, warn: null }
 }
 
 function verifySummary(topo, json, { prefix = true } = {}) {
@@ -681,12 +807,13 @@ function consistency(localJson, remoteJson) {
   return { ok: maxDiff <= TOLERANCE, maxDiff }
 }
 
-function remoteComputeCommand({ remoteDir, parserPath, python, node, lang, topo }) {
+// The remote chain's one command per topology: the parser, then the verify
+// script, both under the cluster-side interpreter — python is the only runtime
+// the remote side is ever assumed to have.
+function remoteComputeCommand({ remoteDir, parserPath, python, topo }) {
   const parser = parserPath ? shq(parserPath) : './spectre_psf_parse.py'
-  const verify = lang === 'js'
-    ? `${shq(node)} ./selfcheck_verify.mjs --run-dir . --topo ${topo}`
-    : `${shq(python)} ./selfcheck_verify.py --run-dir . --topo ${topo}`
-  return `cd ${shq(remoteDir)} && ${shq(python)} ${parser} --work-dir . --format csv && ${verify}`
+  return `cd ${shq(remoteDir)} && ${shq(python)} ${parser} --work-dir . --format csv`
+    + ` && ${shq(python)} ./selfcheck_verify.py --run-dir . --topo ${topo}`
 }
 
 function extractStateJson(text) {
@@ -774,7 +901,7 @@ async function orchestrate(run) {
         ? `remote node ${run._priv.machine.name} (this run), remote dir ${run._priv.remoteBase}`
         : `local bsub on this host (in-cluster), remote dir ${run._priv.remoteBase}`)
       : `worker on this host (${settings.cluster_env}, scheduler=${settings.scheduler})`
-    c2.detail = `env=${settings.cluster_env}, simulator=${sim}, compute local=${settings.compute_script_local}, remote=${settings.compute_script_remote}`
+    c2.detail = `env=${settings.cluster_env}, simulator=${sim}`
       + (run.scope.scheduler ? `, scheduler=${run.scope.scheduler}` : '')
       // the toolchain this run really submits with (D-006): the pins, or the
       // bare default the batch tools fall back to
@@ -902,16 +1029,16 @@ function skipRestForUnprepared(run, mode, sim, reason) {
       skipStep(run, { item: 'batch_submit local HPF (9 pts)', settingColumn: 'scheduler' }, reason)
     }
     skipStep(run, { item: sim === 'spectre' ? 'spectre_psf_parse.py (LPF+HPF)' : 'spectre_psf_parse.py (golden)', settingColumn: 'simulator' }, reason)
-    skipStep(run, { item: `pointwise verify (${run._priv.settings.compute_script_local}, LPF+HPF)`, settingColumn: 'compute_local' }, reason)
+    skipStep(run, { item: 'pointwise verify (LPF+HPF)', settingColumn: 'simulator' }, reason)
   } else if (sim === 'spectre') {
     skipStep(run, { section, item: 'batch_submit (LPF+HPF)', settingColumn: 'scheduler' }, reason)
     skipStep(run, { section, item: 'batch_poll → completed', settingColumn: 'scheduler' }, reason)
-    skipStep(run, { section, item: `remote parse + verify (${run._priv.settings.compute_script_remote})`, settingColumn: 'compute_remote' }, reason)
-    skipStep(run, { section, item: 'result download + local cross-check', settingColumn: 'compute_remote' }, reason)
+    skipStep(run, { section, item: 'remote parse + verify (python)', settingColumn: 'machine' }, reason)
+    skipStep(run, { section, item: 'result download + local cross-check', settingColumn: 'machine' }, reason)
   } else {
     skipStep(run, { section, item: `golden upload (${run._priv.alias ? 'ssh_upload' : 'local copy'})`, settingColumn: 'machine' }, reason)
-    skipStep(run, { section, item: `remote parse + verify (${run._priv.settings.compute_script_remote})`, settingColumn: 'compute_remote' }, reason)
-    skipStep(run, { section, item: 'artifact download + local cross-check', settingColumn: 'compute_remote' }, reason)
+    skipStep(run, { section, item: 'remote parse + verify (python)', settingColumn: 'machine' }, reason)
+    skipStep(run, { section, item: 'artifact download + local cross-check', settingColumn: 'machine' }, reason)
   }
 }
 
@@ -1039,34 +1166,37 @@ async function runParseStep(run, prerequisiteOk, label) {
 }
 
 async function runVerifyStep(run, prerequisiteOk) {
-  const lang = run._priv.settings.compute_script_local
-  const spec = { item: `pointwise verify (${lang}, LPF+HPF)`, settingColumn: 'compute_local' }
+  const spec = { item: 'pointwise verify (LPF+HPF)', settingColumn: 'simulator' }
   if (!prerequisiteOk) {
     skipStep(run, spec, 'parse failed')
     return
   }
   await timedStep(run, spec, async () => {
     checkBudget(run)
-    const python = await localChainPython(run)
     const parts = []
+    const runtimes = []
     let ok = true
+    let warn = null
     for (const topo of TOPOS) {
       // collect-all, like the parse step: one topo's failure must not deny the
       // other its verification row
-      let sum
       try {
-        const json = await runVerifyLocal(lang, topo, path.join(run.runDir, topo), python)
-        sum = verifySummary(topo, json)
+        const { json, runtime, python, warn: note } = await verifyLocal(run, topo, path.join(run.runDir, topo))
+        if (note) warn = note
+        runtimes.push(`${topo}: ${runtime}${python ? ` (${python})` : ''}`)
+        const sum = verifySummary(topo, json)
+        if (!sum.ok) ok = false
+        parts.push(sum.text)
       } catch (e) {
-        sum = { ok: false, text: `${topo}: verify failed (${String(e?.message ?? e)})` }
+        ok = false
+        parts.push(`${topo}: verify failed (${String(e?.message ?? e)})`)
       }
-      if (!sum.ok) ok = false
-      parts.push(sum.text)
     }
     return {
       ok,
       result: `${parts.join(' · ')} (tol ${(TOLERANCE * 100).toFixed(0)}%)`,
-      detail: parts.join('\n'),
+      detail: runtimes.join('\n'),
+      ...(warn ? { warn } : {}),
     }
   })
 }
@@ -1294,8 +1424,8 @@ async function remoteSpectreChain(run) {
   }
 
   if (!good.ok) {
-    skipStep(run, { section: 'remote', item: `remote parse + verify (${settings.compute_script_remote})`, settingColumn: 'compute_remote' }, 'batch failed')
-    skipStep(run, { section: 'remote', item: 'result download + local cross-check', settingColumn: 'compute_remote' }, 'batch failed')
+    skipStep(run, { section: 'remote', item: 'remote parse + verify (python)', settingColumn: 'machine' }, 'batch failed')
+    skipStep(run, { section: 'remote', item: 'result download + local cross-check', settingColumn: 'machine' }, 'batch failed')
     return
   }
   run._priv.usedScheduler = good.scheduler
@@ -1306,15 +1436,16 @@ async function remoteSpectreChain(run) {
 async function remoteVerifyAndFetch(run, { parserFromScriptsDir }) {
   const { settings } = run._priv
   const ch = runChannel(run)
-  const lang = settings.compute_script_remote
   // the pinned interpreter, else the bare default (the spectre chain takes it
   // from the job file below, which already resolved the same pin)
   const remotePython = settings.remote_python || DEFAULT_REMOTE_PYTHON
-  const remoteNode = DEFAULT_REMOTE_NODE
+  // the remote parse and the download both run against the configured machine:
+  // their verdicts land on that settings row
+  const column = 'machine'
 
-  // R3 / RN2 — remote parse + verify (one command chain per topology)
+  // R3 / RN2 — remote parse + verify (one python command chain per topology)
   const verifyStep = await timedStep(run, {
-    section: 'remote', item: `remote parse + verify (${lang})`, settingColumn: 'compute_remote',
+    section: 'remote', item: 'remote parse + verify (python)', settingColumn: column,
   }, async () => {
     checkBudget(run)
     const results = {}
@@ -1327,8 +1458,7 @@ async function remoteVerifyAndFetch(run, { parserFromScriptsDir }) {
       const job = parserFromScriptsDir ? readJob(path.join(run.runDir, 'remote', topo)) : null
       const parserPath = job ? remoteJoin(job.scripts_dir, 'spectre', 'spectre_psf_parse.py') : null
       const cmd = remoteComputeCommand({
-        remoteDir: dir, parserPath, python: job?.remote_python ?? remotePython,
-        node: remoteNode, lang, topo,
+        remoteDir: dir, parserPath, python: job?.remote_python ?? remotePython, topo,
       })
       const r = await ch.exec(cmd, { timeoutMs: 180_000 })
       const json = parseMarkerJson(r.stdout)
@@ -1342,23 +1472,23 @@ async function remoteVerifyAndFetch(run, { parserFromScriptsDir }) {
   })
 
   if (verifyStep.ok !== true) {
-    skipStep(run, { section: 'remote', item: parserFromScriptsDir ? 'psf CSV download + local cross-check' : 'artifact download + local cross-check', settingColumn: 'compute_remote' }, 'remote verify failed')
+    skipStep(run, { section: 'remote', item: parserFromScriptsDir ? 'result download + local cross-check' : 'artifact download + local cross-check', settingColumn: column }, 'remote verify failed')
     return
   }
 
   // R4 / RN3 — download the compact results the remote parse produced (point
-  // metas for the params + the psf CSVs the verifier compares), then local
-  // cross-check in the selected LOCAL language (plain per-file ssh_download:
-  // the light result files never need an archive)
+  // metas for the params + the psf CSVs the verifier compares), then the local
+  // cross-check (python-first, in-process without a python: plain per-file
+  // ssh_download — the light result files never need an archive)
   await timedStep(run, {
     section: 'remote', item: parserFromScriptsDir ? 'result download + local cross-check' : 'artifact download + local cross-check',
-    settingColumn: 'compute_remote',
+    settingColumn: column,
   }, async () => {
     checkBudget(run)
-    const localLang = settings.compute_script_local
-    const localPython = await localChainPython(run)
     const parts = []
     let ok = true
+    let runtime = null
+    let warn = null
     for (const topo of TOPOS) {
       const staging = path.join(run.runDir, 'remote', topo)
       const dir = parserFromScriptsDir
@@ -1379,24 +1509,37 @@ async function remoteVerifyAndFetch(run, { parserFromScriptsDir }) {
         parts.push(`${topo}: downloaded ${got}/18 result files (metas + psf CSVs)`)
         continue
       }
-      const localJson = await runVerifyLocal(localLang, topo, staging, localPython)
+      // collect-all, like the local verify step: one topo's failure must not
+      // deny the other its cross-check row
+      let localJson
+      try {
+        ;({ json: localJson, runtime, warn } = await verifyLocal(run, topo, staging))
+      } catch (e) {
+        ok = false
+        parts.push(`${topo}: local verify failed (${String(e?.message ?? e)})`)
+        continue
+      }
       const remoteJson = run._priv.remoteVerify?.[topo] ?? null
       const cons = consistency(localJson, remoteJson)
       if (!localJson.ok || !cons.ok) ok = false
       parts.push(`${topo}: local ${verifySummary(topo, localJson).text}`
         + (cons.maxDiff != null ? `; remote-vs-local diff ${(cons.maxDiff * 100).toPrecision(3)}%` : ''))
     }
-    return { ok, result: `${parts.join(' · ')} (local ${localLang})`, detail: parts.join('\n').slice(0, 1200) }
+    return {
+      ok,
+      result: `${parts.join(' · ')} (local ${runtime ?? 'none'})`,
+      detail: parts.join('\n').slice(0, 1200),
+      ...(warn ? { warn } : {}),
+    }
   })
 }
 
 async function remoteGoldenChain(run) {
-  const { settings } = run._priv
   const ch = runChannel(run)
   const via = run._priv.alias ? 'ssh_upload' : 'local copy'
 
-  // RN1 — upload the golden run trees + the verify flavors + the standalone
-  // psf parser (spectre_psf_parse.py is stdlib-only, so it runs from the batch
+  // RN1 — upload the golden run trees + the verify script + the standalone psf
+  // parser (spectre_psf_parse.py is stdlib-only, so it runs from the batch
   // dir without the whole scripts tree); in-cluster this "upload" is a local
   // copy on the shared filesystem (D-001)
   const uploadStep = await timedStep(run, {
@@ -1443,8 +1586,8 @@ async function remoteGoldenChain(run) {
   })
 
   if (uploadStep.ok !== true) {
-    skipStep(run, { section: 'remote', item: `remote parse + verify (${settings.compute_script_remote})`, settingColumn: 'compute_remote' }, 'upload failed')
-    skipStep(run, { section: 'remote', item: 'artifact download + local cross-check', settingColumn: 'compute_remote' }, 'upload failed')
+    skipStep(run, { section: 'remote', item: 'remote parse + verify (python)', settingColumn: 'machine' }, 'upload failed')
+    skipStep(run, { section: 'remote', item: 'artifact download + local cross-check', settingColumn: 'machine' }, 'upload failed')
     return
   }
   await remoteVerifyAndFetch(run, { parserFromScriptsDir: false })

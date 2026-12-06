@@ -125,13 +125,12 @@ export function submitScriptsRoot(simScriptsDirArg, projectRoot) {
   return simScriptsDir(projectRoot)
 }
 
-// Bare interpreter defaults — what a worker runs under while the project has
+// Bare interpreter default — what a worker runs under while the project has
 // no toolchain pin (D-006: settings.remote_python / remote_spectre_cmd hold
-// absolute paths; the pins sit between a per-call argument and these
-// constants). The retired harnessams.json remote_python / remote_node /
+// absolute paths; the pins sit between a per-call argument and this
+// constant). The retired harnessams.json remote_python / remote_node /
 // remote_scripts_dir keys are gone.
 export const DEFAULT_REMOTE_PYTHON = 'python3'
-export const DEFAULT_REMOTE_NODE = 'node'
 
 export function collectRunFiles(runDir, files) {
   if (Array.isArray(files) && files.length) {

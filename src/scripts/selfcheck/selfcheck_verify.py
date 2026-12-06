@@ -13,16 +13,18 @@ analytic RC transfer function:
                              SI-suffixed strings like "1k" / "1n")
 
 A point passes when every frequency sample satisfies |mag - theory| / theory <=
-tolerance (default 1%). Output contract (mirrored byte-for-byte in semantics by
-selfcheck_verify.mjs): the LAST stdout line is
+tolerance (default 1%). Output contract (mirrored in semantics by the
+in-process JS twin, verifyRun in src/core/selfcheck.js): the LAST stdout line is
 
     [selfcheck] {json}
 
 with {ok, topo, tolerance, points[], max_rel_err, failed_points}. Exit code is 0
 whenever the computation COMPLETED (the ok flag inside the JSON carries the
-verdict); 2 means usage/IO trouble (missing dirs/files, bad topo). Runs both
-locally (spawned by the self-check orchestrator) and remotely (uploaded next to
-the run directory and executed with the remote python).
+verdict); 2 means usage/IO trouble (missing dirs/files, bad topo). Runs where
+the data sits: remotely it is uploaded next to the run directory and executed
+with the cluster python (the only runtime the remote side is assumed to have);
+locally the orchestrator runs it python-first and falls back to the in-process
+twin only when this host has no python.
 """
 import argparse
 import json

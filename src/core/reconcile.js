@@ -31,8 +31,6 @@ const ROW_MAP = [
   ['cluster_env', 'cluster_env'],
   ['scheduler', 'scheduler'],
   ['simulator', 'simulator'],
-  ['compute_local', 'compute_script_local'],
-  ['compute_remote', 'compute_script_remote'],
   ['machine_id', 'machine_id'],
   ['remote_python', 'remote_python'],
   ['remote_spectre_cmd', 'remote_spectre_cmd'],

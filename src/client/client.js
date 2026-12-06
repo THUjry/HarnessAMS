@@ -265,8 +265,6 @@ window.__ModuleLoader__.load({
         'envc.ok': '确认切换',
         'pset.colSched': '调度器',
         'pset.colSim': '仿真器',
-        'pset.colCompLocal': '本地计算',
-        'pset.colCompRemote': '远端计算',
         'pset.colFigs': '报告出图',
         'pset.figsWarn': '开启后每次生成报告都会把每张图导出为 PNG 存入 Figs/；持续保存图片会造成较大磁盘占用',
         'pset.maxPoints': '单次扫描最大点数',
@@ -277,8 +275,6 @@ window.__ModuleLoader__.load({
         'pset.sched.localHost': '本机直接运行',
         'pset.sim.spectre': 'spectre',
         'pset.sim.none': 'none（免仿真）',
-        'pset.comp.python': 'python',
-        'pset.comp.js': 'js（node）',
         'pset.noMachine': '（选择机器）',
         'pset.machineUnselected': '未选择',
         'pset.rootUnset': '未设置',
@@ -310,8 +306,6 @@ window.__ModuleLoader__.load({
         'selfchk.copyHint': '复制描述自检当前状态的提示词（运行中＝进度、失败＝诊断、已结束＝摘要）',
         'selfchk.promptCopied': '已复制到剪贴板',
         'selfchk.copyFailed': '复制失败，请重试',
-        'selfchk.pyOk': 'python {v}',
-        'selfchk.pyMissing': '未在测量路径找到 python',
         'selfchk.diagInjected': '诊断提示词已注入发起会话 {id} — 该会话将开始分析。',
         'guide.s6t': '仿真进度卡片',
         'guide.s6': '会话里的 batch_poll 调用渲染为专属进度卡片：调用瞬间即显示 0/N 首帧，运行中自动刷新（远程批直读远端进度，本机扫批读本地进度文件；wait_sec 阻塞等待期间全程刷新），并汇总已完成几批、多少个仿真、待完成多少；其余工具调用回退为原始 JSON 显示。不需要时可在控制台页「显示设置」关闭（默认开启）。',
@@ -565,8 +559,6 @@ window.__ModuleLoader__.load({
         'envc.ok': 'Switch',
         'pset.colSched': 'Scheduler',
         'pset.colSim': 'Simulator',
-        'pset.colCompLocal': 'Local compute',
-        'pset.colCompRemote': 'Remote compute',
         'pset.colFigs': 'Report figures',
         'pset.figsWarn': 'When on, every generated report exports one PNG per chart into Figs/; continuously saving images causes significant disk usage',
         'pset.maxPoints': 'Max points per scan',
@@ -577,8 +569,6 @@ window.__ModuleLoader__.load({
         'pset.sched.localHost': 'This host (direct run)',
         'pset.sim.spectre': 'spectre',
         'pset.sim.none': 'none (no simulation)',
-        'pset.comp.python': 'python',
-        'pset.comp.js': 'js (node)',
         'pset.noMachine': '(pick a machine)',
         'pset.machineUnselected': 'not selected',
         'pset.rootUnset': 'not set',
@@ -610,8 +600,6 @@ window.__ModuleLoader__.load({
         'selfchk.copyHint': 'Copy a prompt describing the self-check\'s current state (running=progress, failed=diagnosis, finished=summary)',
         'selfchk.promptCopied': 'Copied to clipboard',
         'selfchk.copyFailed': 'Copy failed, please retry',
-        'selfchk.pyOk': 'python {v}',
-        'selfchk.pyMissing': 'python not found at the measured path',
         'selfchk.diagInjected': 'Diagnosis prompt delivered into the starting session {id} — the analysis begins there.',
         'guide.s6t': 'Simulation progress cards',
         'guide.s6': 'batch_poll calls in a conversation render as dedicated progress cards: a 0/N first frame '
@@ -1985,9 +1973,8 @@ window.__ModuleLoader__.load({
     // form — cluster_env × scheduler, the six cells of the server table
     // (core/settings.js SCHEDULE_FORMS; this browser half cannot import it and
     // mirrors the two predicates below): the local chain (in-cluster +
-    // scheduler=local) hides the remote-compute row and the remote-root line;
-    // a form that targets no machine (the local chain, in-cluster lsf) hides
-    // the machine row.
+    // scheduler=local) hides the remote-root line; a form that targets no
+    // machine (the local chain, in-cluster lsf) hides the machine row.
     // remote-chain predicate: every form except in-cluster scheduler=local
     const remoteChain = (s) => !(s.cluster_env === 'in-cluster' && s.scheduler === 'local')
     // machine-targeting predicate: every out-of-cluster form, plus in-cluster ssh
@@ -2006,11 +1993,6 @@ window.__ModuleLoader__.load({
           ['local', s.cluster_env === 'in-cluster' ? 'pset.sched.localHost' : 'pset.sched.local']] },
       { id: 'simulator', labelKey: 'pset.colSim', column: 'simulator',
         options: [['spectre', 'pset.sim.spectre'], ['none', 'pset.sim.none']] },
-      { id: 'compute_script_local', labelKey: 'pset.colCompLocal', column: 'compute_local',
-        options: [['python', 'pset.comp.python'], ['js', 'pset.comp.js']] },
-      { id: 'compute_script_remote', labelKey: 'pset.colCompRemote', column: 'compute_remote',
-        visible: (s) => remoteChain(s),
-        options: [['python', 'pset.comp.python'], ['js', 'pset.comp.js']] },
       // NOT rows here, by ruling: the cluster toolchain pins remote_python /
       // remote_spectre_cmd (the agent writes them through harnessams_selfcheck
       // and they are kept in the AGENTS.md yaml — never typed in the table),
@@ -2087,29 +2069,13 @@ window.__ModuleLoader__.load({
       }
       const which = column === 'scheduler' && facts.last_selfcheck_remote === 'skipped'
         ? 'last_selfcheck_local'
-        : column === 'machine' || column === 'scheduler' || column === 'compute_remote'
-          ? 'last_selfcheck_remote'
-          : column === 'simulator' || column === 'compute_local' ? 'last_selfcheck_local' : 'last_selfcheck_overall'
+        : column === 'machine' || column === 'scheduler' ? 'last_selfcheck_remote'
+          : column === 'simulator' ? 'last_selfcheck_local' : 'last_selfcheck_overall'
       const verdict = verdictOf(facts[which])
       if (verdict == null) return null
       const text = which === 'last_selfcheck_remote' && facts[which] === 'ok-via-fallback'
         ? tr('selfchk.summaryFallback') : tr(verdict === 'ok' ? 'selfchk.summaryOk' : verdict === 'skip' ? 'selfchk.skipped' : 'selfchk.summaryFail')
       return { state: verdict, text, title }
-    }
-
-    // The "local compute" row's presence fallback (2026-11-30 user ruling):
-    // while no run step has covered the column (a remote run only reaches its
-    // local leg — download + cross-check — at the END of the chain), python
-    // sitting at the measured path is a pass. The server folds the fs check
-    // into /api/project's facts (local_python), so it follows the overview's
-    // revalidate cadence. Python language only — js keeps the restore chain
-    // (its interpreter is the host node this UI runs in).
-    function localPythonCell(c, draft, facts) {
-      if (c.column !== 'compute_local' || draft?.compute_script_local !== 'python') return null
-      const py = facts?.local_python
-      if (!py || (py.exists !== true && py.exists !== false)) return null
-      if (py.exists) return { state: 'ok', text: tr('selfchk.pyOk', { v: py.version || '' }).trim(), title: py.path || '' }
-      return { state: 'bad', text: tr('selfchk.pyMissing'), title: py.path || '' }
     }
 
     // The table edits STAGE into a draft (nothing hits the wire per cell); a
@@ -2151,7 +2117,6 @@ window.__ModuleLoader__.load({
         const rowDirty = !!settings
           && JSON.stringify(draft[c.id] ?? null) !== JSON.stringify(settings[c.id] ?? null)
         const agg = selfcheckColumnResult(run, c.column)
-          ?? localPythonCell(c, draft, facts)
           ?? restoredCellResult(facts, c.column, nowMs)
         if (rowDirty) {
           return h('td', { key: c.id, className: 'hams-bad', title: tr('pset.stagedHint') }, '● ' + tr('pset.unsaved'))

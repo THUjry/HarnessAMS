@@ -14,12 +14,13 @@
 //     are intercepted to lay down the worker's output + job file, which the
 //     REAL batch_poll local branch then reads (the out-of-cluster login-node
 //     run carries machine/root and rides the real tool against the ssh mock);
-//   - fakes the SmartAnaSim boundary at assemble only (real bundled gen
-//     script); parsing is script-face — the parse step runs
-//     the fixture parser written into the dummy scripts root, which emits the
-//     analytic psf CSVs the real parser would produce;
-//   - leaves the verify step REAL (python via runPython / js via import), so
-//     the compute channels are tested with actual numbers.
+//   - fakes the SmartAnaSim boundary at the netlist gate only; parsing is
+//     script-face — the parse step runs the fixture parser written into the
+//     dummy scripts root, which emits the analytic psf CSVs the real parser
+//     would produce;
+//   - answers the SmartAnaSim python resolver with this host's `python` and
+//     leaves the verify step REAL (the script under that interpreter), so the
+//     computation is tested with actual numbers.
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -32,13 +33,12 @@ import { fileURLToPath } from 'node:url'
 import { apply, toolDefinitions } from '../src/index.js'
 import { makeTool } from '../src/tool.js'
 import { defaultSettings, readSettings, readConfig, validateSettings, writeSettings, configPath, healFromGlobalMemory, initProjectStorage, declarePlotlyUrl, defaultSimScriptsDir, chooseScriptsRoot, isUsableScriptsRoot, packagedScriptsCandidates, resolveScriptsSourceInfo, SCHEDULE_FORMS, scheduleForm, scheduleFormOf } from '../src/core/settings.js'
-import { startSelfcheck, stopSelfcheck, getSelfcheck, buildSelfcheckPrompt, buildSelfcheckAnalyzePrompt, analyzeSelfcheck, GOLDEN_DIR, autoPinToolchain, healProjectScriptsAt, setSelfcheckTimingForTest } from '../src/core/selfcheck.js'
+import { startSelfcheck, stopSelfcheck, getSelfcheck, buildSelfcheckPrompt, buildSelfcheckAnalyzePrompt, analyzeSelfcheck, GOLDEN_DIR, autoPinToolchain, healProjectScriptsAt, setSelfcheckTimingForTest, verifyRun } from '../src/core/selfcheck.js'
 import { getNodePins, getLocalFacts, readGlobalStore, setFreshMin, updateNodePins, updateLocalFacts } from '../src/core/globalstore.js'
 import { reconcileSettings, overlaySettingsAt } from '../src/core/reconcile.js'
 import { agentsMdPath, syncAgentsMd } from '../src/core/agentsmd.js'
 import { writeSessionConfig } from '../src/core/project.js'
 import { runSelfcheckAction } from '../src/tools/selfcheck.js'
-import { verifyRun, siValue } from '../src/scripts/selfcheck/selfcheck_verify.mjs'
 import { callRoute, getReq, clientSrc, assertDictKeys } from './helpers.mjs'
 
 const execFileAsync = promisify(execFile)
@@ -592,7 +592,7 @@ test('settings: defaults, validation, persistence, workspace section', async () 
   assert.deepEqual(defaultSettings(), {
     cluster_env: 'out-of-cluster', machine_id: null, remote_root: null,
     selfcheck_remote_dir: '.harnessams/selfcheck', selfcheck_end_action: 'session',
-    scheduler: 'lsf', simulator: 'spectre', compute_script_local: 'python', compute_script_remote: 'python',
+    scheduler: 'lsf', simulator: 'spectre',
     remote_python: null, remote_spectre_cmd: null,
     local_python_version: null, local_python_path: null, local_python_numpy: null, remote_python_numpy: null,
   })
@@ -628,9 +628,8 @@ test('settings: defaults, validation, persistence, workspace section', async () 
   }
   // valid full object round-trips
   const v = validateSettings({ ...defaultSettings(), machine_id: 'm1',
-    remote_root: '/home/op/sim', selfcheck_remote_dir: '/abs/path', scheduler: 'ssh', compute_script_remote: 'js' })
+    remote_root: '/home/op/sim', selfcheck_remote_dir: '/abs/path', scheduler: 'ssh' })
   assert.ok(!v.error, v.error)
-  assert.equal(v.settings.compute_script_remote, 'js')
   // toolchain pins: an absolute path to the executable file, or null.
   // (positive cases need a valid base: the form that needs neither machine
   // nor root)
@@ -656,7 +655,7 @@ test('settings: defaults, validation, persistence, workspace section', async () 
   assert.match(validateSettings({ ...defaultSettings(), remote_python: 42 }).error, /absolute path to the executable, or null/)
   // a payload that omits every pin key (the established partial usage) is legal
   const partial = validateSettings({ cluster_env: 'out-of-cluster', machine_id: 'node1', remote_root: '/home/op/sim',
-    selfcheck_remote_dir: '.harnessams/selfcheck', selfcheck_end_action: 'session', scheduler: 'ssh', simulator: 'spectre', compute_script_local: 'python', compute_script_remote: 'python' })
+    selfcheck_remote_dir: '.harnessams/selfcheck', selfcheck_end_action: 'session', scheduler: 'ssh', simulator: 'spectre' })
   assert.ok(!partial.error, partial.error)
   assert.equal(partial.settings.remote_python, null)
   assert.equal(partial.settings.remote_spectre_cmd, null)
@@ -709,7 +708,6 @@ test('settings: defaults, validation, persistence, workspace section', async () 
   const back = await readSettings(tmp)
   assert.equal(back.settings.machine_id, 'm1')
   assert.equal(back.settings.remote_root, '/home/op/sim')
-  assert.equal(back.settings.compute_script_remote, 'js')
   // read-modify-write keeps a hand-edited workspace section intact (the plotly
   // keys are known-but-optional: present values survive, absent stay absent)
   raw.workspace.plotly_asset = 'C:/custom/plotly.min.js'
@@ -866,7 +864,7 @@ test('golden parses with the real spectre_psf_parse.py and verifies clean', asyn
 // 4) verify: the python CLI and the in-process computation agree; drift fails
 // ---------------------------------------------------------------------------
 
-test('verify: three channels agree; a >1% drift fails', async () => {
+test('verify: the python script and the in-process computation agree; a >1% drift fails', async () => {
   const good = await tmpDir()
   await writeVerifyFixture(good, 'lpf')
   const js = verifyRun(good, 'lpf')
@@ -877,9 +875,6 @@ test('verify: three channels agree; a >1% drift fails', async () => {
   const py = await execFileAsync('python',
     [path.join(REPO, 'src', 'scripts', 'selfcheck', 'selfcheck_verify.py'), '--run-dir', good, '--topo', 'lpf'])
   const pyJson = JSON.parse(py.stdout.split(/\r?\n/).filter((l) => l.startsWith('[selfcheck] ')).pop().slice(12))
-  const node = await execFileAsync(process.execPath,
-    [path.join(REPO, 'src', 'scripts', 'selfcheck', 'selfcheck_verify.mjs'), '--run-dir', good, '--topo', 'lpf'])
-  const nodeJson = JSON.parse(node.stdout.split(/\r?\n/).filter((l) => l.startsWith('[selfcheck] ')).pop().slice(12))
   // worst_freq_hz is noise-driven when every error sits at 1e-16 (the analytic
   // fixture) — normalize it away below the noise floor before comparing.
   const round = (j) => ({ ...j, points: j.points.map((p) => ({ ...p,
@@ -887,7 +882,6 @@ test('verify: three channels agree; a >1% drift fails', async () => {
     worst_freq_hz: p.max_rel_err < 1e-12 ? null : Math.round(p.worst_freq_hz * 1e6) })),
     max_rel_err: Math.round(j.max_rel_err * 1e12) })
   assert.deepEqual(round(pyJson), round(js))
-  assert.deepEqual(round(nodeJson), round(js))
 
   const bad = await tmpDir()
   await writeVerifyFixture(bad, 'hpf', { corrupt: true })
@@ -902,8 +896,38 @@ test('verify: three channels agree; a >1% drift fails', async () => {
   assert.equal(rc, 2)
 })
 
+// The local leg of a remote chain verifies python-first under the interpreter
+// the SmartAnaSim resolver names. No resolver = the in-process computation and
+// a warn, the run stays green; a resolved interpreter that cannot run the
+// script is a real failure, never a reason to switch runtimes.
+test('flow: the local cross-check computes in python when the resolver answers, in-process with a warn when it does not', async () => {
+  const bare = await startFlow({ settings: { machine_id: 'node1', remote_root: '/home/op/sim', simulator: 'none' } })
+  try {
+    bare.ctx.get = () => undefined
+    const run = await waitDone(bare.start.runId, bare.projectPath)
+    assert.equal(run.summary.ok, true, JSON.stringify(run.steps.map((s) => [s.item, s.ok, s.result])))
+    const cross = run.steps.find((s) => /artifact download/.test(s.item))
+    assert.match(cross.result, /local js/)
+    assert.match(cross.warn, /no python on this host/)
+  } finally { bare.restoreAll() }
+
+  // the resolver answers with node: the python script cannot run under it
+  const wrong = await startFlow({ settings: { machine_id: 'node1', remote_root: '/home/op/sim', simulator: 'none' } })
+  try {
+    wrong.ctx.get = (n) => (n === 'dshSmartAnaSim' ? { pythonFallback: async () => ({ command: process.execPath }) } : undefined)
+    const run = await waitDone(wrong.start.runId, wrong.projectPath)
+    const cross = run.steps.find((s) => /artifact download/.test(s.item))
+    assert.equal(cross.ok, false)
+    assert.match(cross.result, /verify failed/)
+    assert.equal(run.summary.ok, false)
+  } finally {
+    wrong.ctx.__resolveHang()
+    wrong.restoreAll()
+  }
+})
+
 // ---------------------------------------------------------------------------
-// 6) routes: project-settings + selfcheck guards
+// 5) routes: project-settings + selfcheck guards
 // ---------------------------------------------------------------------------
 
 const driveRoute = (routes, req) => callRoute(routes[0].handler, req)
@@ -1012,7 +1036,7 @@ test('routes: /api/selfcheck/analyze — the phase prompt from the run record; c
       id, status, startedAt: '2026-11-30T00:00:00.000Z', finishedAt: '2026-11-30T00:01:00.000Z',
       runDir, projectPath,
       scope: { mode: 'remote', cluster_env: 'out-of-cluster', simulator: 'none', scheduler: null,
-        compute_local: 'python', compute_remote: 'python', machine: { id: 'node1', name: 'node1' } },
+        machine: { id: 'node1', name: 'node1' } },
       steps, summary, diagnoses: [],
     }))
     return id
@@ -1025,7 +1049,7 @@ test('routes: /api/selfcheck/analyze — the phase prompt from the run record; c
   ])
   const live = mkRun('rc_live', 'running', null, [
     { section: 'remote', item: 'golden upload (ssh_upload)', settingColumn: 'machine', ok: true, result: '37 files uploaded', detail: '', warn: null, ms: 120, skipReason: null },
-    { section: 'remote', item: 'remote parse + verify (python)', settingColumn: 'compute_remote', ok: null, result: '', detail: '', warn: null, ms: null, skipReason: null },
+    { section: 'remote', item: 'remote parse + verify (python)', settingColumn: 'machine', ok: null, result: '', detail: '', warn: null, ms: null, skipReason: null },
   ])
   const post = (payload) => driveRoute(routes, {
     method: 'POST', url: '/harnessams/api/selfcheck/analyze', headers: {},
@@ -1486,13 +1510,6 @@ test('routes: project-init + global-config + project facts', async () => {
     assert.ok(proj.body.selfcheck_facts, 'the facts ride the project route')
     assert.equal(proj.body.selfcheck_facts.fresh_min, 45)
     assert.equal(proj.body.selfcheck_facts.last_selfcheck_overall, null)
-    // the local-python presence fold (the local-compute row's fallback
-    // verdict): unmeasured → null; a measured path that exists → true
-    assert.equal(proj.body.selfcheck_facts.local_python.exists, null, 'unmeasured local python folds as null')
-    await writeSettings(projectPath, { ...(await readSettings(projectPath)).settings, local_python_path: process.execPath, local_python_version: '3.14.0' })
-    const proj2 = await driveRoute(routes, getReq('/harnessams/api/project?sessionId=s1'))
-    assert.equal(proj2.body.selfcheck_facts.local_python.exists, true, 'a measured path that exists reports present')
-    assert.equal(proj2.body.selfcheck_facts.local_python.version, '3.14.0')
     // session fence still applies
     const badInit = await driveRoute(routes, {
       method: 'POST', url: '/harnessams/api/project-init', headers: {},
@@ -1558,8 +1575,12 @@ test('flow: simulator=spectre + local (in-cluster scheduler=local: the worker ru
     assert.equal(byCol['batch_submit local LPF (9 pts)'].ok, true)
     assert.equal(byCol['batch_submit local HPF (9 pts)'].ok, true)
     assert.equal(byCol['spectre_psf_parse.py (LPF+HPF)'].ok, true)
-    assert.equal(byCol['pointwise verify (python, LPF+HPF)'].ok, true)
-    assert.match(byCol['pointwise verify (python, LPF+HPF)'].result, /9 pts/)
+    assert.equal(byCol['pointwise verify (LPF+HPF)'].ok, true)
+    assert.match(byCol['pointwise verify (LPF+HPF)'].result, /9 pts/)
+    // python-first: the resolved interpreter ran the script, and the step
+    // detail names it; the verdict lands on the simulator row
+    assert.equal(byCol['pointwise verify (LPF+HPF)'].settingColumn, 'simulator')
+    assert.match(byCol['pointwise verify (LPF+HPF)'].detail, /lpf: python \(python\)/)
     // the gen step is a direct spawn from the package install location:
     // a green run cleans its artifacts (only selfcheck_run.json
     // survives) and the project never sees a script/ folder, so the
@@ -1591,7 +1612,7 @@ test('flow: simulator=spectre + local (in-cluster scheduler=local: the worker ru
 test('flow: inject end-action — the failed steps\' prompt goes into the session that started the run', async () => {
   const f = await startFlow({
     settings: { machine_id: 'node1', remote_root: '/home/op/sim', scheduler: 'lsf',
-      compute_script_remote: 'js', selfcheck_end_action: 'inject' },
+      selfcheck_end_action: 'inject' },
     scenario: { lsfSubmitFail: true },
   })
   try {
@@ -1615,7 +1636,7 @@ test('flow: inject end-action — the failed steps\' prompt goes into the sessio
 
 test('flow: spectre + remote — LSF fails → diagnosis + fallback(ssh) passes; failed-run evidence kept then cleaned by the next run', async () => {
   const f = await startFlow({
-    settings: { machine_id: 'node1', remote_root: '/home/op/sim', scheduler: 'lsf', compute_script_remote: 'js' },
+    settings: { machine_id: 'node1', remote_root: '/home/op/sim', scheduler: 'lsf' },
     scenario: { lsfSubmitFail: true },
   })
   try {
@@ -1630,8 +1651,11 @@ test('flow: spectre + remote — LSF fails → diagnosis + fallback(ssh) passes;
     assert.equal(schedSteps.length, 4) // submit+poll × (lsf, direct fallback)
     assert.ok(schedSteps[0].ok === false)
     assert.ok(schedSteps.some((s) => s.warn && /fallback/.test(s.warn)))
-    const compRemote = run.steps.filter((s) => s.settingColumn === 'compute_remote')
-    assert.ok(compRemote.every((s) => s.ok === true))
+    // the remote parse + verify and the download + cross-check report on the
+    // machine column, next to the settings-validation step
+    const machineSteps = run.steps.filter((s) => s.settingColumn === 'machine')
+    assert.equal(machineSteps.length, 3)
+    assert.ok(machineSteps.every((s) => s.ok === true))
 
     // diagnosis #1 fired for the scheduler cluster before the fallback
     assert.equal(f.ctx.__scCalls.create.length, 1)
@@ -1650,10 +1674,11 @@ test('flow: spectre + remote — LSF fails → diagnosis + fallback(ssh) passes;
       assert.match(e.arguments.command, /^timeout -s KILL \d+s sh -c /) // guaranteed-kill wrapper
       assert.ok(e.id && e.signal instanceof AbortSignal) // batch call id + batch signal
     }
-    // remote compute chose node for the js channel
-    const verifyCmd = rwExecCommands.find((c) => c.includes('selfcheck_verify.mjs'))
-    assert.ok(verifyCmd, 'remote js verify command missing: ' + JSON.stringify(rwExecCommands))
-    assert.match(verifyCmd, /selfcheck_verify\.mjs --run-dir \. --topo (lpf|hpf)/)
+    // the remote chain runs python only — even on the ssh fallback
+    const verifyCmd = rwExecCommands.find((c) => c.includes('selfcheck_verify.py'))
+    assert.ok(verifyCmd, 'remote verify command missing: ' + JSON.stringify(rwExecCommands))
+    assert.ok(verifyCmd.includes('./selfcheck_verify.py --run-dir . --topo'))
+    assert.ok(!rwExecCommands.some((c) => c.includes('selfcheck_verify.mjs')), 'no node script ever rides the remote chain')
 
     // R4 cross-check ran the local python verify on fetched artifacts
     assert.ok(f.ctx.__downloads.some((d) => /_psf\.csv$/.test(d.remotePath)))
@@ -1780,36 +1805,37 @@ test('flow: the toolchain pins drive the submit AND the remote parse; a green un
   }
 })
 
-test('flow: none + remote — upload, remote compute (python), download + js cross-check', async () => {
+test('flow: none + remote — upload, remote compute (python), download + local cross-check', async () => {
   const f = await startFlow({
-    settings: { machine_id: 'node1', remote_root: '/home/op/sim', simulator: 'none', compute_script_local: 'js' },
+    settings: { machine_id: 'node1', remote_root: '/home/op/sim', simulator: 'none' },
   })
   try {
     const run = await waitDone(f.start.runId, f.projectPath)
     assert.equal(run.summary.ok, true, JSON.stringify(run.steps.map((s) => [s.item, s.ok, s.result])))
     const uploads = f.ctx.__uploads
-    // per topo: every golden file + 2 verify scripts + 1 parser (counted from the
-    // shipped golden tree, so adding a point to the dataset does not desync this)
+    // per topo: every golden file + the verify script + the parser (counted from
+    // the shipped golden tree, so adding a point to the dataset does not desync this)
     const countFiles = (dir) => fs.readdirSync(dir, { withFileTypes: true })
       .reduce((n, e) => n + (e.isDirectory() ? countFiles(path.join(dir, e.name)) : 1), 0)
     const expected = ['lpf', 'hpf']
-      .reduce((n, topo) => n + countFiles(path.join(GOLDEN_DIR, topo)) + 3, 0)
+      .reduce((n, topo) => n + countFiles(path.join(GOLDEN_DIR, topo)) + 2, 0)
     assert.equal(uploads.length, expected,
-      `expected ${expected} uploads (golden files + verify scripts + parser per topo)`)
+      `expected ${expected} uploads (golden files + verify script + parser per topo)`)
     const PREFIX = '/home/op/sim/.harnessams/selfcheck/rc_'
     assert.ok(uploads.every((u) => u.remotePath.startsWith(PREFIX)),
       'unexpected upload paths: ' + JSON.stringify(uploads.filter((u) => !u.remotePath.startsWith(PREFIX)).map((u) => u.remotePath)))
     assert.ok(uploads.some((u) => u.remotePath.endsWith('/spectre_psf_parse.py')))
-    // remote verify command used python for compute_script_remote=python (the
-    // list is shared across the file's flows: the LAST match is this run's)
+    // the remote chain runs python only: the parser, then the verify script
+    // (the list is shared across the file's flows: the LAST match is this run's)
     const verifyCmd = rwExecCommands.findLast((c) => c.includes('selfcheck_verify.py'))
     assert.ok(verifyCmd)
     assert.match(verifyCmd, /spectre_psf_parse\.py --work-dir \. --format csv/)
+    assert.ok(verifyCmd.includes('./selfcheck_verify.py --run-dir . --topo'))
     // downloads: 9 CSVs per topo
     assert.equal(f.ctx.__downloads.filter((d) => /_psf\.csv$/.test(d.remotePath)).length, 18)
     const cross = run.steps.find((s) => /artifact download/.test(s.item))
     assert.equal(cross.ok, true)
-    assert.match(cross.result, /local js/)
+    assert.match(cross.result, /local python/)
   } finally { f.restoreAll() }
 })
 
@@ -1861,7 +1887,7 @@ test('re-entry: a second start while running gets 409', async () => {
 
 test('buildSelfcheckPrompt: english body, artifacts pointer, answer-language line', () => {
   const p = buildSelfcheckPrompt({
-    scope: { mode: 'remote', simulator: 'none', scheduler: null, compute_local: 'js', compute_remote: 'python' },
+    scope: { mode: 'remote', simulator: 'none', scheduler: null },
     runDir: 'C:/ws/selfcheck/rc_x',
     machine: { id: 'node1', name: 'node1', host: '192.0.2.10', port: 22, username: 'op' },
     remotePath: '/home/op/sim', projectTitle: 'P',
@@ -1883,7 +1909,7 @@ test('buildSelfcheckAnalyzePrompt: debug reuses the diagnosis prompt verbatim; p
   t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-11-30T00:00:30.000Z') })
   const failed = [{ section: 'remote', item: 'remote parse + verify (python)', ok: false, ms: 42, result: 'no [selfcheck] marker', detail: '', warn: null }]
   const scope = { mode: 'remote', cluster_env: 'out-of-cluster', simulator: 'none', scheduler: null,
-    compute_local: 'python', compute_remote: 'python', machine: { id: 'node1', name: 'node1' } }
+    machine: { id: 'node1', name: 'node1' } }
   const run = { id: 'rc_x', status: 'done', startedAt: '2026-11-30T00:00:00.000Z', finishedAt: '2026-11-30T00:01:00.000Z',
     runDir: 'C:/ws/selfcheck/rc_x', projectPath: 'C:/ws', scope, steps: failed, summary: { ok: false }, diagnoses: [] }
   // debug phase = exactly what a failed run itself delivers (inject/session)
@@ -1966,8 +1992,7 @@ test('client static contract: dictionary keys bilingual; the settings-table rows
 // ---------------------------------------------------------------------------
 
 const REMOTE_LSF = { machine_id: 'node1', remote_root: '/home/op/sim',
-  remote_dir: '.harnessams/selfcheck', scheduler: 'lsf', simulator: 'spectre',
-  compute_script_local: 'python', compute_script_remote: 'python' }
+  remote_dir: '.harnessams/selfcheck', scheduler: 'lsf', simulator: 'spectre' }
 
 test('selfcheck stop: cancelled finalize, bkill both LSF jobs, evidence kept, no AGENTS.md sync', async () => {
   const flow = await startFlow({ scenario: { hangPoll: true }, settings: REMOTE_LSF })

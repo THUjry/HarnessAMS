@@ -8,12 +8,12 @@
 //     default so a missing or partial section fails open.
 //   settings  — the run settings the Overview table stages + confirms through
 //     the harnessams_selfcheck tool (working environment / scheduler / machine /
-//     remote_root / selfcheck_remote_dir / simulator / compute
-//     scripts / the cluster toolchain pins remote_python + remote_spectre_cmd,
-//     D-006) plus the MEASURED python facts: local_python_version/_path and
-//     the local_python_numpy / remote_python_numpy tri-states (yes / no /
-//     fallback — D-008 wave, 2026-11-25). The facts are null until a green
-//     self-check measures them; global-store memory prefills fresh projects.
+//     remote_root / selfcheck_remote_dir / simulator, the cluster toolchain
+//     pins remote_python + remote_spectre_cmd, D-006) plus the MEASURED python
+//     facts: local_python_version/_path and the local_python_numpy /
+//     remote_python_numpy tri-states (yes / no / fallback — D-008 wave,
+//     2026-11-25). The facts are null until a green self-check measures them;
+//     global-store memory prefills fresh projects.
 //     The remote root now lives HERE
 //     (settings.remote_root), not in a family map — the project is the single
 //     authority, so UI / config file / AGENTS.md can never disagree.
@@ -42,8 +42,6 @@ const ENUMS = {
   scheduler: ['lsf', 'ssh', 'local'],
   simulator: ['spectre', 'none'],
   selfcheck_end_action: ['inject', 'session'],
-  compute_script_local: ['python', 'js'],
-  compute_script_remote: ['python', 'js'],
   local_python_numpy: ['yes', 'no', 'fallback'],
   remote_python_numpy: ['yes', 'no', 'fallback'],
 }
@@ -91,18 +89,17 @@ export function defaultSettings() {
     selfcheck_end_action: 'session',
     scheduler: 'lsf',
     simulator: 'spectre',
-    compute_script_local: 'python',
-    compute_script_remote: 'python',
     // cluster toolchain pins (D-006): absolute paths to the executables the
     // batch channel runs on the cluster side; null = unpinned, the bare
     // defaults apply (python3 / spectre on PATH)
     remote_python: null,
     remote_spectre_cmd: null,
     // MEASURED python facts (D-008, 2026-11-25): local_* describe THIS host's
-    // bare `python` (probed at self-check finalize, remembered plugin-globally
-    // so a fresh project prefills); remote_python_numpy describes the
-    // interpreter the worker ran under (worker telemetry on a green run). null
-    // = not measured yet; the numpy fields are the yes/no/fallback tri-state.
+    // python as the SmartAnaSim plugin resolves it (read at self-check
+    // finalize, remembered plugin-globally so a fresh project prefills);
+    // remote_python_numpy describes the interpreter the worker ran under
+    // (worker telemetry on a green run). null = not measured yet; the numpy
+    // fields are the yes/no/fallback tri-state.
     local_python_version: null,
     local_python_path: null,
     local_python_numpy: null,

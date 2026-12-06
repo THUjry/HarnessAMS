@@ -4,10 +4,8 @@
 // two consumers — the "list local environment" button and the AGENTS.md
 // project-config sync (the local python facts persisted at finalize).
 import fsp from 'node:fs/promises'
-import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
-import { readSettingsAt } from './settings.js'
 import { sasPython } from '../channel/py.js'
 
 // Node + python facts for the AGENTS.md config table, the local-env rows, and
@@ -23,25 +21,6 @@ export async function localEnvFacts(ctx) {
     ? { version: p.version ?? '', path: p.executable ?? '', numpy: p.numpy ?? null, error: '' }
     : { version: '', path: '', numpy: null, error: p.error ?? 'no python on this host' }
   return { node, python }
-}
-
-// The "local compute" settings row's presence verdict (2026-11-30 user
-// ruling): python at the measured path is enough — no interpreter run, just
-// fs.existsSync on the persisted local_python_path (the fact a finalize/env
-// listing measured). exists is null while nothing is measured yet (the row
-// keeps its usual fallback); never throws.
-export function localPythonPresence(projectPath) {
-  const out = { path: null, version: null, exists: null }
-  if (typeof projectPath !== 'string' || !projectPath) return out
-  try {
-    const settings = readSettingsAt(projectPath)
-    out.version = settings.local_python_version ?? null
-    out.path = settings.local_python_path ?? null
-  } catch { /* unreadable config — nothing measured */ }
-  if (typeof out.path === 'string' && out.path) {
-    out.exists = fs.existsSync(out.path)
-  }
-  return out
 }
 
 // `rootPath` anchors the disk-capacity and writability rows — the project root

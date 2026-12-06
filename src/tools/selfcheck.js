@@ -136,7 +136,7 @@ export function selfcheckTools(ctx) {
       + 'AGENTS.md config block. settings (full or partial, merged) is written BEFORE the action — '
       + 'the single config write face. Keys: cluster_env, scheduler (lsf/ssh/local — with cluster_env one of six working forms), machine_id, remote_root, '
       + 'simulator, selfcheck_remote_dir, selfcheck_end_action (inject | '
-      + 'session, default session), compute_script_local/remote (compute language, python/js), '
+      + 'session, default session), '
       + 'remote_python/remote_spectre_cmd (ABSOLUTE-path toolchain pins — bare names refused, '
       + 'harvest via the cluster-setup skill), measured python-fact rows (null until a green run). '
       + 'remote_root + machine_id are required except in-cluster local (neither) and in-cluster lsf (root only). AGENTS.md '
