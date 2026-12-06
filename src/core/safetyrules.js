@@ -63,6 +63,8 @@
 // raw ssh, PDK or credential strings either.
 // (covered by tests/safetyrules.test.mjs)
 
+import { noUI } from '../client/noUI.js'
+
 // Case-insensitive on purpose: Windows command names are, so `SSH node6 …` in
 // pwsh is the same binary. `ssh.exe` is the same binary too — the boundary
 // classes still keep `dsh-ssh`, `ssh-keygen`, `sshpass`, `ssh_exec` and
@@ -100,16 +102,10 @@ export const DSHSSH_DENY_REASON =
   'the model. Do not retry in another form or through another tool; if the ' +
   'raw file is truly needed, the user handles it outside the session.'
 
-// Approval-prompt copy for the ask: `en` is the contract-required key, `zh`
-// feeds the Chinese Web UI. Escaped on purpose — literal CJK/fullwidth bytes
-// live only in the two bilingual-UI exemption files.
-export const PDK_ASK_DISPLAY = {
-  en: 'The ssh_exec command contains a PDK path (PDK hard isolation). ' +
-    'Approve to run it once, or reject to cancel.',
-  zh: '\u8BE5 ssh_exec \u547D\u4EE4\u5305\u542B PDK \u8DEF\u5F84\uFF08PDK ' +
-    '\u786C\u9694\u79BB\uFF1A\u88C5\u914D\u5C42\u662F\u552F\u4E00\u89E6\u78B0 PDK ' +
-    '\u5185\u5BB9\u7684\u901A\u9053\uFF09\u3002\u6279\u51C6\u540E\u672C\u6B21\u6267\u884C\uFF0C\u62D2\u7EDD\u5219\u53D6\u6D88\u3002',
-}
+// Approval-prompt copy for the ask, from the non-UI copy dictionary
+// (client/noUI.js): `en` is the contract-required key, `zh` feeds the Chinese
+// Web UI. One pair shared by the three ask rows below.
+export const PDK_ASK_DISPLAY = noUI('safety.pdkAsk')
 
 // One row per watched field: a rule names the tool, the argument field it
 // watches, the pattern a gated value must carry, the reason, and the action
