@@ -4,244 +4,212 @@
 
 [Chinese](README-zh.md) | **English**
 
-> HarnessAMS implements a native agentic AMS design workflow. Its core is to CLI-ify the individual EDA tools so they can be operated in parallel outside the existing workflow. Deterministic steps — checking, batch submission, monitoring, retrieval, reporting — become tools that the agent orchestrates freely, while registered always-on safety red lines constrain the agent. It also provides user-friendly surfaces: a GUI, HTML reports, workflow automation and a self-check. The tool and skill surface keeps growing with the workflow; the simulator-facing half lives in SmartAnaSim.
->
-> HarnessAMS top-level entry repo: plugin index + install guide + compatibility matrix; also hosts the aggregate bundle `dsh-harnessams-suite`. Built as plugins on the DSH (`@deepseek-ai/dsh`) plugin system — "everything is a plugin". **Current status**: stage 1 (core entry + pre-layout simulation) development complete and feature-frozen; plugins are implemented and smoke-tested but **not yet published** — the npm install commands below become usable after the v0.1.0 release; use the dev-mount until then. This repo's docs describe the current implementation only; development history lives in the root HarnessAMSproject repo's stage chronicle.
+<!-- The intro is the plugin locale's meta.description (`src/locale/en.json`) verbatim; change the locale first, then this line. -->
+**Intro**: HarnessAMS implements a native agentic AMS design workflow. Its core is to CLI-ify the individual EDA tools so they can be operated in parallel outside the existing workflow. Deterministic steps — checking, batch submission, monitoring, retrieval, reporting — become tools that the agent orchestrates freely, while registered always-on safety red lines constrain the agent. It also provides user-friendly surfaces: a GUI, HTML reports, workflow automation and a self-check. The tool and skill surface keeps growing with the workflow; the simulator-facing half lives in SmartAnaSim.
 
-## Plugin index
+## Related documents
 
-| Plugin | npm package | row id | Responsibility | Stage | Status |
-|---|---|---|---|---|---|
-| HarnessAMS (top) | `dsh-harnessams` | `harnessams-top` | Sidebar UI + orchestration: console page in the DSH official settings-page row style (core configuration — the working-environment switch, migrated from the project overview and riding the ACTIVE session's project, confirm-gated, a single-key write — plus display settings), project = DSH workspace, right-sidebar strip = project overview + session (per-session dashboard + check params; staged project settings/self-check — the working-environment switch no longer lives in the panel — + AGENTS.md config-table sync + dsh-ssh remote-dir picker); the managed scan channel (`batch_submit` with its local/ssh/lsf schedulers, semantics set by the project's `cluster_env` working environment, D-001 — worker tree from the project's `sim_scripts_dir`; `batch_poll` monitoring with the terminal auto-fetch and a per-point digest), the simulator-agnostic report/ops tools (`gen_sweep_report`/`register_report`/`safe_trash`; D-008: spec-driven pure report renderer (curve + smith chart kinds, standalone aux charts below the table, ctrl multi-select) + opt-in headless per-chart PNG export gated by the calling session's Report figures option + the RawResults/SimResults/Figs/report-at-root layout; D-003: standalone report registration), the `harnessams_selfcheck` tool, and the automation trio (`config_automation`/`run_automation`/`local_exec`: task CRUD + run over the shared `.harnessams/automation/` .txt command library and the `.harnessams/automation.json` task store, executed per `mode` — `remote` shell scripts on the project's `machine_id` or `local` one host-scope registered-tool call per non-comment line on this host, host-side shell commands through `local_exec` — one command via the official ctx.shell seam, the project as cwd, a deadline plus output caps, automation-internal (direct model calls rejected), its command watched by the always-on red lines, file writes permitted) — 9 tools — plus six bundled skills (`batch-sweep` the generic scan methodology, `cluster-setup` the cluster toolchain verification/override face (harvest the login startup chain, verify the candidates, explicit pin write — a green self-check pins the measured toolchain automatically, D-006/D-003), `dca-cell-design`, `dca-cascade-analysis`, `automation` the automation task list, `smith-chart` the Smith-chart series computation (load-pull iso-value rings from a grid CSV in either dialect — polar about the origin or a `--centre` point, full circle or sector, or cartesian in the Gamma or z plane — plus optional S22 conjugate contours, feeding `gen_sweep_report`'s smith chart kind)) registered into the host skill catalog (`src/skills/`) | stage 1 | implemented (this repo, `src/`) |
-| HarnessAMS-SmartAnaSim | `dsh-harnessams-smart-ana-sim` | `harnessams-smart-ana-sim` | Simulation, pure tool set usable standalone (D-001): Spectre netlist pre-check for hand-written run directories (`spectre_pre_check` — pure JS, hard PDK isolation), S-parameter reading/extraction, the Virtuoso schematic interaction tools (`gen_vsch_import` / `gen_vsch_export`: ready-to-run command/SKILL-text assembly for the netlist <-> OA round trip), and the on-demand data-integrity diagnostic `post_check` (the single tool-shaped exception to the script-face ruling — collect-style, report-only), plus the directly runnable sweep worker / analysis scripts under `scripts/` and the bundled `smart-spectre` configuration skill | stage 1 | implemented (separate repo) |
-| HarnessAMS-SmartPostLayout | (repo in stage 2) | `harnessams-smart-post-layout` | One-click post-layout simulation | stage 2 | not started |
-| HarnessAMS-aligner | (repo in stage 3) | `harnessams-aligner` | Multi-level alignment | stage 3 | not started |
-
-## Repository layout
-
-```
-src/                     dsh-harnessams — console plugin package:
-                         index.js (host-half routes + model-tool registration, plain JS, no build chain),
-                         lib/ (zero-dependency leaf primitives: io/paths/remotepath),
-                         channel/ (process boundaries: remote.js the dsh-ssh funnel, localchannel.js,
-                                  py.js, picker.js, openlocal.js),
-                         core/ (domain core: project/session/config stores, self-check orchestration,
-                                batch/progress/report engines, automation.js, safetyrules.js,
-                                pollframes.js, bgsubmit.js, scriptStage.js),
-                         server/ (HTTP route payloads: assets/dashboard/progress/progressRemote/
-                                  machines/remotebrowse, plus dashorigin.js — the report
-                                  viewer's own-origin listener),
-                         tools/ (batch.js, gen_report.js, selfcheck.js, trash.js, automation.js),
-                         tool.js / skills.js / subagent.js (registration infra + the byte-mirrored identity policy),
-                         client/client.js (browser half — single-file classic script on window.__ModuleLoader__),
-                         client/noUI.js (non-UI copy dictionary — zh/en, read by the host half),
-                         skills/ (bundled skills), assets/ (plotly.min.js + THIRD_PARTY_NOTICES),
-                         scripts/selfcheck/ (the self-check verify script), selfcheck/ (golden dataset)
-install_suite/           dsh-harnessams-suite — aggregate bundle (pure patch package)
-tests/                   unit tests (bare node --test, from the repo root; see the Test map below)
-docs/                    plugin index, compatibility matrix, decisions
-CHANGELOG.md / SECURITY.md / PUBLISH.md
-```
-
-## Test map
-
-Every functional area maps to its test files (file-level; the suites run with bare `node --test` from the repo root):
-
-| Functional area | Tests |
+| Document | Contents |
 |---|---|
-| `batch_submit` / `batch_poll` — scheduler matrix, submit contract, netlist pre-check gate, wait_sec polling, in-flight frame store publication, abort contract, toolchain pin resolution, auto-naming, scheduler consistency gate, relative `run_dir` anchored to the session project, background submit (typed job handle, three-state job file, poll bridge, failed/stale records, cancel window, naming critical section, alias slots) | `tests/batch.test.mjs` |
-| relative tool path anchoring helper (`anchorToolPath` — absolute passthrough, relative joins the project root, null without a project) | `tests/anchorpaths.test.mjs` |
-| in-flight poll frame store (`core/pollframes.js` — callId-keyed frames shared by `batch_poll` and the session card) | `tests/pollframes.test.mjs` |
-| `harnessams_selfcheck` — settings validation and the single write face, orchestration flows, golden dataset, telemetry/auto-pin, routes, the selfcheck_end_action key and inject flow | `tests/selfcheck.test.mjs` |
-| AGENTS.md project-config block (template, values sync, reconcile) | `tests/agentsmd.test.mjs` |
-| recommended-workflow table | `tests/selfcheckWorkflow.test.mjs` |
-| `gen_sweep_report` / `register_report` — rendering, registration, PNG gate, plotly chain, subagent lineage, relative `spec` / `report_path` anchored to the session project | `tests/report_inject.test.mjs` |
-| `gen_sweep_report` smith chart kind + aux charts + ctrl multi-select (spec normalization, markers-vs-series, mixed curves+smith rounds, three-section layout, PNG export covers aux, curve/aux marker annotations + marker symbol vocabulary) | `tests/report_inject.test.mjs` |
-| `safe_trash` — round-trip, fences, purge, entry-as-item layout restore, a failed meta write rolling the moved item back (only empty directories are removed), relative-path anchoring to the session project root + `emptyTrash` (per-entry purge, missing root = empty) | `tests/trash.test.mjs` |
-| automation task store + shared command library + sequential runner + `config_automation`/`run_automation`/`local_exec` faces + the local tool-call channel (mode, project injection, per-line errors) + the in-memory run status (RUN_MEMORY, the last_run/result routes) + the auto_analysis field, the update/analyze routes, run-entry progress tracking, the failed-final auto session and the buildAutomationPrompt contract + oversize warning + seeded demo + `POST /api/automation/delete` | `tests/automation.test.mjs` |
-| safety rules gate (`src/core/safetyrules.js` — pre-execute red lines: a standalone ssh token in any bash/pwsh/`local_exec` command (case-insensitive, `ssh.exe` and full-path forms included), PDK strings in `read`/`ssh_download` paths and `local_exec` commands, and a `dsh-ssh.json` string in any command or path (bash/pwsh/local_exec/ssh_exec commands; read/ssh_upload/ssh_download paths), all denied; PDK strings in a `bash`/`pwsh`/`ssh_exec` command become an ask — a one-shot approval through `ctx.approval`, falling back to a deterministic reject when no approval responder exists (server-side plugin calls: remote-browse, remote automation lines) or the approval policy is `never`) | `tests/safetyrules.test.mjs` |
-| per-project config + check-params chain + per-session store | `tests/server.test.mjs`, `tests/checkparams.test.mjs` |
-| dashboard/report browsing, pickers, open-local, report-stat routes, the viewer-origin handout (`GET /api/dash-base`, the https/loopback rule) | `tests/dashboard.test.mjs` |
-| report viewer listener (`server/dashorigin.js` — own origin, the per-process path token as the fence, sandbox CSP on the document, packaged assets on their absolute path, start/close lifecycle, value-shaped bind failure) | `tests/dashorigin.test.mjs` |
-| non-UI copy dictionary (`src/client/noUI.js` — table integrity, key usage parity with the source, no escaped CJK code point outside the dictionaries) | `tests/noui.test.mjs` |
-| progress ladder, project summaries, `/api/progress*` endpoints (callId fast path), provisional/failed submit records on both progress faces | `tests/progress.test.mjs` |
-| remote directory browser (`/api/remote-browse`) | `tests/remotebrowse.test.mjs` |
-| fork detection | `tests/forkdetect.test.mjs` |
-| diagnosis-session handoff | `tests/diagnose.test.mjs` |
-| subagent identity policy + cross-repo mirror guard | `tests/subagent.test.mjs` (the same policy is mirrored in the SmartAnaSim repo) |
-| plugin entry, tool schemas, system-prompt sections, packaging, client static contracts, the analyze endpoints, automation columns/buttons and the start-button funnel contracts | `tests/entry.test.mjs` |
-| per-tool model-face token budget (name + description + parameters, ceil(chars/4), 600 cap) | `tests/toolbudget.test.mjs` |
-| bundled-skill registration and resources (+ the smith-chart manifest/script smoke, its three grid dialects and the rejection paths) | `tests/skills.test.mjs` |
-| `src/lib` leaf primitives (io, paths, remotepath) | `tests/lib.test.mjs` |
-| first-run guide, console settings-style sections (core config + display), and vendored assets | `tests/guide.test.mjs` |
+| `docs/dependenciesIntro.md` | Dependency components: the DSH host (everything is a plugin, Profile/Bundle/Patch, approval and sandbox), the dsh-ssh remote channel (hosts, jump hosts, connection pool), Windows workspace permissions, the SmartAnaSim split |
+| `docs/plugin-index.md` | Plugin index: package, row id, dependencies, permission boundaries, verified DSH versions |
+| `docs/compatibility.md` | Compatibility matrix: DSH version × plugin version |
+| `docs/decisions.md` | Decisions and trade-offs (the current conclusions, with the history of what they replaced) |
+| `CHANGELOG.md` | Change log |
+| `PUBLISH.md` | Release runbook and packaging checks |
+| `SECURITY.md` | Security policy and how to report a vulnerability |
+| [SmartAnaSim repo README](https://github.com/THUjry/dsh-harnessams-SmartAnaSim/blob/main/README.md) | The simulation tool set: pre-check rules, S-parameters, the Virtuoso round trip, script interfaces |
 
-## The three-tier UI (DSH Web)
+## 1. Design philosophy
 
-The plugin surfaces itself inside the DSH Web client (no separate page URL):
+### 1.1 Where it starts: legacy Virtuoso does not fit agents
 
-1. **Global console page** — the "HarnessAMS" entry in the left sidebar (next to Plugins / Automation tasks) opens a full page in the DSH official settings-page row style, two sections: **Core configuration** (the working-environment switch — migrated here from the project overview panel; it rides the ACTIVE session's project, stays gated by a confirm dialog because it changes every scheduler's meaning, and writes the single `cluster_env` key) and **Display settings** (the session tool-card toggle, on by default; and the self-check freshness window — a plugin-global number of minutes, `PUT /api/global-config`, stored beside the node toolchain memory in `(DSH_HOME || ~/.dsh)/harnessams.json`, D-003). The page no longer lists machines (the dsh-ssh panel owns hosts) or digital assets (the vendored plotly package keeps serving through `/harnessams/assets/`).
+The new agent-driven analog design platforms are still not good enough — nowhere near "one sentence, one circuit" — but they already speed up an existing workflow considerably. The catch is that a "new car" like Virtuoso 26 costs money, takes time and has to be learned from scratch, so most teams will keep designing in an "old car" like IC618 for the short term. Letting an agent operate legacy Virtuoso in the engineer's place runs into five walls:
 
-   Remote connectivity is delegated entirely to the **@linxin666/dsh-ssh** plugin (dsh-remote is retired) — HarnessAMS keeps no server registry and no ssh channel of its own. The **remote root is a per-project setting** (`workspace_config.json` settings.remote_root, edited in the project overview settings table), NOT dsh-ssh data. Host management (aliases/credentials) and the **interactive SSH terminal stay in dsh-ssh itself** — HarnessAMS deliberately does not duplicate them. Prefer key-based auth with no stored passphrase; passwords in dsh-ssh are plaintext at `~/.dsh/dsh-ssh.json` (0600).
-2. **Project = DSH workspace** — a project is nothing more than a DSH workspace (a local folder). Its whole state is the per-project `.harnessams/` store: `workspace_config.json` (the single config: `workspace` install facts + `settings` incl. the remote root), `sessions.json` (versionless, D-003; every DSH session is a work unit with its own dashboard reports and confirmed check params; a forked session deep-copies the last-active session's entry — deliberately branch-point-independent, detected from the child session log's fork marker; the store is keyed by USER-VISIBLE sessions only — a delegated subagent resolves to its topmost user-visible ancestor, `src/subagent.js` D-003, so delegation-run reports and check tables land in the user session's entry), and `selfcheck/` run directories. The task concept is retired (D-003); legacy `tasks.json` stays on disk unread.
-3. **Right-sidebar tab (local projects)** — one plugin tab, **HarnessAMS**, sits in the right-sidebar strip next to the host tabs. Its first-level strip carries exactly two entries (D-003; the task concept is retired): **Project overview** first — the tab's default display, project-scoped (project settings/self-check, detailed below; a module cache re-renders it from the last snapshot on same-project session or strip switches, no blank refetch) — then **this session** with two sub-views: **Dashboard** as the report panel (`gen_sweep_report(spec=...)` registers the generated report into the CALLING session — `exec.agent.id` is the SessionId, and a delegated subagent resolves to its topmost user-visible ancestor (`src/subagent.js`, D-003); no `task=` parameter; `register: false` renders without attaching (attach later with `register_report {report_path}`, which takes ANY existing local HTML — D-003, identity and entry fields auto-filled from the caller); browse the local disk to add existing reports and switch them in a newest-first dropdown, the default view being the latest report (adding is file-first (D-010: the add action pops the plugin's own native OS file chooser through `POST /api/pick-file` — `src/channel/picker.js`, the filter pinned to `*.html;*.htm`; ANY failure (no desktop on web-SSH/remote sessions, spawn failure, timeout) silently falls back to the self-made listing — a user cancel does nothing)); the report panel embeds the current report in an iframe (with a ↻ hard-reload button and a `/api/report-stat` mtime/size auto-reload poll), served read-only from the plugin's own separate-origin listener (`src/server/dashorigin.js`: the web server's bind address, an OS-chosen port, a per-process token leading the `/<token>/dash/<sessionId>/<reportId>/…` path, handed to the client by `GET /api/dash-base`; the document carries `Content-Security-Policy: sandbox allow-scripts` — an opaque origin with its scripts running, the dashboard's origin unreachable; a sandboxed document cannot load one byte from the DSH origin) and rendering offline through the report HEAD's plotly route step (the packaged assets keep their absolute `/harnessams/assets/` path on the listener's origin too), and the **Open** button launches the current report with the OS default application through `POST /api/open-local` — as a local file, so the report's relative plotly/`SimResults/*.js` and `Figs/` references resolve offline (that click also seeds the project plotly copy copy-if-missing and declares `plotly_url` in the project's workspace config, the on-demand step of the report's three-step plotly chain — route default, project-copy and CDN fallbacks — see `docs/decisions.md` D-008); a per-session **Report figures** switch (the `gen_sweep_report` PNG gate, default off) sits above the dashboard toolbar and merges through the same `PUT /api/session-config`) and **Check params** as an editable table of the assembly-layer check parameters — the ideal R/C/L plausibility ranges (six value+unit fields, a unit dropdown per field — ohm~Mohm / fF~uF / pH~nH; scientific notation and plain decimals both parse) plus the unit-check switch and the multiplier (nf/m) ranges — stored PER SESSION in `sessions.json` via `GET/PUT /api/session-config` (unconfirmed drafts show the fallback as gray ghost values with a source line; the effective chain for SmartAnaSim's check library is built-in defaults ← project `check_params.json` fallback ← the session's confirmed table, keyed by the shell-env built-in `DSH_SESSION_ID` (a delegated subagent rides its topmost user-visible ancestor's id, `src/subagent.js` D-003), so a confirmed change takes effect on that session's next assembly run). A project that already has a `.harnessams` store auto-opens the sidebar on a session's first sight — brand-new sessions included, ~2 s after creation; an explicit user close always wins. The sidebar **follows session switches when it was open** (the conversation header's `HarnessAMS` button re-opens the tab; a collapsed sidebar stays collapsed), and the strip selection and the sub-view both survive remounts and reloads (module memory + disk). The remote-terminal sub-view was removed with the dsh-remote retirement: the interactive shell is dsh-ssh's own terminal panel, same credentials.
-   The **project settings + project self-check** block is the Overview's config/self-check entry (the per-machine health-check panel is retired; its machine facts live on in the AGENTS.md config table); beside it the **Workflow automation** sub-tab lists the project's workflow-automation tasks: an interactive task list (sortable by name/created/updated, click-to-expand detail showing the referenced `.txt` command files one per line, a per-row Run button that flips to Abort while its POST is in flight; the two time columns render relative ages with the absolute stamp on hover, a status column shows the task's last run from the plugin process's memory (empty/running/succeeded/failed/aborted), and the Details button beside the status text (record states only) fetches the full result into the dialog echoing the per-command ok/exit/output, a running task's dialog auto-refreshing every 5 s (runs no longer auto-open it); the column order is Run/Status/Name/Created/Updated/Progress prompt/Auto session analysis/Delete with the last three pinned narrow; every row carries a progress-prompt copy button (running = a progress digest, failed = the debug prompt, succeeded/aborted = a summary; a task that never ran disables it) and an auto-analysis checkbox (checking it makes a failed final state start a diagnosis session server-side), and the result dialog adds bottom-left copy-progress-prompt and start-analysis-session buttons — clicking either closes the dialog whatever the outcome, the feedback landing as a note line in the list; each row also carries a trailing Delete button behind a confirm dialog — the entry goes, the shared `.txt` files stay; the detail view names the task's channel — remote machine_id shell vs local tool-per-line — and flags command files longer than 50 lines, preferring heavy content uploaded to the server and referenced by path; a fresh project seeds two local demo tasks through `POST /api/project-init`, named in the client's UI language (List project trash / Empty project trash on an English UI, Chinese names on a Chinese one — the init body's `lang`)). Runs are manual and agent-free, dispatching per `mode` to the same stateless runner through `GET /api/automation` (the list plus each task's light `last_run`) + `POST /api/automation/run` (same-origin, best-effort abort on disconnect), the full result fetched on demand through `GET /api/automation/result`; configuration is the `config_automation` tool. The button row carries, left to right: **Save to AGENTS.md** — rewrites the marked `hams-config` block at the head of `<workspace>/AGENTS.md` (core-constraints bullets, the yaml with plugin-measured facts — settings snapshot, node/python versions with absolute executables, the latest finished self-check run's id/time/verdicts, remote paths — and the recommended-workflow table for the current settings); **One-click self-check** (see below); **List local environment** — display-only rows (connectivity, node, python with the absolute executable the SmartAnaSim plugin resolves, write probe; the sky130 row is retired); **Check all & save** — runs the self-check, then saves once it lands. All four buttons funnel into the **`harnessams_selfcheck`** tool runner (action `run`/`status`/`stop`/`env`/`save_agentsmd`) through `POST /api/tool` — and each commits pending table edits first, so the table can never diverge from the file. Conversational agents drive the same tool directly; its optional `settings` object (full, or partial — a partial payload is merged key by key over the stored settings) is validated and written BEFORE the action runs — the single config write face in the system (the retired `POST /api/agents-md` / `PUT /api/project-settings` routes answer 404/405 with a pointer). Store creation lays the AGENTS.md block down as core-constraints bullets plus an EMPTY yaml table (no prose): the workspace's first session reads it in its instruction baseline, runs the checks, fills the table with measured values, and only then starts the task — the user may explicitly waive the self-check, and the agent judges that itself; the plugin's `apply()` itself never writes. `.harnessams/` is plugin storage — the block, not the store, is the model-facing config surface. Plugin writes are external writes (no watcher): the block reaches context on the next session or after the next first-party fs call, as an appended instruction delta — prefix cache intact (mechanism: the DSHstudy context-sync note).
+- **Interaction is serial only.** A SKILL script driving the CIW over IPC can only run serially; one long task freezes the whole interface.
+- **Humans and agents collide.** A SKILL script fights the engineer for window focus, and two Virtuoso instances easily contend for file locks.
+- **No permission boundary.** Virtuoso passes no caller information and cannot host an approval step, so the agent's privileges equal the user's own.
+- **Models are poor at GUI work.** On graphical tasks a model still cannot reliably beat an engineer plus a GUI.
+- **The cell name carries the index.** Renaming means "unlock, rename, replace globally, save" — slow and prone to file interlock, so the result is a bare version suffix such as `_v0p4`.
 
-   The settings table renders the `workspace_config.json` `settings` (`cluster_env` in-cluster/out-of-cluster — its switch is the console page's core configuration, locked while in-cluster work is temporarily shelved (2026-11-29), `machine_id` shown for the forms that target a machine (every out-of-cluster schedule and in-cluster `ssh`), `remote_root`, `selfcheck_remote_dir`, `selfcheck_end_action` inject/session — a failed self-check's delivery: inject hands the diagnosis prompt to the session that started the run, session (the default) starts a new diagnosis session, `scheduler` lsf/ssh/local (with `cluster_env`: the six working forms), `simulator` spectre/none, `remote_python`/`remote_spectre_cmd` — the cluster toolchain pins, D-006: absolute paths to the worker interpreter and to the spectre executable; a green self-check pins what its jobs measured automatically and remembers it per node (D-003), the `cluster-setup` skill is the verify/override face; deliberately NOT a table row — the explicit write face is `harnessams_selfcheck` and the AGENTS.md yaml is where they are kept). Columns cascade off the selected working form and the simulator (the machine row shows for the forms that target a machine, the remote-root row for the remote chain; simulator=none hides the scheduler). The gen_sweep_report PNG gate is not a project setting: it is the session's own **Report figures** option, a switch above the session dashboard (default off). a stored relative `selfcheck_remote_dir` resolves against `remote_root`. The one-click **self-check** then walks the whole pipeline under those settings — machine, connection, environment, permissions, tools and compute — with ideal RC low-pass/high-pass testbenches (3×3 parameter grid, no PDK): `simulator=spectre` assembles the RC testbenches in-process (no script, no host python — nothing is staged into the project) → batch_submit(scheduler=local, with the built-in netlist pre-check) → batch_poll → the standalone parser → pointwise verify (locally; in-cluster only), or batch submit/poll → remote parse+verify → result download + cross-check (remotely; an LSF failure is diagnosed immediately and retried once with `scheduler=ssh` when a machine is configured); `simulator=none` skips the simulator entirely and replays a bundled analytic golden dataset through the parser + compute (locally, or upload → remote compute → download + cross-check). Verification compares every frequency point against the analytic RC response (1% tolerance) — remotely in python, the only runtime the remote side is assumed to have; locally in python when the SmartAnaSim plugin resolves one, else in-process in JS. Runs land under `<project>/.harnessams/selfcheck/<runId>/`: a clean run's artifacts are deleted at finalize, a diagnosed/failed run keeps its evidence for the diagnosis sessions until the next run cleans history, and finalize unconditionally re-syncs AGENTS.md so `last_selfcheck_*` never goes stale. A green run also auto-pins the toolchain its jobs measured (the worker records its interpreter + resolved spectre into `sweep_progress.json`; finalize writes the two pins and the plugin-global node memory before the sync — D-006/D-003). The status cells restore from the AGENTS.md block after the in-browser run state is gone (page reload): a verdict within the plugin-global freshness window (console display settings, `selfcheck_fresh_min`, default 30 min) keeps its check marks, past the window the cells flag the timeout, a null overall keeps the dash — `GET /api/project` carries the facts. Failures start diagnosis automatically through the private session-controller channel (`core/diagnose.js`): `inject` hands the diagnosis prompt (`injectDiagnosisPrompt`) to the session that started the run — the two start buttons and the model tool entry all resolve to that session — while `session` (the default) starts a new diagnosis session; the panel's failure-behavior selector is staged like a settings-table edit, saved when a run starts and locked while one runs, and its copy-progress-prompt button posts the read-only `POST /api/selfcheck/analyze` (running = a progress digest, failed = the exact diagnosis prompt a failure would deliver, finished = a summary; the client writes the reply to the clipboard).
-4. **Session tool cards (conversation)** — DSH renders a generic JSON card for every model tool call; HarnessAMS registers the `tool.call.toolview` slot for `batch_poll` alone (D-004 — the single monitoring face; keyed by exact wire tool name; every other tool call, `batch_submit` included, stays on the DSH generic card). A card shows a status badge, a progress bar with succeeded/failed/pending counts, and the project-level batch aggregate ("3/5 batches done · 120/360 sims · 240 pending"). The first frame is local and immediate (D-004): a 0/N `submitted` from the run dir's `.batch_job.json` — a carded call never shows a dead placeholder, and even a batch that finished between two polls displays its 0/N first frame and then the N/N result. While the call blocks, the card polls `/api/progress-remote` (the batch's own counters ON the remote host, 5 s, workspace-fenced; server-side single-flight cache keeps it to one ssh exec per run dir per ~4 s) with the local ladder each tick; an in-cluster `scheduler="local"` run reads the run directory's own files at the same cadence; an unreachable remote keeps the last frame plus a dim note. Settled cards fetch the cross-batch summary once from `/api/progress-summary`; the result view adds the per-point digest (index/status/params). An expandable details section keeps the raw args/result JSON; the console-page display settings toggle turns the cards off (browser-local preference; the off state renders the raw shape itself since the occupied key cannot fall back to the DSH generic card). The onboarding guide covers the cards in its sixth section.
-## Simulation execution modes
+For at least the next year the final design still needs a human review, and the deliverable is necessarily an editable, readable `.oa` design library; reading and writing `.oa` requires an EDA software license, and with Cadence's customization on top, Virtuoso is unavoidable in practice.
 
-A sweep always starts with the same write step — hand-author `template*.scs` + `sweep_config.json` (the `dca-cell-design` / `smart-spectre` skill pages carry the template contract: `@@P@@` placeholders on the parameters statement and on include lines (path/`section=` sweeps), the circuit references parameters by name; SI-suffixed numbers only, never scientific notation; ideal R/C/L values are literals or parameter names, never expressions; `m` is rejected by default (a same-line `// m-release` comment releases it); an omitted temperature only warns — the worker fills 27 °C; reserved words on name slots and non-identifier name forms are errors (backslash escapes banned), and a template above 10 KB warns / above 100 KB is rejected) — then only the execution channel differs. All three schedulers submit the SAME run directory + worker through `batch_submit`, which runs the same netlist pre-check automatically before staging anything — no separate validation call is needed (`no_pre_check: true` waives it after a reviewed failure); they differ in WHERE the worker runs — and each scheduler's meaning follows the project's **working environment** (`cluster_env` in `workspace_config.json`, switched by the console-page core-configuration toggle behind a confirm dialog; D-001):
+HarnessAMS starts from this: **CLI-ify as many point tools as possible and let the agent orchestrate them outside Virtuoso; schematic and layout editing stays inside Virtuoso.** The agent is then neither limited by the legacy feature set nor holding a schematic license. The goal is not to push the ceiling of what an agent can do, but to shape the tool surface into a "power screwdriver" that fits the agent's hand.
 
-- **in-cluster** — the DSH host itself is a cluster node, on the shared cluster filesystem;
-- **out-of-cluster** (the default) — the host sits outside the cluster and every remote operation crosses dsh-ssh (upload/exec/download).
+To be explicit: this is **not automating the existing EDA platform** — not scripting GUI clicks or wrapping Virtuoso in an "automation shell". That approach is bound by the platform's own serial interaction and permission model, and it produces no reproducible intermediate artifacts. What this project does is an **agentic-native rework**: redesign the tool surface for the way an agent consumes it — deterministic steps become tools (checking, submission, monitoring, retrieval, reporting), failure semantics are explicit, batch work runs in the background, dangerous paths are fenced up front — while the existing GUI serves humans only. Netlists, scripts and reports are readable, diffable plain text, so the whole flow is reproducible outside Virtuoso.
 
-Both environments assume ONE filesystem shared by all cluster nodes; they differ only in whether the DSH host sits on it (in-cluster staging is a plain local copy and nothing ever crosses ssh; out-of-cluster files cross only the host-to-cluster boundary, never node-to-node).
+### 1.2 The four core components
 
-| scheduler | in-cluster | out-of-cluster |
+The four core components are the **DeepSeek Harness (DSH) base**, the **EDA interface SmartAnaSim (SAS)**, the **workflow and UI plugin HarnessAMS (HA)**, and the third-party **dsh-ssh**.
+
+DSH is DeepSeek's open-source LLM harness, designed around "everything is a plugin": the host keeps a very small core, and tools, skills, UI, storage and remote connectivity are all registered and composed through plugins, with **user plugins on equal footing with native features**. The in-house part can therefore stay small — sessions, tool registration, skills, the Web UI and permissions are already solved upstream; the work is plugging into stable interfaces. The browser is the UI, and it runs on Windows, macOS, Linux and HarmonyOS.
+
+On top of DSH's platform capabilities, HarnessAMS registers EDA capabilities as a tool surface: the **HA top-level plugin** owns the UI, projects, sweeps and workflow automation; **SAS** owns netlist pre-check, S-parameters, the Virtuoso round trip and data diagnostics. The two plugins can be used separately or installed together as one suite. Deterministic checking, submission, polling, retrieval, parsing and reporting are all tools or scripts; the model handles orchestration, error diagnosis and cross-data-point analysis. The important decisions stay with the human; after the decision, the agent executes on its own. Batch jobs run in the background and report progress by polling, so the model does not sit in the foreground on a `sleep`, and sweep points can be spread across several machines.
+
+What each of the three dependencies does, how HarnessAMS consumes them, and which surfaces must be configured at deployment (hosts and jump hosts, connection-pool semantics, Windows workspace permissions) is covered in [`docs/dependenciesIntro.md`](docs/dependenciesIntro.md).
+
+### 1.3 Core judgements
+
+**The harness is the body; EDA tools are the execution surface.** Models update on a monthly cadence, EDA tools stay stable for years. Put the adaptation in the harness layer and a model upgrade is a capability upgrade; the EDA side keeps only a thin tool surface, with no business logic buried in the simulator's or the GUI's private state.
+
+**Under every GUI is a command, and the agent works on commands and netlists directly.** Clicks in a GUI like ADE or Calibre all end up as one long command; the GUI just binds "workflow orchestration" and "tool invocation" to a human hand. HarnessAMS splits the two: orchestration goes to the model and the skills, execution goes to the tools and the scripts. Netlists are readable, diffable and reproducible, which suits review by agent and human alike.
+
+**Deterministic work goes to code, flexible work stays with the model.** Checking, scheduling, parsing and rendering are deterministic, so they are code; trade-off decisions, error diagnosis and cross-data-point analysis are flexible, so they go to the model. That boundary shapes the tool surface: the pre-check is a pure-JS check engine, submission is a deterministic channel, report rendering is pure JS — the model does not have to "remember" those rules, and no check is dropped because the context drifted.
+
+**Check up front, but do not box the task in.** A netlist passes the pre-check before submission: format, sweep parameters, ideal R/C/L value ranges, multiplier gates, reserved words and identifiers, and the template size gate are all intercepted at the assembly layer. When it is genuinely needed, the `no_pre_check` escape hatch is there — read the failure reason, review by hand, then release; a missing temperature is only a warning, and the worker fills 27 °C. The same pre-check is built into `batch_submit` (D-005), and no tool description tells the model to "run the check once first".
+
+**Human in the loop, single entry point.** The target user is an IC engineer with basic coding ability — not a software developer, and not someone who never writes code at all. One-sentence circuit generation is not the goal at this stage: a brand-new design starts with too little information for the model to give sufficiently fine instructions; once execution is factored out, thinking and deciding become the real bottleneck. HarnessAMS takes over the repetitive part of "execution"; judgement stays with the human. The delivery shape converges accordingly: two plugins plus one suite, installed once, configured once, upgraded once; SSH uses dsh-ssh's connection pool and host management, and reports, progress cards, sessions and permissions all reuse host capabilities.
+
+The full conclusions, the history of what they replaced and what each trade-off cost are in [`docs/decisions.md`](docs/decisions.md).
+
+### 1.4 Concept mapping
+
+A traditional EDA flow is organized by "task" — one directory per corner, one record per attempt, one session per person. A harness does not cut it that way: **one session can carry several tasks back to back**, and a task is no longer an entity of its own (this repo has retired the concept) but a stretch of tool calls and artifacts inside a session. The unit of organization becomes project → design folder → batch / design point → report.
+
+Where the traditional concepts land inside the harness:
+
+| In a traditional design flow | Its counterpart in the harness | Notes |
 |---|---|---|
-| `local` | the DSH host itself, detached background worker | the login node itself (a remote single machine): the same detached launch as `ssh`, no queue and no second hop |
-| `ssh` | another node over ssh: staging stays a local copy, only the detached launch crosses ssh | the ssh node itself, detached launch (a second hop goes through the dsh-ssh proxy config) |
-| `lsf` (default) | `bsub` on this host through the official ctx.shell seam; bjobs and the progress files read locally | ssh to the cluster, then `bsub`/`bjobs` there |
+| Design project / project directory | **Project = DSH workspace** | On disk it is `<project>/`; on the host side it is a registered workspace. The root holds only `.harnessams/`, `AGENTS.md` and design folders — there is no "sub-workspace", and the `project` argument resolves to the same layer as the calling session |
+| One design (cell / circuit) | **Design folder** | One design, one folder: the run directory sits directly under it, next to `RawResults/`, `SimResults/`, `Figs/` and the report HTML |
+| One simulation task (task) | **A stretch of tool calls in a session** | No entity of its own; several can run back to back; state is keyed by session, not by task |
+| Lab notebook / work log | **Session** | The only unit of work: reports, check parameters and automation entries all hang off the session; a subagent walks up the parent chain to the topmost user-visible session, so a delegated run's report lands in the session you can see |
+| Parameter sweep table / corner list | **Run directory**: `template*.scs` + `sweep_config.json` | The single contract for the parameter grid; a total above the session's `max_points_per_scan` (default 100) must be split into batches before staging and upload |
+| One submission / one batch of jobs | **Batch** `Sim<N>_<YYYYMMDD>_batch<M>` | The unit of scheduling, monitoring and retrieval; the batch directory defaults to the next free name under `<remote_root>/RawResults` |
+| The result of one parameter combination | **Design point** | One curve in a report = one design point; curves and Smith charts in the same report share cross-highlighting |
+| Result directory / data archive | **`RawResults/` (raw) + `SimResults/` (compact)** | Raw psf/sp and deep analysis stay on the executing host; only light result files come back locally, so the data never enters the context |
+| Simulation report | **HTML report + session dashboard registration** | Each report owns its data directory, so two reports never overwrite each other's data |
+| Environment scripts / init config | **Project settings + the managed `AGENTS.md` block** | Storage is scoped three ways: global `~/.dsh/harnessams.json`, plugin-internal `<project>/.harnessams/`, and the project-wide `AGENTS.md`; reads are permissive, writes are strict |
 
-All three schedulers share ONE submit contract: the submit is a quick launch (stage, start the worker, verify startup, record `.batch_job.json`, return a non-terminal state) and all monitoring goes through `batch_poll` — only the launch internals differ (local spawn / nohup over ssh / bsub; progress comes from the run-dir ladder / remote progress files / bjobs respectively). A model call's remote scheduler (ssh/lsf) must equal the project's scheduler setting — a mismatched submit is rejected at the gate with a message naming the configured scheduler (the self-check's deliberate LSF->ssh fallback is an internal call and exempt; scheduler=local is not gated). For a model call on a remote scheduler (ssh, lsf, or the out-of-cluster local run) the quick launch is a background job: the tool returns the host's typed handle at once (every local check has already run), the remote chain runs as a `ctx.jobs` task, the completion notice names the job id, and `batch_poll {run_dir, wait_sec}` bridges the provisional `submitting` record with local reads only (decisions.md D-004).
+The harness's own vocabulary:
 
-Terminal verdicts are artifact-driven and failure-first: a `sweep_progress.json` whose `status` is `failed`, a bjobs `EXIT` line, or an `errlog.txt` in the run directory each read `failed`; `partial` is the terminal state of a submission whose job is DONE (or whose id is gone) while points are still missing — it is no longer masked by `running`. A `scheduler=ssh` worker that dies at startup leaves `errlog.txt` on the remote side (the launch block appends `worker exited non-zero`), so a launch that never started reads `failed` instead of `unknown`.
+| Concept | Meaning |
+|---|---|
+| Harness (the driving layer) | The runtime that carries the model, tools, sessions and permissions; in this project, DSH |
+| Plugin | An npm package that registers tools / skills / UI / routes with the host; both HA and SAS are plugins |
+| Tool | A deterministic function the model can call, with a schema and explicit failure semantics |
+| Skill | An on-demand instruction page; it executes nothing and registers no capability, and its body is fetched through the host's `skill` tool |
+| Always-on red line | A hard rule at the pre-execute layer: no tiers, no escape hatch |
+| Escape hatch | An explicit exemption argument such as `no_pre_check`; review by hand before using it |
 
-`machine_id` (a dsh-ssh alias) and the fencing `remote_root` resolve from the project settings when omitted — the normal case; a per-call `machine_id` is only for spreading a sweep across nodes. The toolchain pins resolve the same way (D-006): `remote_python` (the interpreter that runs the worker) and `remote_spectre_cmd` (the spectre executable the bundled worker drives) are the project's absolute paths on the cluster side — omit `remote_python` and the pin applies, `null` keeps the bare default, and an explicit value must be an absolute path; a green self-check pins the measured paths automatically and the `cluster-setup` skill verifies/overrides from the login startup chain. In-cluster lsf needs no machine (bsub runs right here). The worker scripts tree for the remote modes is the project's `sim_scripts_dir` (a fresh project records the package install location as its scripts root; a config-explicit project-local root heals lazily at self-check start — D-002; a configured root that no longer carries `spectre/spectre_sweep_worker.py` — the stale-config shape after an install-layout change — resolves to a usable packaged sibling and the submit result says so; a usable explicit value stays; env `HARNESSAMS_SIM_SCRIPTS_DIR` overrides and is used verbatim, never swapped). A `sim_scripts_dir` argument to `batch_submit` that names an existing directory replaces that root for any scheduler (a custom or test worker tree); any other value is ignored — the session-anchored project root applies (no path walk-up).
-**Multi-node**: `machine_id` is a per-call argument, so any dsh-ssh alias works as the target (the machine card / `ssh_list` is the inventory — the configured `machine_id` renders as one AGENTS.md yaml row so the model sees the project's machine; alias inventories and hosts still never appear, the remote side stays paths-only), and `lsf_node` pins an LSF job to a host or host list — `bsub -m "<lsf_node>"` (e.g. `node2`, or `"node2 node3"` to spread). Repeated submits spread one sweep across nodes; the shared filesystem guarantees every node sees the same run directory.
+## 2. Install and requirements
 
-### Mode 1 — local (direct run: this host in-cluster, the login node out-of-cluster)
+### Requirements
 
-Spectre must be installed on the machine that runs the worker — the DSH host for an in-cluster project, the login node for an out-of-cluster one (a remote single machine, no queue and no second hop). The submit spawns the worker as a detached background process (stdio to `.batch_local.out`/`.err` in the run directory, `--work-dir` appended) and returns immediately; the worker carries its own global budget, so a forgotten run still terminates by itself. The poll reads the run directory and checks the worker's pid: a worker that died (bad arguments, a crash) reads `failed` with its stderr tail in `errlog_tail` instead of `running` until `wait_sec` runs out, and a spawn that cannot start (neither a `remote_python` pin nor a python the SmartAnaSim plugin resolves) rejects the submit. Out-of-cluster the launch is the `ssh` mode's detached block on the login node, and the poll reads the progress files there.
+- **Local machine**: Python 3; Node.js and Git; pnpm and DSH (the host is pinned to `0.2.3-alpha.3`).
+- **Cluster side**: reachable over SSH; Spectre and its license; Python 3.
+- **Running DSH inside the cluster** needs glibc >= 2.28: old CentOS 7 will not do, CentOS 8 / RHEL 8 or newer is the minimum; upgrading glibc alone is also an option if the OS stays.
 
-# hand-write template.scs + sweep_config.json per the skill contract (write step)
-spectre_pre_check(run_dir=...)                        # validate: @@ placement, sweep presence, value gates
-batch_submit(run_dir=..., worker="spectre/spectre_sweep_worker.py", scheduler="local")
-batch_poll(run_dir=..., wait_sec=600)                 # bounded blocking wait — the live card window
-python <sim_scripts_dir>/spectre/spectre_psf_parse.py --work-dir <run_dir> --format csv   # script-face parsing
-gen_sweep_report(spec=...)                            # after your own analysis
+### Install
 
-Everything lands in the local run directory — analyze immediately, no retrieval step.
+The npm packages are not published yet, so the preview plugins install straight from GitHub. The four steps below use Windows as the example; a machine that already has Python / Node.js / Git / DSH can jump to the matching step.
 
-### Mode 2 — ssh (detached launch on a node, no LSF)
+**Step 0 · Confirm Python**: run `python` in a terminal and confirm that `python` on PATH points at a usable Python 3 interpreter.
 
-Same worker, but launched on the target node as a DETACHED background process: the submit's guarded block (`flock` + replay markers + worker + done marker) runs as one `nohup sh -c …` with every fd redirected (stdout/stderr → `ssh_worker.log` in the run dir), so it survives the ssh channel closing; the submit waits ~20 s for the worker's own `.worker_started` marker, records the job file, and returns `running` — then `batch_poll` monitors exactly like the other schedulers. Requires the target's dsh-ssh alias (`machine_id`) and the project's `remote_root`.
-
-spectre_pre_check(run_dir=...)                         # after hand-writing the run dir (write step)
-batch_submit(run_dir=..., worker="spectre/spectre_sweep_worker.py",   # machine/root resolve from config;
-             scheduler="ssh")                                          # returns running after startup check;
-                                                                      # remote_dir omitted -> next Sim<N>_<date>_batch<M>
-batch_poll(run_dir=..., wait_sec=600)  # remote progress files, not bjobs; terminal poll auto-fetches
-                                       # sweep_progress.json + errlog.txt; bounded blocking wait (cap 600)
-gen_sweep_report(spec=SimResults/<name>_spec.json)   # after your own (remote-first) analysis
-
-Gotchas: there is NO per-run ssh deadline — the exec budget is launch-scale and the worker's own global budget is the only run deadline; raw psf/sp artifacts stay where they ran — analyze them there; `overwrite: true` clears the stale replay markers so a finished dir actually re-runs; pressing the session stop settles the submit call at once but the launched worker is deliberately left running — re-submitting is safe (markers + flock), see the abort contract in the `batch_submit` description.
-
-### Mode 3 — LSF (the cluster queue; locally when in-cluster)
-
-The default scheduler. No wall-clock cap — queue wait and execution are both visible through bjobs, so arbitrarily long sweeps are fine.
-
-spectre_pre_check(run_dir=...)                         # after hand-writing the run dir (write step)
-batch_submit(run_dir=..., worker="spectre/spectre_sweep_worker.py")   # machine/root resolve from config;
-                                                                      # remote_dir omitted -> next Sim<N>_<date>_batch<M>
-batch_submit(..., lsf_node="node2")                       # optional: pin the job (bsub -m)
-batch_poll(run_dir=..., wait_sec=600)  # bjobs state + point count; "No job found" with full count = completed;
-                                       # terminal poll auto-fetches the light result files; the session card
-                                       # live-updates through the whole wait
-gen_sweep_report(spec=...)             # analysis ran remotely (put/exec/get); local parsing only when debugging
-
-
-## Schematic round-trip workflow (charter)
-
-The programmatic statement of the Virtuoso schematic round trip. Division of labor: **agent-orchestrated where flexibility is needed, tool-constrained where strictness is needed** — and lightweight CLI first, heavyweight processes (Virtuoso/ocean) only where they are irreplaceable (the SKILL writeback carrier).
-
-| Phase | Who / what | What happens |
-|---|---|---|
-| 1 | human + `gen_vsch_export` | Draw the schematic and hand the cell path over; export the Spectre netlist headlessly (ocean scheme). For a process never run before in the workspace: run one minimal no-parameter simulation first and hand its run_dir/log over — that configures the required model sections and simulation setup (afterwards learnable from past projects). |
-| 2 | agent | Build the testbench and tune at the NETLIST level (hand-written netlists validated by SmartAnaSim's pre-check, run by its workers); get results. |
-| 3 | tool | Display results as HTML (`gen_sweep_report`). |
-| 4 | SKILL text | Back-annotate device/net names and key parameters into the schematic and form the tb — the `plain_skill` schemes of `gen_vsch_import` / `gen_vsch_export` plus the CDF parameter-writeback recipe in the `smart-spectre` skill. |
-| 5 | human | Finalize and configure the final tb manually; run it and double-align against the pre-import design: netlist AND simulation results. |
-
-Two hard disciplines ride on this workflow:
-
-- **Model-source discipline** — injected as the `harnessams:model-source-discipline` system prompt section (order 5400, assembled before the remote-wait policy at 5500): never read files under PDK or model-library directories; model sections and simulator setup come ONLY from the include lines of user-provided simulation logs (`input.scs` / run_dir artifacts).
-- **Wording rule** — in these repos, "SKILL language" / "SKILL script" always means the Cadence SKILL language (the language itself, never necessarily a file on disk); lowercase `skill` or the bare word means a DSH plugin skill.
-
-The command recipes and pitfalls live in the SmartAnaSim skill pages `virtuoso-import.md` / `virtuoso-export.md`.
-
-## What the npm packages ship (besides the JS)
-
-| Package | Ships beyond the entry JS | Deliberately NOT shipped |
-|---|---|---|
-| `dsh-harnessams` (`src/`) | `client/` (`client.js` — the browser half, combo-loaded as-is through the package's `./client` export; `noUI.js` — the non-UI copy dictionary the host modules import); `lib/` (zero-dependency leaf primitives — io/paths/remotepath, the single implementations of the atomic write, the BOM-tolerant JSON readers, PKG_ROOT/DSH_HOME and the POSIX remote-path helpers); `channel/` (process-boundary modules — remote.js the dsh-ssh funnel with buildChannel/lookupMachine, localchannel, py, picker, openlocal); `core/` (the domain core — the project/session/config stores, the self-check orchestration, the batch/progress/report engines, and `bgsubmit.js` — the background-submit lock, alias slots and live table); `server/` (HTTP route payloads — assets, dashboard, progress, progressRemote, machines, remotebrowse); `tools/` + `tool.js`/`skills.js` (the 9 model tools: `batch_submit` (local/ssh/lsf per `cluster_env`) + `batch_poll` (monitor + terminal auto-fetch) + `gen_sweep_report` + `register_report` + `safe_trash` (restore/purge + the `empty` purge-all) + `harnessams_selfcheck` + `config_automation` + `run_automation` + `local_exec` — the automation trio runs the shared command library per `mode` (`remote` machine_id shell / `local` tool-per-line with host commands through `local_exec`), `core/automation.js` holding the shared runner, the in-memory run status (RUN_MEMORY), the over-50-line-file warning and the fresh-project demo; the report pipeline and trash are pure JS; the report engine's PNG exporter adds jsdom + @napi-rs/canvas + @resvg/resvg-js runtime deps — all prebuilt, zero install scripts); `cordis.patch.yml` (bundle patch); `assets/plotly.min.js` (about 4.6 MB, offline report rendering and `/harnessams/assets/` in-app serving) + `assets/THIRD_PARTY_NOTICES.md` (Plotly attribution and the vendored-asset notices); `scripts/selfcheck/` (`selfcheck_verify.py`, the self-check verify script — it runs where the data sits, under the cluster python); `selfcheck/` (`golden/`, a 36-file analytic 3×3 psfascii dataset that replays the pipeline without a simulator) | `docs/`, `tests/`, the repo-root README/AGENTS/CHANGELOG |
-| `dsh-harnessams-suite` (`install_suite/`) | `cordis.patch.yml` only (pure patch package) | everything else |
-
-The master `plotly.min.js` travels inside the `dsh-harnessams` tarball, so suite installs get offline reports: report HEADs load it by default through the plugin server's same-origin `/harnessams/assets/` route (served with `Cache-Control: public, max-age=86400, must-revalidate` and a content+time ETag — the URL is not versioned, so a year of `immutable` would pin an old copy after an upgrade), and the only per-project copy is created on demand — when a report is opened outside the sidebar — so local-file viewing stays offline-capable (the workspace config gains the `plotly_url` declaration only after that first successful copy; see `docs/decisions.md`, D-008). `PUBLISH.md` holds the must-contain / must-not-contain checks that guard each tarball.
-
-## Installation (available after the v0.1.0 release)
-
-### Path A (standard, recommended): per-plugin install
+**Step 1 · Install Node.js and Git**: download from the official sites, or use an administrator terminal:
 
 ```powershell
-dsh plugin --profile web add --save-exact @linxin666/dsh-ssh@0.4.22    # remote channel — runtime tool-shell consumer, deliberately NOT an npm dependency; pnpm 12 asks to approve the ssh2/cpu-features build scripts (`pnpm approve-builds ssh2 cpu-features --yes`; after an in-place upgrade run `pnpm rebuild ssh2` to (re)build the native binding)
-dsh plugin --profile web add dsh-harnessams dsh-harnessams-smart-ana-sim
-dsh --profile web    # restart the profile after installing: bundle membership is a startup boundary
+winget install --id OpenJS.NodeJS.24 -e --accept-source-agreements --accept-package-agreements
+winget install --id Git.Git -e -s winget --accept-package-agreements --accept-source-agreements
 ```
 
-### Path B (convenience): aggregate bundle, one command (first-party plugins only)
+**Step 2 · Install pnpm and DSH**: open another administrator terminal:
 
 ```powershell
-dsh plugin --profile web add --save-exact @linxin666/dsh-ssh@0.4.22    # remote channel — NOT part of the suite bundle
-dsh plugin --profile web add dsh-harnessams-suite
-dsh --profile web --dump-config    # confirm the layers and rows appear as expected
+Set-ExecutionPolicy -Scope CurrentUser -ExecutionPolicy RemoteSigned   # only needed when script execution is blocked by policy
+npm i -g pnpm
+npm i -g @deepseek-ai/dsh@0.2.3-alpha.3
 ```
 
-### Dev-time mount (usable now)
-
-Write a `cordis.yml` inside the plugin repo (`name` pointing to the absolute path of the entry source file; forward slashes on Windows), then:
+**Step 3 · Start DSH and add the plugins on the plugins page**: open one more terminal:
 
 ```powershell
-dsh --profile web --patch <path-to>\cordis.yml --port 3080 --no-open
+dsh --profile web
 ```
 
-The web profile must already have @linxin666/dsh-ssh exact-pinned for the remote channel — `dsh plugin --profile web add --save-exact @linxin666/dsh-ssh@0.4.22` (runtime tool-shell consumer, deliberately NOT an npm dependency). Configure host aliases in dsh-ssh's own panel; each project sets its own remote root (`remote_root`) in `<project>/.harnessams/workspace_config.json` — the project overview settings table's confirm button is the write face.
+Once DSH is up (skip the login), click "Add plugin" in the top-right corner of the plugins page and enter these three, one after another:
 
-Note: with the npm-installed CLI, `--profile web` already names the profile — do **not** append a positional `web` argument (the launcher rejects it with `too many arguments`); flags after the launcher options (such as `--port` / `--open`) reach the web app. Verified against the npm-installed `@deepseek-ai/dsh@0.2.3-alpha.3`.
+```
+@linxin666/dsh-ssh@0.4.22
+https://github.com/THUjry/dsh-harnessams-SmartAnaSim
+https://github.com/THUjry/HarnessAMS#path:src
+```
 
-## Environment
+Installing dsh-ssh raises a script-execution warning; choose "Allow these scripts and retry". With all three in, confirm that the three plugins below are enabled.
 
-- Node.js >= 24.22.3 or >= 26.13.1 (DSH 0.2.3 floor; verified on v24.22.3);
-- DSH: `npm i -g @deepseek-ai/dsh` then `dsh --profile web`; **verified version 0.2.3-alpha.3** (alpha preview — pin the version; before upgrading, check the upstream release notes and rerun the minimal regression; both plugins' `engines.dsh` is exact-pinned to the same version);
-- @linxin666/dsh-ssh: `dsh plugin --profile web add --save-exact @linxin666/dsh-ssh@0.4.22` — required at runtime for remote checks/batches (consumed via the DSH tool shell, not a package dependency); **verified version 0.4.22**. Its peerDeps require dsh >= 0.2.3-alpha.2 (the 0.2.3-line first release; 0.4.21 is the last for the 0.2.2-rc line — a peer that does not match leaves the plugin in an unloadable window). Deployment notes: telemetry is ON by default (opt out with localStorage `dsh-web-ui-telemetry-opt-out=1` or DNT); there is no host-key verification (prefer a restricted account + key auth); a lost connection replays a non-idempotent exec up to 3 times — the batch layer guards with marker+flock idempotency (see the root repo's dependency-check doc §2).
-- Beware: npm hosts an unrelated same-name package `dsh`; remove it first with `npm rm -g dsh` if present;
-- Simulation environment (SmartAnaSim): a local Spectre install is required for spectre sweeps — the assembly tool and the snp_* tools run without it (commercial software, not bundled).
+**While it runs**:
 
-## Documentation
+- DSH takes about 10 seconds to start; the browser not responding during that time is normal.
+- The browser page is only a shell: as long as the DSH process is alive, closing the page does not abort a running flow — reopen it and carry on.
+- Never close the PowerShell window that started DSH — closing it means DSH exits, and running tasks and background jobs are interrupted with it.
 
-- `docs/plugin-index.md`: plugin index (spec/deps/permission boundaries/verified DSH versions);
-- `docs/compatibility.md`: DSH version × plugin version compatibility matrix;
-- `docs/decisions.md`: the decision list (D-001..D-013, current state only);
-- `CHANGELOG.md` / `SECURITY.md` / `PUBLISH.md`: release records, security boundaries, publishing runbook;
-- Each plugin repo carries its own README and AGENTS.md.
+## 3. How the plugins divide the work
 
-## Workspace layout (runtime convention)
+### 3.1 HarnessAMS: UI and workflow
 
-Simulation runs against a **project** directory (a DSH workspace, created by the user outside any repo). Each project carries its own single config at `<project>/.harnessams/workspace_config.json`: `workspace` (sim_scripts_dir / trash_dir — install-level facts, default-filled at creation; the plotly keys are not default-filled: `plotly_url` is declared only after the first successful on-open plotly copy, `plotly_asset` stays a hand-edit override) and `settings` (cluster_env / machine_id / remote_root / selfcheck_remote_dir / selfcheck_end_action / scheduler / simulator / the toolchain pins — the overview table's staged + confirmed values; cluster_env is displayed (locked) by the console-page toggle, not the table). Demo projects live as per-design subdirectories (`<project>/<design>/` holding the run directories plus `RawResults/`/`SimResults/`/`Figs/` and the report HTML; an optional `script/analysis/gen_*.py` for legacy scripted assembly); self-check runs under `<project>/.harnessams/selfcheck/<runId>/` (artifacts cleaned after runs). Batch tools and scripts anchor to the project through the calling session or an explicit `project` argument — no path walk-up (D-002). The family-level `harnessams.json` is retired (D-002).
-## Customizing the plugin code — no build chain, edit in place
-
-Everything ships as plain source: the plugin entries are plain-JS ESM loaded directly by DSH, and the simulator pipeline logic is plain Python — nothing is transpiled, bundled, or compiled. **Both layers can be edited in place on the running machine**; they differ only in when an edit takes effect:
-
-| Kind | Location | Edit takes effect |
+| Area | What it does | Tools / skills |
 |---|---|---|
-| Per-project assembly/analysis scripts (yours to own) | `<project>/<design>/script/analysis/*.py` (e.g. `gen_ota5t.py` — optional, the legacy scripted-assembly path) | next run |
-| Framework scripts shipped with the plugins | simulator scripts: SmartAnaSim package dir `scripts/` (or the workspace `sim_scripts_dir`); self-check verify script: this package's `src/scripts/selfcheck/` (the testbench is assembled in-process in `src/core/selfcheck.js`) (the report render is plain JS in `src/tools/gen_report.js` + `src/core/report_render.js` — edits follow the JS row below) | next run |
-| Plugin JS entries (`src/index.js` + `src/client/client.js` here, `src/index.js` in SmartAnaSim) | dev-mount: the repo's own `src/` (your edit is the source); installed: `node_modules/<package>/src/` | after restarting that DSH instance |
+| Sweep channel | Quick launch and monitoring of a run directory: `local` / `ssh` / `lsf` as three schedulers, with the netlist pre-check run automatically before submission; a model-initiated remote submission is a background job, and the foreground returns a typed handle immediately | `batch_submit`, `batch_poll` |
+| Reports | Takes a model-written spec JSON and produces an HTML report (curve charts, Smith charts, a data table, auxiliary charts, Ctrl multi-select, optional PNG) registered in the session dashboard; any existing local HTML can be attached too | `gen_sweep_report`, `register_report` |
+| Project self-check | Six segments — machine, connection, environment, permissions, tools, compute — walking the whole pipeline on an ideal RC testbench (a 3×3 grid, no PDK) with no LLM in the loop; with no simulator it replays a bundled golden dataset. It is also the only write face for project settings | `harnessams_selfcheck` |
+| Workflow automation | Task records live in `.harnessams/automation.json` and the command library is `automation/*.txt` beside it; `remote` runs shell on the named machine, `local` makes one tool call per line with host commands going through `local_exec` | `config_automation`, `run_automation`, `local_exec` |
+| Recycle bin | Move in, list, restore, purge and empty; nothing is destroyed by default | `safe_trash` |
+| UI | The console page (working-environment switch, display settings), the project overview (settings and self-check), the session dashboard (report panel, per-session check parameters) and the live progress card for `batch_poll` | carried by the tools above; no dedicated tool |
+| Method | The generic sweep method, cluster toolchain verification, unit-cell design, cascade analysis, task-list usage and Smith series computation | skills `batch-sweep`, `cluster-setup`, `dca-cell-design`, `dca-cascade-analysis`, `automation`, `smith-chart` |
 
-Why the difference: every tool invocation spawns a fresh python process (the interpreter the SmartAnaSim plugin resolves: its `python_path` config, else the system `python`) that reads the file from disk again — no rebuild, no reinstall, no DSH restart (a sweep already in progress keeps the copy it loaded). The JS entry, in contrast, is loaded once via ESM at startup and cached by the module system, so it needs a restart of that instance; other instances are separate processes and keep running unaffected.
+The mechanics of a sweep (schedulers and working environment, terminal verdicts, machine and toolchain resolution) are in [`docs/dependenciesIntro.md`](docs/dependenciesIntro.md) and this repo's skill pages; so is the fix for `windows-acl workspace grant failed (Win32 5)` when creating a workspace on Windows.
 
-Tune check thresholds, adjust report wording, or add your own adjudication rules by editing the local files directly. Two caveats: keep durable customization in the **workspace** scripts — anything inside the installed package directory (the Python scripts *and* `index.js`) is overwritten when the plugin is upgraded; and the in-package path above follows DSH's profile layout as observed with `dsh plugin --profile web add` — confirm your install location with `dsh plugin --profile web list` if it differs.
+### 3.2 SmartAnaSim: the simulation tool set
 
-## License
+| Area | What it does | Tools / skills |
+|---|---|---|
+| Netlist pre-check | Pure JS checking, nothing executed and nothing written: format, sweep parameters, ideal R/C/L value ranges, multiplier gates, reserved words and identifiers, the template size gate | `spectre_pre_check` |
+| S-parameters | Convert first, then extract: Touchstone / psfascii / params CSV → a per-frequency S/Z/Y curve CSV plus a summary; from that CSV, extract transformer, inductor, transmission-line and coupled-line parameters | `snp_read`, `snp_extract` |
+| Virtuoso round trip | Only assembles runnable command / SKILL text, never executes and never writes files; on failure, paste the text into an already-open CIW as the fallback | `gen_vsch_import`, `gen_vsch_export` |
+| Post-run diagnostics | Collect-style data-integrity scan, classified into a report; it never repairs data | `post_check` |
+| Script face | The sweep worker and the psfascii parser run as plain Python; the data is never moved into the context | `scripts/spectre/*.py` |
+| Configuration skill | A root page plus six companion pages: CLI usage, syntax and reserved words, import/export recipes, PCell CDF invocation, reading an ADE setup | skill `smart-spectre` |
 
-[MIT](LICENSE)
+It does not depend on this repo and its tools are usable on their own; this repo only consumes the worker scripts it ships when submitting a sweep. Tool rules, script interfaces and skill pages are in [that repo's README](https://github.com/THUjry/dsh-harnessams-SmartAnaSim/blob/main/README.md).
+
+### 3.3 Dependencies
+
+DSH is the host; dsh-ssh provides remote connectivity and is consumed through the tool shell at runtime (not as a package dependency); the aggregate package `dsh-harnessams-suite` installs both first-party plugins in one command (a pure patch package; dsh-ssh is deliberately not part of it). The relationship and the configuration surfaces are in [`docs/dependenciesIntro.md`](docs/dependenciesIntro.md).
+
+## 4. Security boundaries
+
+For the two security surfaces — permissions (SSH) and data (PDK) — the project builds three fences:
+
+| Fence | SSH permission limit | PDK confidentiality |
+|---|---|---|
+| System prompt | Identity and hosts stay inside dsh-ssh; no bare connections | Only the model sections the user supplied are included; PDK directories are never read |
+| Tool guidance | Remote execution goes through dsh-ssh; the model sees only aliases, never the real configuration | The model only touches simulation results; the assembly layer is the only PDK path |
+| Safety rules | A bare ssh token in `bash` / `pwsh` / `local_exec` is denied; any command or path containing the string `dsh-ssh.json` is denied | A PDK string in `read` / `ssh_download` / `local_exec` is denied |
+
+DSH's equal-footing design lets HA, a third-party plugin, rewrite the system prompt too: before the agent sees any user message, it sees the plugin's safety requirements. The safety rules themselves are hard-coded in `src/core/safetyrules.js` and hooked at the pre-execute interception layer, independent of any configuration tier — even if the packaged source is tampered with by the agent, the current session cannot get around them; that would take a DSH restart to become a hole.
+
+The full always-on red-line table (no tiers, no escape hatch; the denial reason is a model-visible tool result):
+
+| Case | Verdict |
+|---|---|
+| A standalone `ssh` token in a `bash` / `pwsh` / `local_exec` command (case-insensitive, including `ssh.exe` and full-path forms; `dsh-ssh`, `ssh-keygen`, `sshpass`, `ssh_exec` never trip it) | denied |
+| A PDK string in a `read` path, an `ssh_download` path or a `local_exec` command | denied |
+| The string `dsh-ssh.json` in any command (`bash` / `pwsh` / `local_exec` / `ssh_exec`) or any path (`read` / `ssh_upload` / `ssh_download`) | denied |
+| A PDK string in a `bash` / `pwsh` / `ssh_exec` command | one-shot approval through `ctx.approval`; with no approval responder (server-side plugin calls) or an approval policy of `never`, a deterministic rejection carrying the reason |
+
+The remaining boundaries:
+
+- **Remote connectivity is delegated entirely to @linxin666/dsh-ssh.** Credentials, authentication and connection handling stay inside dsh-ssh (`~/.dsh/dsh-ssh.json`, plaintext 0600; no host-key verification — prefer keys, a restricted account and network-level access control); this plugin never reads, stores or transmits credentials. Hosts, jump hosts and connection-pool semantics are in [the dependency introduction](docs/dependenciesIntro.md).
+- **Deletion does not destroy by default.** Destructive operations move the path into the project recycle bin (`safe_trash`); a failed metadata write rolls back, and only empty directories are removed.
+- **Report viewing runs on the plugin's own listener**, not inside the DSH web server: a per-process random token leads every report URL, the report document carries `Content-Security-Policy: sandbox allow-scripts` (an opaque origin, so its scripts reach no cookie and no route), and the listener answers GET/HEAD only.
+- **No promise of absolute security.** In an open-source project the model can see all the source, so absolute security is out of reach. Circuit knowledge is not a confidentiality promise either: the context necessarily contains the whole process and the design results, and the risk depends on usage — only data whose operating logic is written down (netlists, scripts, reports, failure analyses) can be learned by the model. The hard boundary on the OpenSSH side is not this project's to give either: same uid means same identity, and the real boundary is decoupling credentials from network addresses (a dedicated account plus keys plus VPN / bastion). Users still need tighter limits in their own environment.
+
+### Supported versions
+
+| Version | Supported |
+|---|---|
+| 0.1.x (preview) | yes |
+
+Please report vulnerabilities through this repo's GitHub private reporting (Security ▸ Report a vulnerability).
+
+License: [MIT](LICENSE)
