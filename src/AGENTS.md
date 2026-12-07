@@ -1,0 +1,118 @@
+# AGENTS.md - HarnessAMS `src/` (the npm package root)
+
+> Module map and implementation contracts for the package source. The repo-root `AGENTS.md` carries the repo rules and the tool surface; this file carries what a change inside `src/` must respect. Current state only - development history lives in the root project's chronicle, decision rationale in `docs/decisions.md`, host-level pitfalls (cordis service access, route disposers, port binding, sandbox response headers) in the root project's `AGENTS.md`.
+
+## Layering
+
+`src/` is the npm package root: `package.json` `files[]` is the tarball allowlist, and a module missing from it ships a package that cannot load (`tests/packlist.test.mjs` resolves every relative import inside the real pack list).
+
+| Layer | Criterion |
+|---|---|
+| `lib/` | leaf primitives, node builtins only, no project or session context |
+| `channel/` | process boundaries: local shell, dsh-ssh funnel, host python, file dialogs, OS open |
+| `core/` | domain core: state stores, self-check orchestration, batch / progress / report / automation engines |
+| `server/` | HTTP route payloads plus the report viewer's own-origin listener |
+| `tools/` | the model tool faces |
+| `client/` | the browser half plus the non-UI copy dictionary |
+| root | entry, tool / skill registration infra, the byte-mirrored `subagent.js`, package data dirs |
+
+Imports point inward: `lib` <- `channel` / `core` <- `server` / `tools` <- `index.js`. `client/` is loaded by the host module loader as a classic script and imports nothing from the host half. A cycle is a defect: `core/agentsmd.js` takes its remote-path helpers from `lib/remotepath.js` instead of `core/batch.js` for exactly that reason.
+
+## Root modules
+
+| File | Role |
+|---|---|
+| `index.js` | host-half entry: assembles the layers, registers the `/harnessams` routes and the model tools, exports the two system-prompt sections as static constants |
+| `tool.js` | compiles the author-facing parameter DSL into the object-rooted JSON Schema the registry projects to the model; `required` may only be `true` (omit it for optional) |
+| `skills.js` | registers every `skills/<name>/SKILL.md` into the host `ctx.skills` catalog (name + description only, bodies load on demand through the host `skill` tool) |
+| `subagent.js` | subagent identity and per-session state policy; byte-identical mirror of the SmartAnaSim copy, which is the source of truth |
+
+## `lib/`
+
+| File | Role |
+|---|---|
+| `io.js` | the single implementation of the promisified `execFile`, the BOM-tolerant JSON readers and the atomic tmp+rename writers |
+| `paths.js` | package-location and host-home (`DSH_HOME`) primitives |
+| `remotepath.js` | POSIX remote path string logic, no fs and no channel |
+
+## `channel/`
+
+| File | Role |
+|---|---|
+| `localchannel.js` | in-cluster local channel: `bsub` / `bjobs` on this host, transfers are local copies, command execution goes through the official `ctx.shell` seam |
+| `remote.js` | the only dsh-ssh shell: the `callTool` batch-contract funnel plus `execRemote` (remote `timeout -s KILL` wrapper, exit 137 = deadline, suspected-MaxSessions hint, outer AbortSignal sized for the replays) |
+| `py.js` | host python channel: reads the SmartAnaSim service (`dshSmartAnaSim`) through `ctx.get` and trusts the answer; this package resolves no interpreter of its own |
+| `picker.js` + `picker.ps1` | the add-report picking surface: the plugin's own native file dialog (win32 spawns the PowerShell script), a manual absolute path, and the self-made directory listing as fallback |
+| `openlocal.js` | opens a report with the OS default application: a view action, never an execution surface (extension whitelist, existing regular file, quoting-safe characters, same-origin guard) |
+
+## `core/`
+
+| File | Role |
+|---|---|
+| `settings.js` | `<project>/.harnessams/workspace_config.json`: the settings section, its validation, and `SCHEDULE_FORMS` - the single source of truth for the six working forms |
+| `project.js` | tier 2: session-to-workspace mapping over `ctx.workspaceRegistry`, the per-session store `sessions.json`, plus `anchorToolPath` / `resolveProjectTool` |
+| `reconcile.js` | AGENTS.md block -> `workspace_config.json` reconciliation: every config write adopts the block's values first |
+| `agentsmd.js` | writes the one marked project-config block (constraints, yaml, recommended-workflow table) |
+| `selfcheckWorkflow.js` | builds that recommended-workflow table |
+| `selfcheck.js` | self-check orchestrator: the pipeline steps, artifact-driven verdicts, evidence handling, finalize sync |
+| `diagnose.js` | starts the diagnosis session for failed steps through the private session-controller channel |
+| `checks.js` | local environment facts for the "list local environment" action and the AGENTS.md block |
+| `checkparams.js` | the project-level `check_params.json`, the middle of the pre-check resolution chain |
+| `batch.js` | batch channel internals: submit / poll command builders, the job file, terminal verdicts |
+| `bgsubmit.js` | background-submit coordination: the in-process registry of submits in flight, the per-`remote_root` naming critical section, `BG_SUBMIT_CONCURRENCY` alias slots, stale-submitting detection |
+| `progress_files.js` | the single run-directory reading ladder (`sweep_progress.json`, `.worker_started`, `.batch_job.json`, `sweep_config.json`) shared by the server endpoints and the tools' local poll branch |
+| `pollframes.js` | in-flight poll frames keyed by `exec.callId` for the session tool cards |
+| `scriptStage.js` | lazy script staging: a fresh project resolves its worker tree from the package install location, a configured root that lost the worker file falls back to a packaged sibling with a warning |
+| `automation.js` | automation store and stateless runner: task store, command library, in-memory run status, progress tracking, diagnosis fire-and-forget, the analyze / update routes, the over-50-line warning, fresh-project seeding |
+| `report_render.js` | report HTML and data-JS templates plus the Node-side chart-spec builder |
+| `figs_export.js` | headless per-chart PNG export (jsdom + the bundled plotly + resvg) over the same chart specs |
+| `safetyrules.js` | the always-on pre-execute gate |
+| `globalstore.js` | plugin-global store (`~/.dsh/harnessams.json`): node toolchain pins, local facts, display settings |
+| `forkdetect.js` | fork detection from the child log's end-seed marker, without chasing the branch point |
+
+## `server/`
+
+| File | Role |
+|---|---|
+| `dashboard.js` | report file resolution and payloads: each report's own directory is the boundary, MIME by extension, realpath fence |
+| `dashorigin.js` | the plugin-owned listener report documents are served from: the web server's bind address, an OS-chosen port, a per-process token leading the path, `Content-Security-Policy: sandbox allow-scripts`, no cookies, no request-header logging |
+| `machines.js` | read-only projection of the dsh-ssh host registry (`ssh_list`), no credentials |
+| `progress.js` | `/api/progress` and `/api/progress-summary` file reads behind the tool cards |
+| `progressRemote.js` | remote live progress for the `batch_poll` card |
+| `remotebrowse.js` | remote directory browser: the initial level walks staged draft root -> `settings.remote_root` -> remote `$HOME`, an unlistable rung falls to the next and the last rung carries a `fallback` flag |
+
+## `tools/`
+
+| File | Tools |
+|---|---|
+| `batch.js` | `batch_submit`, `batch_poll` |
+| `gen_report.js` | `gen_sweep_report`, `register_report` |
+| `selfcheck.js` | `harnessams_selfcheck` (actions `run` / `status` / `stop` / `env` / `save_agentsmd`, optional `settings` write) |
+| `trash.js` | `safe_trash` |
+| `automation.js` | `config_automation`, `run_automation`, `local_exec` |
+
+## `client/`
+
+| File | Role |
+|---|---|
+| `client.js` | the whole browser half as one classic script registered on `window.__ModuleLoader__` (combo-loaded classic scripts cannot import siblings, so there is no build chain and no second file); locale-owned copy in the `L = { zh, en }` dictionary; every console section wrapped in the error boundary |
+| `noUI.js` | the non-UI twin dictionary `NOUI = { zh, en }`: one `'key': 'text',` entry per line, literal text, `noUI(key)` returns a fresh `{en, zh}` pair and throws on an unknown key; product copy that reaches the user from the host half lives here, never inline and never escaped |
+
+## Data directories
+
+`assets/` (the project's single master `plotly.min.js` plus `THIRD_PARTY_NOTICES.md`), `locale/` (`en.json`, `zh.json` plugin-manager metadata), `scripts/selfcheck/` (`selfcheck_verify.py`, the verify script that runs where the data sits), `selfcheck/golden/` (the analytic psfascii dataset for `simulator=none`), `skills/` (the six bundled skills), `cordis.patch.yml`, `package.json`.
+
+## Contracts that span modules
+
+1. **Session identity**: every per-session store write keys on the effective session id - `exec.agent.id`, or a delegated subagent's topmost user-visible ancestor through `subagent.js`. The store stays keyed by user-visible sessions only.
+2. **Relative tool arguments** resolve against the calling session's project root through `anchorToolPath`; a nested pre-check receives the anchored absolute path.
+3. **Working forms**: `SCHEDULE_FORMS` is the only source for which of the six `cluster_env` x `scheduler` forms needs `machine_id` and `remote_root` and which chain it runs; validation, the self-check chain choice and the submit-side local / remote decision all read it, and the client mirrors only the two row-visibility predicates (it cannot import server modules).
+4. **Settings write face**: exactly one - the `harnessams_selfcheck` `settings` argument (full or partial, merged key by key, validated and written before the action runs), reached by the UI through `POST /api/tool`. `GET /api/project-settings` is table-init only.
+5. **dsh-ssh consumption**: only `ssh_list` / `ssh_exec` / `ssh_upload` / `ssh_download`, all through `channel/remote.js`. Results are structured values on `result.value` and connect or channel failures arrive as values, not throws; `tools.execute` requires the batch input shape with a signal. A broken connection replays a non-idempotent exec up to three times, so submit commands carry marker + flock guards and `overwrite: true` clears stale markers and tags the fresh ones. `ssh_download` is single-file and the upload tool has no `recursive`.
+6. **Submit contract**: every scheduler is a quick launch (stage the run directory, start the worker, verify startup, record the job file, return a non-terminal state) and all monitoring goes through `batch_poll`. A model call's remote submit runs as a `ctx.jobs` task coordinated by `bgsubmit.js`; the job file goes `submitting` -> the complete record or `submit_failed` with `step` / `error`. Terminal verdicts are artifact-driven and failure-first: a `sweep_progress.json` with `status: failed`, a bjobs `EXIT` / `ZOMBI` line, or an `errlog.txt` in the run directory each decide `failed` before any other signal, and `partial` is terminal for that submission.
+7. **Report pipeline**: `report_render.chartSpecs()` feeds both the browser page and `figs_export.js`; each report owns its data directory `SimResults/<report base name>/`; registration targets the calling session and `register: false` opts out. The document is served by `dashorigin.js` while file resolution stays in `dashboard.js`.
+8. **Self-check runs** land in `<project>/.harnessams/selfcheck/<runId>/`. A clean run's artifacts are deleted at finalize, a diagnosed or failed run keeps its evidence, the next run's start cleans historical evidence, and `selfcheck_run.json` always survives. Finalize re-syncs the AGENTS.md block unconditionally, so the recorded self-check facts can never go stale.
+9. **Automation**: the task store is `.harnessams/automation.json` and the command library `.harnessams/automation/`; run status is process memory (`RUN_MEMORY`) and never a disk record. A local task calls one host-scope registered tool per non-comment line with the project injected; `local_exec` is automation-internal and a caller gate rejects a direct model call.
+10. **Safety gate**: `safetyrules.js` is always on, not config-gated and without an escape hatch - a standalone ssh token in any `bash` / `pwsh` / `local_exec` command is denied, PDK strings in `read` / `ssh_download` paths or `local_exec` commands are denied, a `dsh-ssh.json` string in any command or in a `read` / `ssh_upload` / `ssh_download` path is denied, and a PDK string in a `bash` / `pwsh` / `ssh_exec` command is an ask handed to `ctx.approval`.
+11. **Python**: precedence is the per-call `remote_python` argument, then the project pin, then the SmartAnaSim resolver; when no interpreter is resolved the local verify falls back to the in-process computation.
+12. **Routes**: `ctx.webServer.register(route)` takes a single argument and returns the disposer - an effect must `return` it.
