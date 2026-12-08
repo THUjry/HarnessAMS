@@ -1,4 +1,4 @@
-// In-flight poll frames keyed by tool call id (D-004): while a blocking
+// In-flight poll frames keyed by tool call id (§4.1): while a blocking
 // batch_poll call ticks, every parsed frame is published here under the
 // call's exec.callId — the host mints that id at dispatch (the dsh-tools
 // pipeline) and the session card's toolview owner carries the same one, so

@@ -17,7 +17,7 @@
 //     internal by a caller gate (a model's direct call is rejected); the
 //     always-on red lines (raw ssh, PDK strings, the dsh-ssh.json store)
 //     watch its command; a shell command may write files.
-// Session anchoring follows the D-003 precedent (exec.agent.id ≡ sessionId,
+// Session anchoring follows the §2.2 precedent (exec.agent.id ≡ sessionId,
 // a delegated subagent resolves to its topmost user-visible ancestor via
 // src/subagent.js); resolveProjectTool (core/project.js) is the one project
 // anchor — run_automation deliberately takes NO project argument (the key

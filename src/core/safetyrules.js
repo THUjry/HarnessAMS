@@ -1,7 +1,7 @@
 // Basic execution-safety gate: a tools/pre-execute waterfall listener with
 // always-on rules — four deny red lines plus one ask line. Fixed rules,
 // deliberately NOT config-gated and with no escape hatch — the tiered
-// remoteExecGate (D-007) is a separate, still-unimplemented design for the
+// remoteExecGate (§7.5) is a separate, still-unimplemented design for the
 // remote command surface. Every rule follows the pre-execute method: the
 // decision reason reaches the model as the tool result or the approval
 // prompt (why it is gated + what to do instead), and anything the rules do

@@ -9,14 +9,14 @@
 //   automation/     — the SHARED command library: plain .txt files, FLAT,
 //     deliberately decoupled from tasks — one file may back several tasks
 //     (cross-task reuse), and a task's `files` list is just references.
-// The store follows the sessions.json discipline (D-003): versionless, LENIENT
+// The store follows the sessions.json discipline (§2.3): versionless, LENIENT
 // read (invalid entries / command names / mode values skipped or defaulted
 // with surfaced warnings, unknown fields ride through), STRICT write (the
 // entry being written is fully validated; the merge base is the lenient view
 // so a skipped entry self-heals off disk on the next write).
 // The automation key is minted at creation: the creating session's id (a
 // delegated subagent resolves to its topmost user-visible ancestor,
-// src/subagent.js — D-003) plus a yymmddhhmmss local stamp; a same-second
+// src/subagent.js — §2.2) plus a yymmddhhmmss local stamp; a same-second
 // collision gets a numeric suffix.
 // Running is stateless ON DISK: no run records ever land in automation.json —
 // the last run's status/result lives in PROCESS MEMORY only (RUN_MEMORY
@@ -34,7 +34,7 @@
 // Both the sidebar's POST /api/automation/run and the run_automation tool
 // land here. Abort follows the channel contract: the caller's signal races
 // each call and rides the batch input (remote: KILL + channel close
-// best-effort, an aborted command may orphan — D-004; local: an aborted race
+// best-effort, an aborted command may orphan — §3.7; local: an aborted race
 // means the tool call may or may not have taken effect). Post-run: the result
 // payload feeds RUN_MEMORY (the sidebar status column and its detail dialog
 // read it); a FAILED run of an auto_analysis task consumes the reserved seam —
@@ -457,7 +457,7 @@ export async function updateAutomation(workspacePath, { key, name, description, 
     auto_analysis: auto_analysis != null ? auto_analysis : (cur.auto_analysis === true ? true : null),
   })
   if (v.error) return { error: v.error, code: 400 }
-  // unknown fields of the stored entry ride through the update (D-003)
+  // unknown fields of the stored entry ride through the update (§2.3)
   const entry = { ...cur, ...v.value, updated_at: new Date().toISOString() }
   const automations = [...store.automations]
   automations[idx] = entry

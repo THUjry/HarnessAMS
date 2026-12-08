@@ -23,7 +23,7 @@
 // core/settings.js) picks the chain: in-cluster scheduler=local is the LOCAL
 // chain on this host; every other form is a remote chain. The remote chains
 // follow the project's working environment (cluster_env,
-// D-001): out-of-cluster everything crosses dsh-ssh through run._priv.alias;
+// §4.1): out-of-cluster everything crosses dsh-ssh through run._priv.alias;
 // in-cluster LSF has NO alias — the batch tools submit locally, and this
 // module's own parse/verify/upload/download become local copies and
 // ctx.shell executions on the shared filesystem (runChannel below).
@@ -144,7 +144,7 @@ const TOTAL_BUDGET_MS = 30 * 60_000
 const POLL_INTERVAL_MS = 5_000
 const POLL_BUDGET_MS = 10 * 60_000
 // The 2 s worker-start gate (2026-11-26 ruling): after a detached ssh submit
-// (D-004) the worker only writes sweep_progress.json once it is actually
+// (§6.2) the worker only writes sweep_progress.json once it is actually
 // sweeping, and full batch_poll rounds through that window are heavyweight
 // and progress-blind — the gate probes the file's existence directly every
 // 2 s instead, then hands over to the poll loop.
@@ -504,7 +504,7 @@ export async function startSelfcheck(ctx, { sessionId, project, lang }) {
   } catch (e) {
     return { error: `workspace_config.json unreadable: ${e?.message ?? e}`, code: 400 }
   }
-  // D-002: reconcile json ← AGENTS.md BEFORE the prefill — a hand-edited block
+  // §2.3: reconcile json ← AGENTS.md BEFORE the prefill — a hand-edited block
   // (the agent's natural config-edit route) adopts here so the run submits
   // under the edited values; invalid rows warn into the run record and keep
   // the json values (agent semantics: a run is not a save, nothing blocks).
@@ -514,7 +514,7 @@ export async function startSelfcheck(ctx, { sessionId, project, lang }) {
     if (rec.settings) settings = rec.settings
     if (rec.warnings?.length) reconcileWarnings.push(...rec.warnings)
   } catch { /* keep the settings as read */ }
-  // D-003/D-002 prefill: null pins and python facts heal from the
+  // §2.3 prefill: null pins and python facts heal from the
   // plugin-global memories before anything runs, so the run submits under the
   // paths the AGENTS.md yaml will claim (best-effort — an unreadable memory
   // keeps what was just read)
@@ -952,7 +952,7 @@ async function orchestrate(run) {
       : `worker on this host (${settings.cluster_env}, scheduler=${settings.scheduler})`
     c2.detail = `env=${settings.cluster_env}, simulator=${sim}`
       + (run.scope.scheduler ? `, scheduler=${run.scope.scheduler}` : '')
-      // the toolchain this run really submits with (D-006): the pins, or the
+      // the toolchain this run really submits with (§7.1): the pins, or the
       // bare default the batch tools fall back to
       + `, toolchain python=${settings.remote_python ?? (mode === 'remote' ? DEFAULT_REMOTE_PYTHON : 'the SmartAnaSim-resolved python')}`
       + `${settings.remote_python ? '' : ' (unpinned)'}`
@@ -1121,7 +1121,7 @@ async function localChain(run, sim) {
         const { state, last } = await pollBatchToTerminal(run, ctx, { runDir, label: `local ${topo}`, stepRef })
         const prog = await fsp.readFile(path.join(runDir, 'sweep_progress.json'), 'utf8')
           .then((t) => JSON.parse(t)).catch(() => null)
-        // toolchain telemetry (D-006/D-003): the local worker records its own
+        // toolchain telemetry (§7.1): the local worker records its own
         // interpreter + resolved spectre too — the in-cluster pin this run used
         if (prog?.toolchain && !run._priv.toolchainTelemetry) run._priv.toolchainTelemetry = prog.toolchain
         const total = Number(prog?.total_points) || 0
@@ -1264,7 +1264,7 @@ function remoteDirFor(run, topo, scheduler) {
 // ssh-exec bypass is user-approved for exactly this gate (2026-11-26); the
 // monitoring channel itself stays batch_poll. Out-of-cluster the probe
 // crosses dsh-ssh (execRemote through runChannel — the cancel signal rides
-// it, D-004); in-cluster scheduler=ssh shares the cluster filesystem, so a
+// it, §3.7); in-cluster scheduler=ssh shares the cluster filesystem, so a
 // local stat is the same fact with zero traffic. Fails the topology after
 // GATE_CHANNEL_FAILURES consecutive channel-level errors (no exit code /
 // timed out / tool error — exit 1 is "not present yet", not a failure), or
@@ -1313,8 +1313,8 @@ async function waitForWorkerProgress(run, step, topo, staging) {
 // The remote chains' exec/transfer channel — the shared channel matrix
 // builder (channel/remote.js buildChannel): exec follows the alias (over
 // dsh-ssh when one is configured, else the official local ctx.shell seam),
-// transfers cross ssh only out-of-cluster (D-001). The run's cancel
-// controller signal rides every call (D-004 discipline): the self-check stop
+// transfers cross ssh only out-of-cluster (§4.1). The run's cancel
+// controller signal rides every call (§3.7 discipline): the self-check stop
 // then settles in-flight remote execs at once (dsh-ssh KILL + close /
 // ctx.shell kill) instead of waiting out their budgets — previously the
 // signal only reached the callTool-invoked batch tools, not these direct
@@ -1395,7 +1395,7 @@ async function remoteSpectreChain(run) {
       const staging = path.join(run.runDir, 'remote', topo)
       if (scheduler !== 'lsf') {
         // the worker-start gate: a detached submit (ssh, or the out-of-cluster
-        // local run — D-004) returns before
+        // local run — §6.2) returns before
         // the worker sweeps, so wait for the first progress marker with 2 s
         // direct probes, THEN poll — and the poll loop below runs ssh chains
         // to a terminal state exactly like lsf (the old one-round ssh break
@@ -1415,7 +1415,7 @@ async function remoteSpectreChain(run) {
         { runDir: staging, machineId: settings.machine_id, label: `polling ${topo}`, stepRef: step })
       const prog = await fsp.readFile(path.join(staging, 'sweep_progress.json'), 'utf8')
         .then((t) => JSON.parse(t)).catch(() => null)
-      // toolchain telemetry (D-006/D-003): the worker records the interpreter
+      // toolchain telemetry (§7.1): the worker records the interpreter
       // and spectre the JOB really got — harvest it for the finalize auto-pin
       if (prog?.toolchain && !run._priv.toolchainTelemetry) run._priv.toolchainTelemetry = prog.toolchain
       const fetchedOk = state === 'completed' || (prog?.status === 'completed' && Number(prog.succeeded) === 9)
@@ -1570,7 +1570,7 @@ async function remoteGoldenChain(run) {
   // RN1 — upload the golden run trees + the verify script + the standalone psf
   // parser (spectre_psf_parse.py is stdlib-only, so it runs from the batch
   // dir without the whole scripts tree); in-cluster this "upload" is a local
-  // copy on the shared filesystem (D-001)
+  // copy on the shared filesystem (§4.1)
   const uploadStep = await timedStep(run, {
     section: 'remote', item: `golden upload (${via})`, settingColumn: 'machine',
   }, async () => {
@@ -1627,7 +1627,7 @@ async function remoteGoldenChain(run) {
 // ---------------------------------------------------------------------------
 
 // A green run pins the toolchain it MEASURED and remembers it per node
-// (2026-11-25, D-006/D-003): the worker's sweep_progress.json telemetry is
+// (2026-11-25, §7.1): the worker's sweep_progress.json telemetry is
 // what the job really ran under — sys.executable and the resolved spectre —
 // never a guess. An EXPLICIT pin stays as configured (it may be a launcher
 // whose sys.executable is the binary behind it); the measurement fills the
@@ -1649,7 +1649,7 @@ export async function autoPinToolchain(run) {
   const unpinned = (key) => stored[key] == null || stored[key] === ''
   if (unpinned('remote_python') && tel.python && normalizePin(tel.python, 'remote_python').value) patch.remote_python = tel.python
   if (unpinned('remote_spectre_cmd') && tel.spectre && normalizePin(tel.spectre, 'remote_spectre_cmd').value) patch.remote_spectre_cmd = tel.spectre
-  // D-008: the numpy tri-state of the interpreter that ran the worker (the
+  // §6.2: the numpy tri-state of the interpreter that ran the worker (the
   // worker probes it at startup — yes / fallback / no); it lands alongside
   // the pins it describes
   if (NUMPY_STATES.includes(tel.numpy)) patch.remote_python_numpy = tel.numpy
@@ -1671,7 +1671,7 @@ export async function autoPinToolchain(run) {
   }
 }
 
-// D-008: THIS host's python facts (version + executable + the numpy tri-state,
+// §6.2: THIS host's python facts (version + executable + the numpy tri-state,
 // the SmartAnaSim resolver's own probe) persist into the settings AND the
 // plugin-global local memory — the finalize sync right after renders the fresh
 // rows, and fresh projects on this machine prefill from the memory.
@@ -1760,9 +1760,9 @@ function finalize(run) {
   }
   // the auto-pin must land BEFORE the AGENTS.md sync — the yaml then renders
   // with the just-measured pins, not the nulls the run started with.
-  // D-002 order: (1) reconcile json ← AGENTS.md — a hand-edit made DURING the
+  // §2.3 order: (1) reconcile json ← AGENTS.md — a hand-edit made DURING the
   // run would otherwise be clobbered by this re-render (non-pin keys keep the
-  // edit; pin keys keep the measurement below, D-006); (2) auto-pin the
+  // edit; pin keys keep the measurement below, §7.1); (2) auto-pin the
   // measured toolchain + the remote numpy tri-state; (3) render ONCE right
   // after the pins; (4) measure the local python facts; (5) re-render.
   // Step 3 exists because the local-facts probe spawns python twice with a

@@ -1,5 +1,5 @@
 // Remote live progress for the batch_poll session card (client.js useSimProgress,
-// D-004): reads the batch's own progress files on the executing side — over the
+// §4.1): reads the batch's own progress files on the executing side — over the
 // dsh-ssh exec funnel (every out-of-cluster job, the login-node local run
 // included), or locally through the ctx.shell seam for an in-cluster
 // LSF job (no machine in the job file; bjobs and the progress files live on
@@ -16,7 +16,7 @@
 // exec channel per TTL window — comfortably under the ~10-channel MaxSessions
 // budget of one shared connection. Failures resolve to { unreachable: true }
 // (HTTP 200) so the card keeps its last frame plus a dim note instead of going
-// blank — the D-004 rule: a visible card at every moment, placeholder never.
+// blank — the §4.1 rule: a visible card at every moment, placeholder never.
 // The callId fast path comes first: a card whose own batch_poll call is in
 // flight passes that call's id (exec.callId) and is served the tool's latest
 // published frame from the in-flight store (core/pollframes.js) — zero exec

@@ -8,7 +8,7 @@
 //     dialog take the foreground even though a background host spawned it;
 //     exit 0 = chosen path on stdout, exit 2 = cancel); linux falls to
 //     zenity/kdialog (mirroring the host's own arms). Direct
-//     node:child_process spawn, never ctx.shell — the open-local D-008
+//     node:child_process spawn, never ctx.shell — the §6.3 open-local
 //     lesson: the sandboxed runner refuses launcher shapes on hosts whose
 //     workspace ACLs differ.
 //   browseDir(target, fallback) — the self-made one-level listing behind
