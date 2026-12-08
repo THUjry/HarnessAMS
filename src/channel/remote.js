@@ -2,7 +2,7 @@
 // server surfaces (the single remote channel since the dsh-remote retirement,
 // 2026-11-14; selection evidence = the docs/sshStudy selection conclusion (2026-11-13)).
 //
-// Coupling contract (@linxin666/dsh-ssh 0.4.18, exact-pinned in the web
+// Coupling contract (@linxin666/dsh-ssh 0.4.22, exact-pinned in the web
 // profile; tool shapes re-verified against the installed package's src/tools.ts):
 //   - only ssh_list / ssh_exec / ssh_upload / ssh_download are consumed;
 //   - zero gating: no agent/binding context is needed — every call targets an

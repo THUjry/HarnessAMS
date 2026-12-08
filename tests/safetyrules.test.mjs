@@ -53,7 +53,7 @@ test('safetyrules: ssh-shaped tokens that are not the ssh binary do not trip the
     'grep -c ssh_exec sessions.jsonl',
     'cat notes.ssh today',
     'less ssh.conf',
-    'dsh plugin --profile web add @linxin666/dsh-ssh@0.4.20',
+    'dsh plugin --profile web add @linxin666/dsh-ssh@0.4.22',
   ]
   for (const command of commands) {
     for (const name of ['bash', 'pwsh']) {
@@ -142,7 +142,7 @@ test('safetyrules: a dsh-ssh.json string is denied on every watched command and 
 
 test('safetyrules: plugin and file names near dsh-ssh.json do not trip the credential rule', () => {
   for (const command of [
-    'dsh plugin --profile web add @linxin666/dsh-ssh@0.4.20',
+    'dsh plugin --profile web add @linxin666/dsh-ssh@0.4.22',
     'cat dsh-ssh-config.txt',
     'cat ssh.json',
     'ls dsh_ssh.json',

@@ -38,7 +38,7 @@
 //      anywhere, in or out of the host, is a leak — not only an
 //      into-context one. The match is the literal filename,
 //      case-insensitive; the plugin name and its versioned or config-like
-//      neighbors (`dsh-ssh`, `dsh-ssh@0.4.20`, `dsh-ssh-config.txt`) do
+//      neighbors (`dsh-ssh`, `dsh-ssh@0.4.22`, `dsh-ssh-config.txt`) do
 //      not trip. Writes outside the workspace remain the sandbox's job,
 //      exactly as with the PDK rows; and like every string gate this is a
 //      cost-raiser, not a cryptographic boundary — glob or concatenation
