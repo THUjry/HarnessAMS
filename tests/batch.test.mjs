@@ -644,11 +644,11 @@ test('batch_submit enforces the session max-points-per-scan gate', async () => {
 // The subagent anchoring policy (src/subagent.js). A delegated
 // subagent's own id is never workspace-accounted; its effective id is the
 // topmost user-visible ancestor, so the scan-size gate reads the USER session's
-// limit and the nested pre-check call carries the USER session's id. The
-// fixture drops makeCtx's explicit `project` injection and accounts only the
-// ancestor session in the registry — the lineage walk is the only way
+// limit and the nested pre-check call carries the USER session's confirmed
+// table. The fixture drops makeCtx's explicit `project` injection and accounts
+// only the ancestor session in the registry — the lineage walk is the only way
 // through.
-test('batch_submit anchors a subagent call on the ancestor session (gate + nested pre-check id)', async () => {
+test('batch_submit anchors a subagent call on the ancestor session (gate + nested pre-check table)', async () => {
   const base = tmp('hams-sub-')
   const scriptsRoot = path.join(base, 'scripts')
   fs.mkdirSync(path.join(scriptsRoot, 'spectre'), { recursive: true })
@@ -665,9 +665,13 @@ test('batch_submit anchors a subagent call on the ancestor session (gate + neste
     },
   }, null, 2))
   const sessionsFile = path.join(root, '.harnessams', 'sessions.json')
+  const table = {
+    rcl: { r: [0.1, 1e6], c: [1e-15, 1e-6], l: [1e-13, 1e-8] },
+    mult: { nf: [1, 128], m: [1, 1000] }, nf_warn: 64, unit_check: false,
+  }
   const writeSessions = (limit) => fs.writeFileSync(sessionsFile, JSON.stringify({
     version: 2,
-    sessions: { 'sess-user': { display: 'session', reports: [], max_points_per_scan: limit } },
+    sessions: { 'sess-user': { display: 'session', reports: [], max_points_per_scan: limit, check_params: table } },
   }, null, 2))
   try {
     const cpf = Array.from({ length: 111 }, (_, i) => String(i + 10)) // 111 x 2 = 222 points
@@ -693,7 +697,7 @@ test('batch_submit anchors a subagent call on the ancestor session (gate + neste
     }, exec), /max points per scan: 222 > 100/)
     assert.equal(ctx.calls.length, 0, 'the reject happens before anything is staged')
     // raise the user session's limit and submit through: the nested
-    // spectre_pre_check call must carry the ANCESTOR session id
+    // spectre_pre_check call must carry the ANCESTOR session's table
     writeSessions(250)
     const res = await tool(ctx, 'batch_submit').execute({
       run_dir: run, remote_dir: 'batch1', worker: 'spectre/spectre_sweep_worker.py',
@@ -701,7 +705,7 @@ test('batch_submit anchors a subagent call on the ancestor session (gate + neste
     assert.equal(res.ok, true, JSON.stringify(res))
     const preCheck = ctx.calls.find((c) => c.name === 'spectre_pre_check')
     assert.ok(preCheck, 'the built-in gate ran')
-    assert.equal(preCheck.arguments.session_id, 'sess-user')
+    assert.deepEqual(preCheck.arguments.check_params, table)
   } finally {
     restoreEnv()
     fs.rmSync(base, { recursive: true, force: true })
@@ -863,12 +867,12 @@ test('batch_submit runs the SmartAnaSim netlist pre-check before staging', async
       worker: 'spectre/spectre_sweep_worker.py',
     }, { agent: { id: 'session-aaaa1111-2222-3332-4444-555555555555' } })
     assert.equal(res.ok, true, JSON.stringify(res))
-    // the check ran BEFORE any staging, and the session id rode along so the
-    // check-param chain resolves the calling session's confirmed table
+    // the check ran BEFORE any staging; the session has confirmed no table,
+    // so nothing rides along and the engine runs on its built-in defaults
     const pre = ctx.calls.find((c) => c.name === 'spectre_pre_check')
     assert.ok(pre, 'the pre-check ran')
     assert.equal(pre.arguments.run_dir, run)
-    assert.equal(pre.arguments.session_id, 'session-aaaa1111-2222-3332-4444-555555555555')
+    assert.equal(pre.arguments.check_params, undefined)
     assert.ok(ctx.calls.findIndex((c) => c.name === 'spectre_pre_check')
       < ctx.calls.findIndex((c) => c.name === 'ssh_upload'), 'check precedes uploads')
     // pre-check warnings ride into the submit result

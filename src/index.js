@@ -59,7 +59,7 @@ import { initProjectStorage, healFromGlobalMemory, readSettings, declarePlotlyUr
 import { reconcileSettings } from './core/reconcile.js'
 import { parseFacts } from './core/agentsmd.js'
 import { getFreshMin, setFreshMin } from './core/globalstore.js'
-import { readCheckParams } from './core/checkparams.js'
+import { defaultCheckParams } from './core/checkparams.js'
 import { registerSafetyGate } from './core/safetyrules.js'
 import { remoteBrowse, remoteMkdir } from './server/remotebrowse.js'
 import { serveAsset, assetsStatus } from './server/assets.js'
@@ -733,9 +733,9 @@ async function handle(req, res, ctx, dashOrigin = null) {
   if (route === '/api/session-config') {
     // Per-session config (sessions.json): GET returns the whole map (the
     // sidebar hydrates its per-session entries from it), plus
-    // - fallback_params: project-file∪built-in defaults — the greyed ghost
-    //   values behind the check sub-view and the effective params for any
-    //   session that has not confirmed its own table;
+    // - fallback_params: the built-in defaults — the greyed ghost values
+    //   behind the check sub-view and the effective params for any session
+    //   that has not confirmed its own table;
     // - fork: computed ONLY while the asking session has no entry yet (the
     //   client's first-seen flow splits copy-vs-empty on it; an existing entry
     //   is the tombstone that stops re-detection).
@@ -743,8 +743,7 @@ async function handle(req, res, ctx, dashOrigin = null) {
     const { project, reason } = sessionProject(ctx.workspaceRegistry, sessionId)
     if (!project) { json(404, { error: reason ?? 'no project for session' }); return }
     const store = await readSessionConfigs(project.path)
-    let fallback_params
-    try { ({ params: fallback_params } = await readCheckParams(project.path)) } catch { /* corrupt file -> defaults */ }
+    const fallback_params = defaultCheckParams()
     let fork
     if (sessionId && !store.sessions[sessionId]) fork = isForkSession(sessionId)
     json(200, { ok: true, project, ...store, fallback_params, ...(fork !== undefined ? { fork } : {}) })

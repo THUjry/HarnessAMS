@@ -1,48 +1,14 @@
-// Check-parameters storage + API contract (per-session): module
-// read/validate semantics (the project file is the FALLBACK
-// layer) and /api/session-config carries fallback_params (+ the sessions
-// map with per-session confirmed tables).
+// Check-parameters contract (per-session): the session-table validator and
+// /api/session-config, which carries fallback_params (the built-in defaults)
+// beside the sessions map with the confirmed tables.
 // Run: bare `node --test` from the repo root.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, rm, readFile, writeFile, mkdir } from 'node:fs/promises'
+import { mkdtemp, rm } from 'node:fs/promises'
 import path from 'node:path'
 import { registerRoutes, callGet, testsWorkspace } from './helpers.mjs'
 import { writeSessionConfig } from '../src/core/project.js'
-import {
-  defaultCheckParams, validateCheckParams, readCheckParams, checkParamsPath,
-} from '../src/core/checkparams.js'
-
-test('checkparams: defaults on missing file, per-key fallback on a corrupted one', async () => {
-  const dir = await mkdtemp(path.join(testsWorkspace(), 'hams-chk-'))
-  try {
-    // missing file = the built-in defaults, not an error
-    let r = await readCheckParams(dir)
-    assert.deepEqual(r.params, defaultCheckParams())
-    assert.ok(r.defaults)
-    assert.equal(r.params.nf_warn, 50)
-    // hand-edited off-spec values fall back per-key; valid ones survive
-    await mkdir(path.join(dir, '.harnessams'), { recursive: true })
-    await writeFile(checkParamsPath(dir), JSON.stringify({
-      rcl: { r: [1, 10], c: 'nope', l: [5, 1] },
-      mult: { nf: [2, 64], m: [0, 10] },
-      nf_warn: 80,
-      unit_check: 'yes',
-    }), 'utf8')
-    r = await readCheckParams(dir)
-    assert.deepEqual(r.params.rcl.r, [1, 10])
-    assert.deepEqual(r.params.rcl.c, defaultCheckParams().rcl.c)
-    assert.deepEqual(r.params.rcl.l, defaultCheckParams().rcl.l) // min>max -> default
-    assert.deepEqual(r.params.mult.nf, [2, 64])
-    assert.deepEqual(r.params.mult.m, defaultCheckParams().mult.m) // min<=0 -> default
-    assert.equal(r.params.unit_check, true) // non-boolean -> default
-    assert.equal(r.params.nf_warn, 80) // a valid threshold survives
-    // an off-spec threshold falls back per-key like the pairs
-    await writeFile(checkParamsPath(dir), JSON.stringify({ nf_warn: 'nope' }), 'utf8')
-    const r2 = await readCheckParams(dir)
-    assert.equal(r2.params.nf_warn, 50)
-  } finally { await rm(dir, { recursive: true, force: true }) }
-})
+import { defaultCheckParams, validateCheckParams } from '../src/core/checkparams.js'
 
 test('checkparams: validateCheckParams rejects bad shapes, accepts good ones', () => {
   const good = defaultCheckParams()
@@ -79,24 +45,13 @@ test('per-session table + fallback_params ride /api/session-config', async () =>
     const base = 'http://127.0.0.1/harnessams/api/session-config'
     // unknown session -> 404
     assert.equal((await callGet(handler, base + '?sessionId=nope')).code, 404)
-    // no project file -> fallback_params = built-in defaults; the asking
-    // session has no entry yet -> a fork verdict is computed (fail-open false
-    // for a sid with no DSH log)
+    // fallback_params = the built-in defaults; the asking session has no
+    // entry yet -> a fork verdict is computed (fail-open false for a sid with
+    // no DSH log)
     const g1 = await callGet(handler, base + '?sessionId=s1')
     assert.equal(g1.code, 200)
     assert.deepEqual(g1.body.fallback_params, defaultCheckParams())
     assert.equal(g1.body.fork, false)
-    // a project-level file shifts the fallback (hand-editable baseline)
-    await mkdir(path.join(dir, '.harnessams'), { recursive: true })
-    await writeFile(checkParamsPath(dir), JSON.stringify({
-      rcl: { r: [1, 100], c: [1e-15, 1e-6], l: [1e-13, 1e-8] },
-      mult: { nf: [1, 64], m: [1, 1000] },
-      nf_warn: 80,
-    }), 'utf8')
-    const g2 = await callGet(handler, base + '?sessionId=s1')
-    assert.deepEqual(g2.body.fallback_params.rcl.r, [1, 100])
-    assert.deepEqual(g2.body.fallback_params.mult.nf, [1, 64])
-    assert.equal(g2.body.fallback_params.nf_warn, 80)
     // once the session HAS an entry, no fork verdict is carried (tombstone)
     const sid = 'session-sess1111-2222-3332-4444-555555555555'
     await writeSessionConfig(dir, sid, {
@@ -106,6 +61,7 @@ test('per-session table + fallback_params ride /api/session-config', async () =>
     const g3 = await callGet(handler, base + '?sessionId=' + sid)
     assert.equal(g3.body.sessions[sid].check_params.unit_check, false)
     assert.equal(g3.body.sessions[sid].check_params.nf_warn, 64)
+    assert.deepEqual(g3.body.fallback_params, defaultCheckParams())
     assert.equal(g3.body.fork, undefined)
   } finally { await rm(dir, { recursive: true, force: true }) }
 })

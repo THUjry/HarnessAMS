@@ -168,6 +168,23 @@ async function maxPointsPerScan(projectPath, sessionId) {
   }
 }
 
+// The calling session's confirmed check table (its sessions.json entry) —
+// what the submit-side pre-check takes as its `check_params` argument. A
+// session that has not confirmed one yields undefined: the engine then runs
+// on its built-in defaults. Fail-open like the scan-size ceiling above;
+// `projectPath` is the session-resolved project root.
+async function sessionCheckParams(projectPath, sessionId) {
+  try {
+    if (!sessionId || !projectPath) return undefined
+    const { readSessionConfigs } = await import('../core/project.js')
+    const store = await readSessionConfigs(projectPath)
+    const table = store.sessions?.[sessionId]?.check_params
+    return table && typeof table === 'object' ? table : undefined
+  } catch {
+    return undefined
+  }
+}
+
 // The suite's own Spectre worker (ships with SmartAnaSim): the only worker
 // the remote_spectre_cmd pin is passed to — custom workers keep their own
 // argument contract.
@@ -843,7 +860,7 @@ export function batchTools(ctx) {
         }
         // Netlist pre-check (§5.3): the SmartAnaSim spectre_pre_check tool
         // validates the hand-written run directory before anything is staged —
-        // the check families and the check-param chain live there (pure JS, so
+        // the check families and the parameter merge live there (pure JS, so
         // this path needs no local python). Fail-closed on errors (fix the
         // netlist, or consciously re-submit with no_pre_check: true), fail-open
         // when the tool is not registered, warnings ride along into the result.
@@ -861,9 +878,12 @@ export function batchTools(ctx) {
               + '(install/enable the SmartAnaSim plugin)')
           } else {
             // the anchored absolute dir: the nested call carries no agent id,
-            // so the pre-check tool cannot anchor a relative path itself
+            // so the pre-check tool cannot anchor a relative path itself, and
+            // it reads no store: the session's confirmed table rides along as
+            // the engine's `check_params` argument
             const preArgs = { run_dir: runDir }
-            if (sid) preArgs.session_id = sid
+            const confirmed = await sessionCheckParams(projectPath, sid)
+            if (confirmed) preArgs.check_params = confirmed
             const pre = await callTool(ctx, 'spectre_pre_check', preArgs, { timeoutMs: 30_000, signal: turnSignal })
             if (pre.isError || pre.value?.ok === false) {
               const detail = (Array.isArray(pre.value?.errors) && pre.value.errors.length
