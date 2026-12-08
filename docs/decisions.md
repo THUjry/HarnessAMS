@@ -43,7 +43,7 @@ Two corollaries, both of which exist because of real failures:
 ### 2.2 The session is the core
 
 - **The session is the only work unit, and every piece of state is keyed by it.** The session entry holds the display name, registered reports, the selected dashboard report, check parameters, the PNG-export flag and the points-per-scan cap; it is merged per session, trimmed to 200 entries, and a new session starts empty. Report registration and automation entry keys hang off the session too.
-- **Identity:** the executing agent's id *is* the session id, and it reaches every worker through the environment. Check parameters resolve built-in defaults ← the project's `check_params.json` ← the session's table.
+- **Identity:** the executing agent's id *is* the session id, and it reaches every worker through the environment. Check parameters are the built-in defaults with the session's confirmed table merged over them; `batch_submit` hands that table to the pre-check explicitly, and the engine reads no store.
 - **The effective session is the topmost user-visible session.** A delegated subagent walks up to its first non-subagent ancestor, and every session-keyed store shares that rule — so a report produced by a delegated run lands in the session you can actually see. A fork carries no parent link; the only durable signal is the end-seed marker inherited in the child session's log, so a fork copy takes the last-active session's current snapshot — deliberately independent of the branch point — and only when the asking session has no entry of its own.
 - **The PNG-export flag and the points-per-scan cap are the session's own options**, and the UI is their only write face. The sidebar's top level is exactly "project overview + this session" (the latter being dashboard + check parameters); the task concept is retired.
 
@@ -159,11 +159,11 @@ A project is either *out-of-cluster* (the default: the DSH host sits outside the
 The pre-check is pure JavaScript — there is no Python on the check path, which is why the submit side needs no local Python. It validates one run directory:
 
 - **Language format**: no scientific notation, and a template size gate that warns past 10 KB and refuses past 100 KB.
-- **Sweep parameters** must be present, and values resolve through the check-parameter chain: an expression in an R/C/L value position is refused, while a zero value is a legal degenerate case.
+- **Sweep parameters** must be present, and values resolve through the session's check parameters: an expression in an R/C/L value position is refused, while a zero value is a legal degenerate case.
 - **Names**: a reserved-word collision from the merged official table is an error in instance, subckt, model, net and parameter positions; `in`/`out`-style net names are exempt, as are must-not-declare parameters. Names must be C identifiers; net names may additionally be pure integers or bang forms, and backslash escapes are refused.
 - **Multipliers**: `nf` must be a positive integer 1..128 and warns past a configurable threshold (default 50); `m` is refused by default and, once released by a `// m-release` line comment, must be a positive integer 1..1000. Session entries older than the multiplier table are dropped per entry on read.
 
-**Trap:** the tool's description states function only and never tells the model to "check first" — because `batch_submit` already runs exactly the same gate before staging anything, passing the calling session explicitly (nested calls do not carry the exec identity reliably). Findings fail the submit as an error list. `no_pre_check: true` is an explicit waiver for a reviewed failure, and a missing tool degrades fail-open to a warning. The self-check's preparation step assembles its testbench in-process, so every submit passes the same gate.
+**Trap:** the tool's description states function only and never tells the model to "check first" — because `batch_submit` already runs exactly the same gate before staging anything, passing the calling session's confirmed table explicitly (nested calls do not carry the exec identity reliably). Findings fail the submit as an error list. `no_pre_check: true` is an explicit waiver for a reviewed failure, and a missing tool degrades fail-open to a warning. The self-check's preparation step assembles its testbench in-process, so every submit passes the same gate.
 
 ## 6. HarnessAMS specifics
 

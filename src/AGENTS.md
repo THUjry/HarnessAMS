@@ -57,7 +57,7 @@ Imports point inward: `lib` <- `channel` / `core` <- `server` / `tools` <- `inde
 | `selfcheck.js` | self-check orchestrator: the pipeline steps, artifact-driven verdicts, evidence handling, finalize sync |
 | `diagnose.js` | starts the diagnosis session for failed steps through the private session-controller channel |
 | `checks.js` | local environment facts for the "list local environment" action and the AGENTS.md block |
-| `checkparams.js` | the project-level `check_params.json`, the middle of the pre-check resolution chain |
+| `checkparams.js` | the built-in check-parameter table and the session-table validator; the submit side hands the calling session's table to the pre-check |
 | `batch.js` | batch channel internals: submit / poll command builders, the job file, terminal verdicts |
 | `bgsubmit.js` | background-submit coordination: the in-process registry of submits in flight, the per-`remote_root` naming critical section, `BG_SUBMIT_CONCURRENCY` alias slots, stale-submitting detection |
 | `progress_files.js` | the single run-directory reading ladder (`sweep_progress.json`, `.worker_started`, `.batch_job.json`, `sweep_config.json`) shared by the server endpoints and the tools' local poll branch |
@@ -105,7 +105,7 @@ Imports point inward: `lib` <- `channel` / `core` <- `server` / `tools` <- `inde
 ## Contracts that span modules
 
 1. **Session identity**: every per-session store write keys on the effective session id - `exec.agent.id`, or a delegated subagent's topmost user-visible ancestor through `subagent.js`. The store stays keyed by user-visible sessions only.
-2. **Relative tool arguments** resolve against the calling session's project root through `anchorToolPath`; a nested pre-check receives the anchored absolute path.
+2. **Relative tool arguments** resolve against the calling session's project root through `anchorToolPath`; a nested pre-check receives the anchored absolute path and the calling session's confirmed check table (its `check_params` argument - the engine reads no store; a session that confirmed none passes nothing and the built-in defaults apply).
 3. **Working forms**: `SCHEDULE_FORMS` is the only source for which of the six `cluster_env` x `scheduler` forms needs `machine_id` and `remote_root` and which chain it runs; validation, the self-check chain choice and the submit-side local / remote decision all read it, and the client mirrors only the two row-visibility predicates (it cannot import server modules).
 4. **Settings write face**: exactly one - the `harnessams_selfcheck` `settings` argument (full or partial, merged key by key, validated and written before the action runs), reached by the UI through `POST /api/tool`. `GET /api/project-settings` is table-init only.
 5. **dsh-ssh consumption**: only `ssh_list` / `ssh_exec` / `ssh_upload` / `ssh_download`, all through `channel/remote.js`. Results are structured values on `result.value` and connect or channel failures arrive as values, not throws; `tools.execute` requires the batch input shape with a signal. A broken connection replays a non-idempotent exec up to three times, so submit commands carry marker + flock guards and `overwrite: true` clears stale markers and tags the fresh ones. `ssh_download` is single-file and the upload tool has no `recursive`.
