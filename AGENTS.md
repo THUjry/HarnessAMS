@@ -15,7 +15,7 @@
 |---|---|
 | module map, layering, cross-module contracts (session identity, anchoring, working forms, settings write face, dsh-ssh consumption, submit and verdict contract, report pipeline, self-check runs, automation, safety gate, python, routes) | `src/AGENTS.md` |
 | decisions grouped by theme and cited by section number (`§x.y`), current state only | `docs/decisions.md` |
-| function-to-test map | `README.md` "Test map" |
+| function-to-test map | the Test map table in `src/AGENTS.md` |
 | publish checklist and tarball content rules | `PUBLISH.md` |
 | report viewer and route security notes | `SECURITY.md` |
 | development history | the root project's stage chronicle (this repo records no per-wave history) |

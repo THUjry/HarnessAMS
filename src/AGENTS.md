@@ -116,3 +116,37 @@ Imports point inward: `lib` <- `channel` / `core` <- `server` / `tools` <- `inde
 10. **Safety gate**: `safetyrules.js` is always on, not config-gated and without an escape hatch - a standalone ssh token in any `bash` / `pwsh` / `local_exec` command is denied, PDK strings in `read` / `ssh_download` paths or `local_exec` commands are denied, a `dsh-ssh.json` string in any command or in a `read` / `ssh_upload` / `ssh_download` path is denied, and a PDK string in a `bash` / `pwsh` / `ssh_exec` command is an ask handed to `ctx.approval`.
 11. **Python**: precedence is the per-call `remote_python` argument, then the project pin, then the SmartAnaSim resolver; when no interpreter is resolved the local verify falls back to the in-process computation.
 12. **Routes**: `ctx.webServer.register(route)` takes a single argument and returns the disposer - an effect must `return` it.
+
+## Test map
+
+The one function-to-test map of this package: each area maps to the test files that cover it (file-level, no line numbers or test names). Keep it in the same commit that adds, removes or re-homes a test file; the suites run with bare `node --test` from the repo root.
+
+| Area | Test files |
+|---|---|
+| `index.js`, `tool.js`: plugin metadata, the `/harnessams` prefix route, the model tools, both system-prompt sections, every tool's object-rooted JSON Schema, the packaging contract | `tests/entry.test.mjs` |
+| Per-tool model-face token budget | `tests/toolbudget.test.mjs` |
+| Tarball allowlist: every packaged module ships the relative targets it imports | `tests/packlist.test.mjs` |
+| Write routes: cross-site and opaque-origin refusal, the JSON content-type gate | `tests/routesguard.test.mjs` |
+| `subagent.js`: the effective session id walk, seeded-chain inheritance, the byte-identical mirror guard | `tests/subagent.test.mjs` |
+| `skills.js` and the bundled skill bodies: catalog registration, resources, the smith-chart series fragment | `tests/skills.test.mjs` |
+| `lib/` (`io.js`, `paths.js`, `remotepath.js`) | `tests/lib.test.mjs` |
+| `batch_submit` / `batch_poll` - `tools/batch.js`, `core/batch.js`, `core/bgsubmit.js`, `core/scriptStage.js`, `channel/remote.js`: scheduler matrix, submit contract, pre-check gate, wait_sec polling, abort contract, toolchain pin resolution, auto-naming, relative `run_dir` anchoring, background submit, the worker scripts root | `tests/batch.test.mjs` |
+| `core/pollframes.js`: the callId-keyed in-flight frame store | `tests/pollframes.test.mjs` |
+| `core/progress_files.js`, `server/progress.js`, `server/progressRemote.js`: the run-directory reading ladder, project summaries, the `/api/progress*` endpoints | `tests/progress.test.mjs` |
+| `core/project.js`: `anchorToolPath` | `tests/anchorpaths.test.mjs` |
+| `core/project.js` with `core/settings.js` and `core/checkparams.js`: the session-to-workspace mapping, the per-session store, `resolveProjectTool`, settings validation, the built-in check table and the session table | `tests/server.test.mjs`, `tests/checkparams.test.mjs`, `tests/subagent.test.mjs` |
+| `harnessams_selfcheck` - `core/selfcheck.js`, `tools/selfcheck.js`, `core/globalstore.js`, `core/reconcile.js`, `channel/py.js`: settings validation and the single write face, orchestration flows, the golden dataset, auto-pin, routes, `selfcheck_end_action` | `tests/selfcheck.test.mjs` |
+| `core/agentsmd.js`: the AGENTS.md project-config block (template, values sync, reconcile) | `tests/agentsmd.test.mjs` |
+| `core/selfcheckWorkflow.js`: the recommended-workflow table | `tests/selfcheckWorkflow.test.mjs` |
+| `core/diagnose.js`: the diagnosis-session handoff | `tests/diagnose.test.mjs` |
+| `core/forkdetect.js`: fork detection | `tests/forkdetect.test.mjs` |
+| `gen_sweep_report` / `register_report` - `tools/gen_report.js`, `core/report_render.js`, `core/figs_export.js`: rendering, registration, the PNG gate, the smith kind and aux charts, relative `spec` / `report_path` anchoring | `tests/report_inject.test.mjs` |
+| `server/dashboard.js`, `channel/picker.js`, `channel/openlocal.js`: report file resolution, pickers, open-local, the viewer-origin handout | `tests/dashboard.test.mjs` |
+| `server/dashorigin.js`: the report viewer listener (own origin, path token, sandbox CSP, lifecycle) | `tests/dashorigin.test.mjs` |
+| `server/machines.js`, `server/assets.js`, `core/checks.js`, `channel/remote.js`: the dsh-ssh host projection, the plotly asset status, local environment facts | `tests/server.test.mjs` |
+| `server/remotebrowse.js`: the remote directory browser | `tests/remotebrowse.test.mjs` |
+| `safe_trash` - `tools/trash.js`: round trip, fences, purge, empty, rollback | `tests/trash.test.mjs` |
+| Automation - `tools/automation.js`, `core/automation.js`: the task store, the shared command library, the sequential runner, `config_automation` / `run_automation` / `local_exec`, the in-memory run status | `tests/automation.test.mjs` |
+| `core/safetyrules.js`: the pre-execute red lines (ssh token, PDK string, `dsh-ssh.json`) | `tests/safetyrules.test.mjs` |
+| `client/noUI.js`: the bilingual copy dictionary, key usage parity, no escaped CJK code point in server modules | `tests/noui.test.mjs` |
+| `client/client.js`, `assets/`: the first-run guide, the console sections, bilingual copy, vendored packages | `tests/guide.test.mjs` |

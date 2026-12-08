@@ -85,7 +85,7 @@ Both plugin repos are pure English with no non-ASCII file names. The exemptions 
 
 ### 3.4 Tests
 
-Both repos keep a fixed, fully green baseline; the tool surface's token budget is part of the tests, and the feature↔test mapping lives in each repo's `Test map`.
+Both repos keep a fixed, fully green baseline; the tool surface's token budget is part of the tests, and the feature↔test mapping lives in the Test map table of each repo's `src/AGENTS.md`.
 
 ### 3.5 Tool descriptions versus skills
 
