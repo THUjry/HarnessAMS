@@ -308,12 +308,95 @@ async function submitLocal(args, runDir, settings, projectPath, signal, pythonFa
   }
 }
 
+// ---- the model-facing poll result (§4.1) ----
+//
+// batch_poll answers with ONE verdict line: a green 32-point sweep's point
+// list runs to ~7k characters and its only news is "32 succeeded", and every
+// later step of the session re-reads it — so the per-point detail is not
+// repeated into the model's context. The result stays a JSON object because
+// the session progress card parses it (client cardResultOf): the card's
+// fields ride along, and a wrong frame adds what explains it — the first
+// non-success point and a path to the errlog. The full per-point records are
+// read from the run directory's sweep_progress.json.
+
+// The frame fields the progress card reads off the result; no other field of
+// a poll frame reaches the model (the card's live frames keep their own
+// per-point digest, core/pollframes.js).
+const POLL_RESULT_FIELDS = ['state', 'job_state', 'total', 'completed', 'succeeded', 'failed', 'pending',
+  'simulator', 'compute_node', 'updated_at']
+
+// Poll states that are still in flight: everything but the terminal set and
+// `unknown`.
+const RUNNING_POLL_STATES = new Set(['submitting', 'queued', 'running', 'pending'])
+
+// The verdict line of a frame — the first rule that matches wins, a frame
+// matching none is `Unknown at <time>`. `<time>` is this host's clock at the
+// observation: the progress file's updated_at is the executing node's clock,
+// and two machines' clocks do not testify for each other.
+const POLL_VERDICT_RULES = [
+  { when: (f) => f.total > 0 && f.succeeded === f.total, line: (f, at) => `All success at ${at}` },
+  // any other settled frame: the counts first, the explaining entry and the
+  // errlog path follow in the result
+  { when: (f) => TERMINAL_POLL_STATES.has(f.state), wrong: true,
+    line: (f, at) => `Wrong at ${at}: ${f.succeeded}/${f.total ?? '?'} success` },
+  { when: (f) => RUNNING_POLL_STATES.has(f.state),
+    line: (f, at) => `${f.state[0].toUpperCase()}${f.state.slice(1)}: ${f.completed}/${f.total ?? '?'} at ${at}` },
+]
+
+// This host's clock, ISO to the second with the local offset.
+function localStamp(d = new Date()) {
+  const p2 = (n) => String(n).padStart(2, '0')
+  const offset = -d.getTimezoneOffset()
+  return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`
+    + `T${p2(d.getHours())}:${p2(d.getMinutes())}:${p2(d.getSeconds())}`
+    + `${offset < 0 ? '-' : '+'}${p2(Math.trunc(Math.abs(offset) / 60))}:${p2(Math.abs(offset) % 60)}`
+}
+
+function pickFields(frame, keys) {
+  return Object.fromEntries(keys.filter((k) => frame[k] !== undefined).map((k) => [k, frame[k]]))
+}
+
+// The verdict of one frame, plus — on a wrong frame only — what explains it:
+// `points` holds the first non-success point (omitted when the frame carries
+// none, e.g. a worker that died before its first point), `errlog` is a path
+// the model can read or 'none' (a point-level failure keeps its reason in the
+// entry's error field and writes no errlog), and `errlog_tail` is the tail
+// the card shows in its warn block.
+function verdictOf(frame, { first = null, errlog = 'none' } = {}) {
+  const at = localStamp()
+  const rule = POLL_VERDICT_RULES.find((r) => r.when(frame))
+  const verdict = rule ? rule.line(frame, at) : `Unknown at ${at}`
+  if (!rule?.wrong) return { verdict }
+  return {
+    verdict,
+    ...(first ? { points: [first] } : {}),
+    errlog,
+    ...(frame.errlog_tail ? { errlog_tail: frame.errlog_tail } : {}),
+  }
+}
+
+// The first point not recorded as a plain `success` — the worker's other
+// words (partial / failure / timeout / error), or the pending point a dead
+// worker left behind. Null when there is none.
+function firstWrong(points) {
+  return (Array.isArray(points) ? points : [])
+    .find((p) => p && typeof p === 'object' && p.status !== 'success') ?? null
+}
+
+// The worker's own points[] out of a local sweep_progress.json, null when the
+// file is absent or unreadable.
+function localProgressPoints(runDir) {
+  const points = readJsonTolerant(path.join(runDir, 'sweep_progress.json'))?.points
+  return Array.isArray(points) ? points : null
+}
+
 // One local poll frame from the run directory's own files (the shared ladder
 // in progress_files.js). No ssh: local runs write everything into run_dir.
-// The per-point digest mirrors the remote poll frames. The ladder also knows
-// whether the local worker is still alive — a dead one is a FAILED frame
-// (startup death / mid-run), so a blocking wait never spends wait_sec on a
-// corpse.
+// The ladder also knows whether the local worker is still alive — a dead one
+// is a FAILED frame (startup death / mid-run), so a blocking wait never
+// spends wait_sec on a corpse. The frame carries the worker's points[] as
+// written and the file its errlog tail came from; both feed the wrong-frame
+// detail of the result (verdictOf) and neither reaches the model whole.
 function localPollFrame(runDir) {
   const p = readRunProgress(runDir)
   if (!p.local) {
@@ -331,11 +414,10 @@ function localPollFrame(runDir) {
       return fs.readFileSync(file, 'utf8').trim().split(/\r?\n/).slice(-5).join('\n') || null
     } catch { return null /* not written yet */ }
   }
-  const errlog = tail(path.join(runDir, 'errlog.txt')) || (state === 'failed' ? tail(path.join(runDir, '.batch_local.err')) : null)
-  let points = null
-  try {
-    points = trimLocalPoints(JSON.parse(fs.readFileSync(path.join(runDir, 'sweep_progress.json'), 'utf8'))?.points)
-  } catch { /* not written yet */ }
+  const errlog = [path.join(runDir, 'errlog.txt')]
+    .concat(state === 'failed' ? [path.join(runDir, '.batch_local.err')] : [])
+    .map((file) => ({ file, tail: tail(file) }))
+    .find((e) => e.tail) ?? null
   return {
     state,
     job_state: 'local',
@@ -347,20 +429,10 @@ function localPollFrame(runDir) {
     simulator: p.simulator,
     compute_node: p.compute_node,
     updated_at: p.updated_at,
-    errlog_tail: errlog,
-    points,
+    errlog_tail: errlog ? errlog.tail : null,
+    errlog_file: errlog ? errlog.file : null,
+    points: localProgressPoints(runDir),
   }
-}
-
-function trimLocalPoints(points) {
-  if (!Array.isArray(points)) return null
-  return points.slice(0, 100).map((q) => (q && typeof q === 'object') ? {
-    index: q.index ?? null,
-    point_name: q.point_name ?? null,
-    status: q.status ?? null,
-    params: q.params ?? null,
-    error: q.error ?? null,
-  } : null)
 }
 
 // ---- remote submit chain: the segments the inline and background paths share ----
@@ -1002,10 +1074,12 @@ export function batchTools(ctx) {
     },
     {
       name: 'batch_poll',
-      description: 'Poll a batch: bjobs state plus the batch\'s own progress (point counts, sweep_progress.json '
-        + 'summary, errlog tail) and a per-point digest; a terminal state auto-fetches the light result '
-        + 'files (sweep_progress.json, errlog.txt) into the run directory — raw psf/sp data stays on the '
-        + 'executing side by design. Machine, dir and job id default to <run_dir>/.batch_job.json. Poll, '
+      description: 'Poll a batch: one verdict line (all success, or n/N success with the first non-success point '
+        + 'and the errlog path) plus the point counts; the per-point detail is in the run directory\'s '
+        + 'sweep_progress.json (auto-fetched at a terminal state, with errlog.txt when '
+        + 'there is one; until then both sit only in the batch dir on the executing host: ssh_exec). '
+        + 'Raw psf/sp data stays on the executing side by design. '
+        + 'Machine, dir and job id default to <run_dir>/.batch_job.json. Poll, '
         + 'never blind-sleep: re-check after each bounded wait (wait_sec), back off 10 s -> 20 s -> 40 s. '
         + 'An aborted SUBMIT may leave no job file — the remote state is UNCERTAIN, verify with ssh_exec '
         + 'before concluding. Analysis recipe: the batch-sweep skill.',
@@ -1076,17 +1150,15 @@ export function batchTools(ctx) {
           }
           if (job.state === 'submit_failed') throw new Error(submitFailedText(job))
           if (job.state === 'submitting') {
+            const frame = {
+              state: 'submitting', job_state: 'submitting', total, completed: 0, succeeded: 0, failed: 0, pending: total,
+            }
             return {
               ok: true,
-              state: 'submitting',
-              job_state: 'submitting',
+              ...verdictOf(frame),
               bg_job_id: job.bg_job_id ?? null,
               run_dir: runDir,
-              total,
-              completed: 0,
-              succeeded: 0,
-              failed: 0,
-              pending: total,
+              ...frame,
               hint: 'the background submit is still staging — no remote call was made; re-poll with wait_sec '
                 + '(local file reads only) or read its milestones with job_output',
             }
@@ -1114,14 +1186,12 @@ export function batchTools(ctx) {
           })
           return {
             ok: true,
+            ...verdictOf(frame, { first: firstWrong(frame.points), errlog: frame.errlog_file ?? 'none' }),
             job_id: jobId,
             run_dir: runDir,
             scheduler: 'local',
-            fetched: [], // nothing to pull: everything already lives in the run directory
-            // ... and say so: an empty list reads as "no result files" otherwise
-            fetched_note: 'scheduler=local: no transfer — the result files already live in run_dir',
+            ...pickFields(frame, POLL_RESULT_FIELDS),
             ...(overlayWarnings.length ? { warnings: overlayWarnings } : {}),
-            ...frame,
           }
         }
         // Remote-side channel mirrors the submit matrix: an in-cluster LSF job
@@ -1168,14 +1238,12 @@ export function batchTools(ctx) {
           const channel = buildChannel(ctx, { alias: target.alias, inCluster, signal: turnSignal })
           const remoteDir = resolveRemoteDir(target.remoteRoot, args.remote_dir || job?.remote_dir)
           const command = pollCommand({ remoteDir, jobId, scheduler })
-          let stdout = ''
           const parsed = await pollUntilTerminal({
             waitSec, signal: turnSignal,
             isTerminal: (p) => TERMINAL_POLL_STATES.has(p.state),
             tick: async () => {
               const r = await channel.exec(command, { timeoutMs: 30_000 })
               if (!r.ok) throw new Error(`poll failed: ${(r.stderr || r.stdout || r.text).slice(0, 800)}`)
-              stdout = r.stdout || ''
               const frame = parsePollOutput(r.stdout, { total: job?.total_points })
               // publish the fresh frame for the card's zero-exec reads
               if (callId) setPollFrame(callId, runDir, frame)
@@ -1204,14 +1272,21 @@ export function batchTools(ctx) {
               }
             }
           }
+          // The explaining entry of a wrong frame: off the pulled-down progress
+          // file (the entry as the worker wrote it), else off the frame digest.
+          const first = (fetched.includes('sweep_progress.json') ? firstWrong(localProgressPoints(runDir)) : null)
+            ?? firstWrong(parsed.points)
+          // A pulled-down errlog is a local path to hand over; one the fetch
+          // did not bring names its remote place; no errlog at all is 'none'.
+          const errlog = fetched.includes('errlog.txt') ? path.join(runDir, 'errlog.txt')
+            : parsed.errlog_tail ? remoteJoin(remoteDir, 'errlog.txt') : 'none'
           return {
             ok: true,
+            ...verdictOf(parsed, { first, errlog }),
             job_id: jobId,
             remote_dir: remoteDir,
             scheduler,
-            ...parsed,
-            fetched,
-            output: (stdout || '').trim().slice(0, 1500),
+            ...pickFields(parsed, POLL_RESULT_FIELDS),
             ...(overlayWarnings.length ? { warnings: overlayWarnings } : {}),
           }
         } finally {

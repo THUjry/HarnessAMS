@@ -25,7 +25,7 @@
 | Tool | Purpose | Face |
 |---|---|---|
 | `batch_submit` | stage a run directory and launch the sweep worker on the scheduler the project's working form allows; a model call's remote submit returns a typed handle at once | `src/tools/batch.js` |
-| `batch_poll` | job state, progress and a bounded per-point digest, terminal auto-fetch of the light result files, optional blocking wait | `src/tools/batch.js` |
+| `batch_poll` | one verdict line (all success, or the first non-success point with the errlog path) plus the point counts; per-point detail is read from the run directory's `sweep_progress.json`, which a terminal state auto-fetches together with `errlog.txt` when the run wrote one; optional blocking wait | `src/tools/batch.js` |
 | `gen_sweep_report` | render a model-written spec JSON into a self-contained HTML report (curve and smith charts, optional PNG export) and register it into the calling session | `src/tools/gen_report.js` |
 | `register_report` | register any existing local `.html` into the calling session's dashboard | `src/tools/gen_report.js` |
 | `safe_trash` | move paths into the project trash, fenced restore / purge / empty | `src/tools/trash.js` |

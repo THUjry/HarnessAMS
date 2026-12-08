@@ -80,14 +80,51 @@ const HOSTS = [
   { alias: 'lab9', host: '192.0.2.99', port: 22, user: 'op', auth: 'key', keyReady: true, proxyJump: [] },
 ]
 
-function pollValue({ meta = 2, total = 2, status = 'completed', bjobs = '777 RUN', errlog = '' } = {}) {
+function pollValue({ meta = 2, total = 2, status = 'completed', bjobs = '777 RUN', errlog = '', points, succeeded = meta, failed = 0 } = {}) {
   const prog = status === null ? '' : JSON.stringify({
-    status, total_points: total, completed: meta, succeeded: meta, failed: 0,
+    status, total_points: total, completed: meta, succeeded, failed,
     simulator: 'spectre', compute_node: 'node3',
+    ...(points ? { points } : {}),
   })
   const stdout = `__BJOB__\n${bjobs}\n__META__\n${meta}\n__DIRS__\n${meta}\n`
     + `__PROG__\n${prog}\n__ERR__\n${errlog}`
   return { success: true, exitCode: 0, timedOut: false, stdout, stderr: '', durationMs: 3 }
+}
+
+// A verdict line as a pattern: `<STAMP>` stands for this host's clock at the
+// observation (ISO to the second with the local offset).
+const verdictRe = (text) => new RegExp(`^${text.replace('<STAMP>', '\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}[+-]\\d{2}:\\d{2}')}$`)
+
+// A two-point sweep whose second point failed, as the worker records it.
+const WRONG_POINTS = [
+  { index: 0, point_name: '00', status: 'success', elapsed_sec: 1.5, params: { SW: 0 }, error: null },
+  { index: 1, point_name: '01', status: 'failure', elapsed_sec: 300.0, params: { SW: 1 }, error: 'spectre exited 1' },
+]
+// The digest the poll parser keeps of an entry.
+const digestOf = ({ elapsed_sec, ...entry }) => entry
+
+// The terminal fetch side of a remote batch: the probe lists `probe` (null =
+// a probe that fails, so nothing comes down) and every listed download lands
+// — `progress` for sweep_progress.json, a startup-error line for errlog.txt.
+function fetchRoute(progress, { probe = ['sweep_progress.json', 'errlog.txt'] } = {}) {
+  return (view, reply, ok, a) => {
+    // the poll command lists files too: only the probe is answered here
+    const cmd = String(a.command)
+    if (view.name === 'ssh_exec' && cmd.includes('ls -1') && !cmd.includes('__BJOB__')) {
+      return reply(ok(probe
+        ? { success: true, exitCode: 0, timedOut: false, durationMs: 1, stdout: probe.join('\n') + '\n', stderr: '' }
+        : { success: false, exitCode: 255, timedOut: false, durationMs: 1, stdout: '', stderr: 'connection lost' }))
+    }
+    if (view.name === 'ssh_download') {
+      fs.writeFileSync(a.localPath, a.remotePath.endsWith('errlog.txt') ? '[t] template read failed\n' : JSON.stringify(progress))
+      return reply(ok({ ok: true, bytes: 512 }))
+    }
+    return null
+  }
+}
+
+const REMOTE_JOB = {
+  machine_id: 'node1', remote_root: '/home/op/sim', remote_dir: '/home/op/sim/batch1', job_id: '777', total_points: 2,
 }
 
 // The ssh_* tool shell mock: structured values per the installed dsh-ssh
@@ -1026,7 +1063,8 @@ test('batch_submit scheduler=local out-of-cluster: the login-node run — detach
     assert.equal(poll.ok, true, JSON.stringify(poll))
     assert.equal(poll.scheduler, 'local')
     assert.equal(poll.state, 'completed')
-    assert.deepEqual(poll.fetched, ['sweep_progress.json'])
+    assert.match(poll.verdict, verdictRe('All success at <STAMP>'))
+    assert.ok(fs.existsSync(path.join(run, 'sweep_progress.json')), 'the light result file landed in run_dir')
     const pollCmd = ctx.calls.filter((c) => c.name === 'ssh_exec').map((c) => String(c.arguments.command))
       .find((c) => c.includes('__BJOB__'))
     assert.ok(pollCmd.includes('(scheduler=local)'), 'the progress-file variant names the scheduler')
@@ -1161,8 +1199,9 @@ test('scheduler=local: detached worker + local poll, zero ssh (in-cluster projec
     assert.equal(poll.scheduler, 'local')
     assert.equal(poll.state, 'completed')
     assert.equal(poll.completed, 2)
-    assert.deepEqual(poll.fetched, []) // nothing to pull for a local run — and the payload says so
-    assert.match(poll.fetched_note, /already live in run_dir/)
+    // a local run pulls nothing: the verdict is read off the run directory's own files
+    assert.match(poll.verdict, verdictRe('All success at <STAMP>'))
+    assert.equal(poll.points, undefined)
     // the only recorded tool call is the submit-time pre-check; the poll
     // itself reads the run directory's own files — never an ssh hop
     assert.equal(ctx.calls.filter((c) => c.name.startsWith('ssh_')).length, 0, 'local poll reads files only')
@@ -1182,6 +1221,11 @@ test('scheduler=local: detached worker + local poll, zero ssh (in-cluster projec
     assert.equal(crashed.state, 'failed')
     assert.equal(crashed.completed, 0)
     assert.match(crashed.errlog_tail, /unrecognized arguments --nope/)
+    // the verdict names the spawn-level stderr file and has no entry to show:
+    // the worker died before its first point
+    assert.match(crashed.verdict, verdictRe('Wrong at <STAMP>: 0/2 success'))
+    assert.equal(crashed.errlog, path.join(crashRun, '.batch_local.err'))
+    assert.equal(crashed.points, undefined)
 
     // a worker that dies mid-run (its last tick still says running) is failed too
     fs.writeFileSync(workerFile, [
@@ -1197,6 +1241,8 @@ test('scheduler=local: detached worker + local poll, zero ssh (in-cluster projec
     const died = await tool(ctx, 'batch_poll').execute({ run_dir: midRun, wait_sec: 30 }, {})
     assert.equal(died.state, 'failed')
     assert.equal(died.completed, 1)
+    assert.match(died.verdict, verdictRe('Wrong at <STAMP>: 1/2 success'))
+    assert.equal(died.errlog, 'none')
 
     // sim_scripts_dir naming an existing directory IS the scripts root (the
     // documented override) and wins over the env/project default — a custom
@@ -1250,11 +1296,22 @@ test('batch_poll reads the job file, reports completed, auto-fetches and breaks 
     assert.equal(res.state, 'completed')
     assert.equal(res.completed, 2)
     assert.equal(res.job_id, '777')
-    // terminal poll absorbed fetch: the light result files landed in run_dir
-    assert.deepEqual(res.fetched, ['sweep_progress.json'])
+    // terminal poll absorbed fetch: the light result files landed in run_dir —
+    // and the result is the verdict, not the frame: the card's counts, one
+    // line, and none of the per-frame extras
+    assert.match(res.verdict, verdictRe('All success at <STAMP>'))
+    assert.equal(res.succeeded, 2)
+    assert.equal(res.compute_node, 'node3')
+    for (const key of ['points', 'errlog', 'errlog_tail', 'output', 'fetched', 'fetched_note', 'dirs', 'progress_status']) {
+      assert.equal(key in res, false, `${key} is not reported on a green frame`)
+    }
+    assert.ok(JSON.stringify(res, null, 2).length < 400, `a few hundred characters, not the frame (${JSON.stringify(res, null, 2).length})`)
+    // the stamp is this host's clock at the observation
+    const at = /at (\S+)$/.exec(res.verdict)[1]
+    assert.ok(Math.abs(Date.parse(at) - Date.now()) < 60_000, at)
     const prog = JSON.parse(fs.readFileSync(path.join(run, 'sweep_progress.json'), 'utf8'))
     assert.equal(prog.status, 'completed')
-    // a terminal FIRST poll breaks the wait loop immediately: one poll, payload shape unchanged
+    // a terminal FIRST poll breaks the wait loop immediately: one poll
     assert.equal(res.scheduler, 'lsf')
     const polls = ctx.calls.filter((c) => c.name === 'ssh_exec' && String(c.arguments.command).includes('__BJOB__'))
     assert.equal(polls.length, 1)
@@ -1297,6 +1354,78 @@ test('batch_poll wait_sec: deadline returns the last (non-terminal) payload', as
     assert.equal(res.ok, true)
     assert.equal(res.state, 'running') // never settled within the deadline
     assert.equal(res.completed, 1)
+  } finally {
+    restoreEnv()
+  }
+})
+
+test('batch_poll verdict for in-flight and unknown frames: the state word and the counts only', async () => {
+  const run = makeRunDir()
+  const cases = [
+    { state: 'running', poll: { meta: 1, total: 2, status: 'running' }, verdict: 'Running: 1/2 at <STAMP>' },
+    { state: 'queued', poll: { meta: 0, status: null, bjobs: '777 PEND' }, verdict: 'Queued: 0/2 at <STAMP>' },
+    { state: 'unknown', poll: { meta: 0, status: null, bjobs: 'odd output' }, verdict: 'Unknown at <STAMP>' },
+  ]
+  try {
+    fs.writeFileSync(path.join(run, '.batch_job.json'), JSON.stringify(REMOTE_JOB))
+    for (const c of cases) {
+      const ctx = makeCtx({ poll: c.poll })
+      const res = await tool(ctx, 'batch_poll').execute({ run_dir: run }, {})
+      assert.equal(res.state, c.state, c.state)
+      assert.match(res.verdict, verdictRe(c.verdict), c.state)
+      for (const key of ['points', 'errlog', 'errlog_tail']) assert.equal(key in res, false, `${c.state}: ${key}`)
+      // nothing is fetched outside a terminal state
+      assert.equal(ctx.calls.filter((call) => call.name === 'ssh_download').length, 0, c.state)
+    }
+  } finally {
+    restoreEnv()
+  }
+})
+
+test('batch_poll reports a wrong frame with the first non-success point and where the errlog is', async () => {
+  const failed = {
+    status: 'failed', total_points: 2, completed: 2, succeeded: 1, failed: 1, compute_node: 'node3', points: WRONG_POINTS,
+  }
+  const partial = {
+    status: 'completed', total_points: 2, completed: 2, succeeded: 1, failed: 0, compute_node: 'node3',
+    points: [{ ...WRONG_POINTS[0] }, { ...WRONG_POINTS[1], status: 'partial', error: 'missing metrics: gm' }],
+  }
+  const cases = [
+    // both files came down: the entry as the worker wrote it, a local path to read
+    { name: 'errlog fetched', progress: failed, tail: '[t] template read failed', state: 'failed',
+      entry: WRONG_POINTS[1], errlog: (run) => path.join(run, 'errlog.txt') },
+    // the fetch brought nothing: the entry off the frame digest and the errlog
+    // at its remote place — copies sitting in the run dir from an earlier poll
+    // do not count
+    { name: 'fetch failed', progress: failed, tail: '[t] template read failed', state: 'failed', probe: null, stale: true,
+      entry: digestOf(WRONG_POINTS[1]), errlog: () => '/home/op/sim/batch1/errlog.txt' },
+    // a point-level failure writes no errlog: its reason is in the entry
+    { name: 'no errlog', progress: partial, tail: '', state: 'completed', probe: ['sweep_progress.json'],
+      entry: partial.points[1], errlog: () => 'none' },
+  ]
+  try {
+    for (const c of cases) {
+      const run = makeRunDir()
+      fs.writeFileSync(path.join(run, '.batch_job.json'), JSON.stringify(REMOTE_JOB))
+      if (c.stale) {
+        fs.writeFileSync(path.join(run, 'errlog.txt'), '[old]\n')
+        fs.writeFileSync(path.join(run, 'sweep_progress.json'), JSON.stringify({ points: [] }))
+      }
+      const ctx = makeCtx({
+        poll: {
+          meta: 2, total: 2, status: c.progress.status, bjobs: c.tail ? '777 EXIT' : '777 DONE', errlog: c.tail,
+          points: c.progress.points, succeeded: 1, failed: c.progress.failed,
+        },
+        route: fetchRoute(c.progress, { probe: c.probe }),
+      })
+      const res = await tool(ctx, 'batch_poll').execute({ run_dir: run }, {})
+      assert.match(res.verdict, verdictRe('Wrong at <STAMP>: 1/2 success'), c.name)
+      assert.deepEqual(res.points, [c.entry], c.name)
+      assert.equal(res.errlog, c.errlog(run), c.name)
+      assert.equal(res.errlog_tail ?? null, c.tail || null, c.name)
+      assert.equal(res.state, c.state, c.name)
+      assert.equal(res.failed, c.progress.failed, c.name)
+    }
   } finally {
     restoreEnv()
   }
@@ -1572,8 +1701,8 @@ test('in-cluster LSF poll: reads bjobs and fetches results locally', async () =>
     assert.equal(res.completed, 2)
     assert.equal(res.scheduler, 'lsf')
     assert.ok(ctx.commands.some((c) => c.includes('bjobs')), 'bjobs ran through the local seam')
-    // terminal auto-fetch = a plain local copy into the run dir
-    assert.deepEqual(res.fetched, ['sweep_progress.json'])
+    // terminal auto-fetch = a plain local copy into the run dir; the result is the verdict
+    assert.match(res.verdict, verdictRe('All success at <STAMP>'))
     assert.ok(fs.existsSync(path.join(run, 'sweep_progress.json')))
   } finally {
     fs.rmSync(localShared, { recursive: true, force: true })
@@ -1959,6 +2088,7 @@ test('background submit: a model call returns the handle at once; the task lands
     assert.equal(snap.state, 'submitting')
     assert.equal(snap.total, 2)
     assert.equal(snap.bg_job_id, res.jobId)
+    assert.match(snap.verdict, verdictRe('Submitting: 0/2 at <STAMP>'))
     assert.match(snap.hint, /no remote call was made/)
     assert.equal(remotePolls(ctx).length, 0, 'no remote poll while submitting')
     assert.equal(getPollFrame('poll-snap'), null, 'the bridge frame dies with the call')

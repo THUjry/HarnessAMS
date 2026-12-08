@@ -12,7 +12,7 @@ import { makeTool } from '../src/tool.js'
 
 const BUDGETS = {
   batch_submit: 600,
-  batch_poll: 370,
+  batch_poll: 394,
   gen_sweep_report: 530,
   harnessams_selfcheck: 432,
   config_automation: 410,
