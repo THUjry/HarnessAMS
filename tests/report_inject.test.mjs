@@ -11,10 +11,10 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
 import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { genReportTools, sessionsStoreAt, registerReportIntoSession, sessionReportFigs } from '../src/tools/gen_report.js'
 import { makeTool } from '../src/tool.js'
+import { testsWorkspace } from './helpers.mjs'
 
 const SID_A = 'session-aaaa1111-2222-3332-4444-555555555555'
 const SID_B = 'session-bbbb1111-2222-3332-4444-555555555555'
@@ -27,7 +27,7 @@ function registryCtx(ws) {
 }
 
 async function makeWorkspace() {
-  const ws = await mkdtemp(path.join(tmpdir(), 'hams-inject-'))
+  const ws = await mkdtemp(path.join(testsWorkspace(), 'hams-inject-'))
   const storeDir = path.join(ws, '.harnessams')
   await mkdir(storeDir, { recursive: true })
   await writeFile(path.join(storeDir, 'sessions.json'), JSON.stringify({
@@ -649,7 +649,7 @@ test('gen_sweep_report marker validation — actionable errors on every chart ki
 // plotly_url in workspace_config.json); refusal paths omit the flag.
 test('seedProjectPlotly: copy-if-missing, size-refresh, no-op and override semantics', async () => {
   const { seedProjectPlotly } = await import('../src/core/report_render.js')
-  const ws = await mkdtemp(path.join(tmpdir(), 'hams-seed-'))
+  const ws = await mkdtemp(path.join(testsWorkspace(), 'hams-seed-'))
   try {
     const copy = path.join(ws, '.harnessams', 'assets', 'plotly.min.js')
     // default target (no workspace_config.json): missing → copied from the packaged copy

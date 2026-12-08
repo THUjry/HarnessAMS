@@ -6,15 +6,15 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { writeSessionConfig } from '../src/core/project.js'
 import { createDashOrigin } from '../src/server/dashorigin.js'
+import { testsWorkspace } from './helpers.mjs'
 
 const SID = 'session-dashorigin-1111-2222-3333-444444444444'
 
 async function fixture() {
-  const ws = await mkdtemp(path.join(tmpdir(), 'hams-dashorigin-'))
+  const ws = await mkdtemp(path.join(testsWorkspace(), 'hams-dashorigin-'))
   const design = path.join(ws, 'lna', 'round2')
   await mkdir(path.join(design, 'SimResults', 'round2_report'), { recursive: true })
   const htmlPath = path.join(design, 'round2_report.html')

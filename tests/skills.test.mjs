@@ -6,9 +6,9 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
 import { bundledSkills, readSkillManifest, registerSkills } from '../src/skills.js'
+import { testsWorkspace } from './helpers.mjs'
 
 // dependency-free Gamma <-> z conversions (z = zre + j*zim, Gamma = gre + j*gim)
 const gammaOf = (zre, zim) => {
@@ -183,7 +183,7 @@ test('skills: fail-open — no ctx.skills registers nothing; broken manifests sk
   assert.deepEqual(registerSkills({}), [])
   assert.deepEqual(registerSkills({ skills: {} }), [])
 
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hams-skills-'))
+  const dir = fs.mkdtempSync(path.join(testsWorkspace(), 'hams-skills-'))
   try {
     fs.mkdirSync(path.join(dir, 'good'))
     fs.mkdirSync(path.join(dir, 'bad'))
@@ -206,7 +206,7 @@ test('skills: fail-open — no ctx.skills registers nothing; broken manifests sk
 })
 
 test('skills: folded (>) frontmatter descriptions join into one line', () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hams-skfold-'))
+  const dir = fs.mkdtempSync(path.join(testsWorkspace(), 'hams-skfold-'))
   try {
     fs.mkdirSync(path.join(dir, 'folded'))
     fs.writeFileSync(path.join(dir, 'folded', 'SKILL.md'),
@@ -224,7 +224,7 @@ test('skills: gen_smith_series smoke — a linear-field polar grid yields exact 
     'smith-chart', 'scripts', 'gen_smith_series.py')
   const csv = path.join(import.meta.dirname, '..', 'src', 'skills',
     'smith-chart', 'example', 'loadpull_example.csv')
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hams-smithgen-'))
+  const dir = fs.mkdtempSync(path.join(testsWorkspace(), 'hams-smithgen-'))
   try {
     const out = path.join(dir, 'smith.json')
     // levels sit BETWEEN grid rho values, so every level crosses each ray
@@ -281,7 +281,7 @@ test('skills: gen_smith_series smoke — a linear-field polar grid yields exact 
 test('skills: gen_smith_series partial grid — a phi sector yields OPEN arcs, full-circle layouts close', () => {
   const gen = path.join(import.meta.dirname, '..', 'src', 'skills',
     'smith-chart', 'scripts', 'gen_smith_series.py')
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hams-smithsec-'))
+  const dir = fs.mkdtempSync(path.join(testsWorkspace(), 'hams-smithsec-'))
   try {
     // V = 19 - 20*rho (linear in rho): a level maps to the exact circle
     // rho = 0.45 + (10 - V)/20 regardless of phi coverage
@@ -400,7 +400,7 @@ test('skills: gen_smith_series dialects — cartesian gamma/z grids and a polar 
     'smith-chart', 'scripts', 'gen_smith_series.py')
   const cartesianExample = path.join(import.meta.dirname, '..', 'src', 'skills',
     'smith-chart', 'example', 'loadpull_cartesian_example.csv')
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hams-smithdial-'))
+  const dir = fs.mkdtempSync(path.join(testsWorkspace(), 'hams-smithdial-'))
   const run = (csv, args, out) => spawnSync('python', ['-B', gen, '--loadpull', csv,
     ...args, '--out', out], { encoding: 'utf8' })
   const load = (out) => JSON.parse(fs.readFileSync(out, 'utf8'))
@@ -547,7 +547,7 @@ test('skills: gen_smith_series rejects dialect misuse and inconsistent grids ins
     'smith-chart', 'example', 'loadpull_example.csv')
   const cartesianExample = path.join(import.meta.dirname, '..', 'src', 'skills',
     'smith-chart', 'example', 'loadpull_cartesian_example.csv')
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hams-smithbad-'))
+  const dir = fs.mkdtempSync(path.join(testsWorkspace(), 'hams-smithbad-'))
   const run = (csv, args) => spawnSync('python', ['-B', gen, '--loadpull', csv, ...args],
     { encoding: 'utf8' })
   try {
@@ -587,7 +587,7 @@ test('skills: gen_smith_series rejects dialect misuse and inconsistent grids ins
 test('skills: gen_cascade_report smoke — synthetic 2-bit cascade in both input modes', () => {
   const gen = path.join(import.meta.dirname, '..', 'src', 'skills',
     'dca-cascade-analysis', 'scripts', 'gen_cascade_report.py')
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hams-cascgen-'))
+  const dir = fs.mkdtempSync(path.join(testsWorkspace(), 'hams-cascgen-'))
   const spText = (att) => {
     const lines = ['HEADER', '"number of ports" 2',
       '"PORT0:r" 5.0e+01', '"PORT0:num" 1', '"PORT1:r" 5.0e+01', '"PORT1:num" 2',

@@ -3,3 +3,4 @@ dist/
 *.tgz
 __pycache__/
 *.pyc
+tests_workspace/

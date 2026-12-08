@@ -6,11 +6,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { registerRoutes, callGet } from './helpers.mjs'
+import { registerRoutes, callGet, testsWorkspace } from './helpers.mjs'
 import { projectRootOf, readRunProgress } from '../src/core/progress_files.js'
 import { summarizeProject } from '../src/server/progress.js'
 import { resetRemoteCacheForTest } from '../src/server/progressRemote.js'
@@ -37,7 +36,7 @@ test('progress: projectRootOf derives the root from run-dir shapes', () => {
 })
 
 test('progress: readRunProgress walks the progress → worker_started → config ladder', async () => {
-  const dir = await mkdtemp(path.join(tmpdir(), 'hams-prog-run-'))
+  const dir = await mkdtemp(path.join(testsWorkspace(), 'hams-prog-run-'))
   try {
     const run = path.join(dir, 'top')
     await mkdir(run)
@@ -143,7 +142,7 @@ test('progress: readRunProgress walks the progress → worker_started → config
 })
 
 test('progress: summarizeProject aggregates sweep/Round*/top with totals', async () => {
-  const proj = await mkdtemp(path.join(tmpdir(), 'hams-proj-'))
+  const proj = await mkdtemp(path.join(testsWorkspace(), 'hams-proj-'))
   try {
     const mk = async (round, files) => {
       const top = path.join(proj, 'sweep', round, 'top')
@@ -179,7 +178,7 @@ test('progress: summarizeProject aggregates sweep/Round*/top with totals', async
     assert.ok(s10.batches.map((b) => b.round).indexOf('Round2') < s10.batches.map((b) => b.round).indexOf('Round10'))
 
     // a non-project directory answers local:false
-    const empty = await mkdtemp(path.join(tmpdir(), 'hams-notproj-'))
+    const empty = await mkdtemp(path.join(testsWorkspace(), 'hams-notproj-'))
     try {
       assert.equal(summarizeProject(empty).local, false)
     } finally {
@@ -191,7 +190,7 @@ test('progress: summarizeProject aggregates sweep/Round*/top with totals', async
 })
 
 test('progress: summarizeProject scans <project>/RawResults/Sim*, deduped against the root', async () => {
-  const proj = await mkdtemp(path.join(tmpdir(), 'hams-rawres-'))
+  const proj = await mkdtemp(path.join(testsWorkspace(), 'hams-rawres-'))
   try {
     const mkSim = async (base, name, files = {}) => {
       const run = path.join(proj, base, name)
@@ -227,8 +226,8 @@ test('progress: summarizeProject scans <project>/RawResults/Sim*, deduped agains
 })
 
 test('progress: GET endpoints fence by cwd→workspace then answer payloads', async () => {
-  const proj = await mkdtemp(path.join(tmpdir(), 'hams-prog-api-'))
-  const stray = await mkdtemp(path.join(tmpdir(), 'hams-prog-stray-'))
+  const proj = await mkdtemp(path.join(testsWorkspace(), 'hams-prog-api-'))
+  const stray = await mkdtemp(path.join(testsWorkspace(), 'hams-prog-stray-'))
   try {
     const top1 = path.join(proj, 'sweep', 'Round1', 'top')
     await mkdir(top1, { recursive: true })
@@ -319,8 +318,8 @@ function sshTools({ hosts } = {}) {
 }
 
 test('progress: GET /api/progress-remote answers remote truth, local fallback, fence and single-flight', async () => {
-  const proj = await mkdtemp(path.join(tmpdir(), 'hams-prog-rem-'))
-  const stray = await mkdtemp(path.join(tmpdir(), 'hams-prog-rem-stray-'))
+  const proj = await mkdtemp(path.join(testsWorkspace(), 'hams-prog-rem-'))
+  const stray = await mkdtemp(path.join(testsWorkspace(), 'hams-prog-rem-stray-'))
   try {
     const run = path.join(proj, 'RawResults', 'Sim0_20261122_batch1')
     await mkdir(run, { recursive: true })
@@ -429,7 +428,7 @@ test('progress: GET /api/progress-remote answers remote truth, local fallback, f
 })
 
 test('progress: GET /api/progress-remote answers unreachable (keep-last-frame shape) when the host registry is empty', async () => {
-  const proj = await mkdtemp(path.join(tmpdir(), 'hams-prog-unreach-'))
+  const proj = await mkdtemp(path.join(testsWorkspace(), 'hams-prog-unreach-'))
   try {
     const run = path.join(proj, 'RawResults', 'Sim0_20261122_batch2')
     await mkdir(run, { recursive: true })
@@ -452,7 +451,7 @@ test('progress: GET /api/progress-remote answers unreachable (keep-last-frame sh
 })
 
 test('progress: GET /api/progress-remote serves an in-flight poll frame by callId with zero exec', async () => {
-  const proj = await mkdtemp(path.join(tmpdir(), 'hams-prog-frame-'))
+  const proj = await mkdtemp(path.join(testsWorkspace(), 'hams-prog-frame-'))
   try {
     const run = path.join(proj, 'RawResults', 'Sim0_20261123_batch1')
     await mkdir(run, { recursive: true })
@@ -502,7 +501,7 @@ test('progress: GET /api/progress-remote serves an in-flight poll frame by callI
 })
 
 test('progress: a provisional or failed submit record answers without a remote poll', async () => {
-  const proj = await mkdtemp(path.join(tmpdir(), 'hams-prog-submit-'))
+  const proj = await mkdtemp(path.join(testsWorkspace(), 'hams-prog-submit-'))
   try {
     const run = path.join(proj, 'RawResults', 'Sim0_20261203_batch1')
     await mkdir(run, { recursive: true })

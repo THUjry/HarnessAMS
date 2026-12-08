@@ -6,10 +6,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { zstdCompressSync } from 'node:zlib'
 import { isForkSession } from '../src/core/forkdetect.js'
+import { testsWorkspace } from './helpers.mjs'
 
 const ev = (type, extra = {}) => JSON.stringify({ type, seq: extra.seq ?? 0, time: 1795092632947, ...extra })
 
@@ -20,7 +20,7 @@ async function seedLog(home, sessionId, lines) {
 }
 
 test('forkdetect: inherited marker is the exact predicate; resume markers never match; everything fails open', async () => {
-  const home = await mkdtemp(path.join(tmpdir(), 'hams-fork-'))
+  const home = await mkdtemp(path.join(testsWorkspace(), 'hams-fork-'))
   try {
     // fork child: header + a few events + the inherited cut marker
     await seedLog(home, 'session-fork1111-2222-3332-4444-555555555555', [

@@ -5,10 +5,10 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
-import { tmpdir } from 'node:os'
 import { listTrash, purgeEntry, restoreEntry, trashPaths, emptyTrash } from '../src/tools/trash.js'
+import { testsWorkspace } from './helpers.mjs'
 
-const sandbox = () => fs.mkdtempSync(path.join(tmpdir(), 'hams-trash-'))
+const sandbox = () => fs.mkdtempSync(path.join(testsWorkspace(), 'hams-trash-'))
 
 test('trash: file and directory round-trip with meta + list shape', () => {
   const box = sandbox()

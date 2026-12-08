@@ -10,15 +10,14 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { ensureAgentsMdTemplate, latestSelfcheckRun, parseFacts, syncAgentsMd, agentsMdPath } from '../src/core/agentsmd.js'
 import { writeSettings } from '../src/core/settings.js'
-import { registerRoutes, callPost, callPut, clientSrc, assertDictKeys } from './helpers.mjs'
+import { registerRoutes, callPost, callPut, clientSrc, assertDictKeys, testsWorkspace } from './helpers.mjs'
 
 // isolate the plugin-global store — the save_agentsmd action heals pins
 // from it, so tests must never read the real ~/.dsh/harnessams.json
-process.env.HARNESSAMS_GLOBAL_STORE = path.join(tmpdir(), 'hams-globalstore-agentsmd-' + process.pid + '.json')
+process.env.HARNESSAMS_GLOBAL_STORE = path.join(testsWorkspace(), 'hams-globalstore-agentsmd-' + process.pid + '.json')
 
 const BEGIN = '<!-- hams-config:begin'
 const END = '<!-- hams-config:end -->'
@@ -28,7 +27,7 @@ const NO_STORE_READ = 'do not read it during normal work'
 const WORKFLOW_TABLE = '### Recommended workflow'
 
 test('agentsmd: a fresh workspace gets constraints + the empty yaml table, no workflow table, idempotent', async () => {
-  const ws = await mkdtemp(path.join(tmpdir(), 'hams-agentsmd-'))
+  const ws = await mkdtemp(path.join(testsWorkspace(), 'hams-agentsmd-'))
   try {
     assert.deepEqual(await ensureAgentsMdTemplate(ws), { ok: true, created: true })
     const md1 = await readFile(agentsMdPath(ws), 'utf8')
@@ -53,7 +52,7 @@ test('agentsmd: a fresh workspace gets constraints + the empty yaml table, no wo
 })
 
 test('agentsmd: values sync fills measured yaml facts, adds the workflow table, keeps outside content', async () => {
-  const ws = await mkdtemp(path.join(tmpdir(), 'hams-agentsmd-sync-'))
+  const ws = await mkdtemp(path.join(testsWorkspace(), 'hams-agentsmd-sync-'))
   try {
     await ensureAgentsMdTemplate(ws)
     // content below the block must survive the in-place replace
@@ -104,7 +103,7 @@ test('agentsmd: values sync fills measured yaml facts, adds the workflow table, 
 })
 
 test('agentsmd: the toolchain pins mirror as yaml rows a session reads for remote parsers', async () => {
-  const ws = await mkdtemp(path.join(tmpdir(), 'hams-agentsmd-pins-'))
+  const ws = await mkdtemp(path.join(testsWorkspace(), 'hams-agentsmd-pins-'))
   try {
     await ensureAgentsMdTemplate(ws)
     const settings = { cluster_env: 'out-of-cluster', machine_id: 'node1', remote_root: '/home/op/sim', selfcheck_remote_dir: '.harnessams/selfcheck',
@@ -133,7 +132,7 @@ test('agentsmd: the toolchain pins mirror as yaml rows a session reads for remot
 })
 
 test('agentsmd: re-syncing under different settings switches the table wording without residue', async () => {
-  const ws = await mkdtemp(path.join(tmpdir(), 'hams-agentsmd-workflow-'))
+  const ws = await mkdtemp(path.join(testsWorkspace(), 'hams-agentsmd-workflow-'))
   try {
     await ensureAgentsMdTemplate(ws)
     const remoteLsf = { cluster_env: 'out-of-cluster', machine_id: 'node1', remote_root: '/home/op/sim', selfcheck_remote_dir: '.harnessams/selfcheck',
@@ -161,7 +160,7 @@ test('agentsmd: re-syncing under different settings switches the table wording w
 })
 
 test('agentsmd: the registry inventory never renders — only the configured machine_id row', async () => {
-  const ws = await mkdtemp(path.join(tmpdir(), 'hams-agentsmd-nodes-'))
+  const ws = await mkdtemp(path.join(testsWorkspace(), 'hams-agentsmd-nodes-'))
   try {
     await ensureAgentsMdTemplate(ws)
     const settings = { cluster_env: 'out-of-cluster', machine_id: 'node1', remote_root: '/home/op/sim', selfcheck_remote_dir: '.harnessams/selfcheck',
@@ -189,7 +188,7 @@ test('agentsmd: the registry inventory never renders — only the configured mac
 })
 
 test('agentsmd: latestSelfcheckRun picks the newest DONE run under .harnessams/selfcheck', async () => {
-  const ws = await mkdtemp(path.join(tmpdir(), 'hams-agentsmd-latest-'))
+  const ws = await mkdtemp(path.join(testsWorkspace(), 'hams-agentsmd-latest-'))
   try {
     assert.equal(await latestSelfcheckRun(ws), null)
     const mk = async (id, status, summary) => {
@@ -213,7 +212,7 @@ test('agentsmd: latestSelfcheckRun picks the newest DONE run under .harnessams/s
 })
 
 test('agentsmd: parseFacts reads the managed block back as flat facts', async () => {
-  const ws = await mkdtemp(path.join(tmpdir(), 'hams-agentsmd-facts-'))
+  const ws = await mkdtemp(path.join(testsWorkspace(), 'hams-agentsmd-facts-'))
   try {
     assert.equal(await parseFacts(ws), null, 'no AGENTS.md yet')
     await ensureAgentsMdTemplate(ws)
@@ -241,7 +240,7 @@ test('agentsmd: parseFacts reads the managed block back as flat facts', async ()
 })
 
 test('agentsmd route+writers: .harnessams creation lays the template; /api/tool save_agentsmd syncs values', async () => {
-  const ws = await mkdtemp(path.join(tmpdir(), 'hams-agentsmd-route-'))
+  const ws = await mkdtemp(path.join(testsWorkspace(), 'hams-agentsmd-route-'))
   try {
     const handler = await registerRoutes({
       workspaceRegistry: { list: () => [{ id: 'w1', path: ws, title: 'harnessams-workspace', sessionIds: ['s1'] }] },
@@ -267,7 +266,7 @@ test('agentsmd route+writers: .harnessams creation lays the template; /api/tool 
 
     // the SESSION-CONFIG writer also lays the template when IT creates
     // .harnessams first (the common case: a session opening its sidebar)
-    const ws2 = await mkdtemp(path.join(tmpdir(), 'hams-agentsmd-sess-'))
+    const ws2 = await mkdtemp(path.join(testsWorkspace(), 'hams-agentsmd-sess-'))
     try {
       const handler2 = await registerRoutes({
         workspaceRegistry: { list: () => [{ id: 'w2', path: ws2, title: 'P2', sessionIds: ['s2'] }] },
@@ -308,7 +307,7 @@ test('agentsmd route+writers: .harnessams creation lays the template; /api/tool 
 })
 
 test('agentsmd: apply() alone writes nothing — only the .harnessams writers and the save button do', async () => {
-  const ws = await mkdtemp(path.join(tmpdir(), 'hams-agentsmd-apply-'))
+  const ws = await mkdtemp(path.join(testsWorkspace(), 'hams-agentsmd-apply-'))
   try {
     // an already-initialized workspace (has .harnessams) must NOT gain AGENTS.md
     // just from the plugin starting up

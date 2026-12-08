@@ -1,11 +1,26 @@
 // Shared test scaffolding for the HarnessAMS suite: the apply()-registered
 // route driver (fake res + macrotask polling), the DSH_HOME mirror fixture,
-// and the client.js static-contract readers. Keeping these in one place keeps
-// the per-file tests focused on their contracts.
+// the scratch-directory root, and the client.js static-contract readers.
+// Keeping these in one place keeps the per-file tests focused on their
+// contracts.
 // Run: bare `node --test` from the repo root.
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { apply } from '../src/index.js'
+
+// ---- scratch directories ---------------------------------------------------
+// Every directory a test creates is born under the git-ignored tests_workspace/
+// at the repo root, never in the system temp directory (which the project does
+// not write). mkdtemp under it keeps one directory per use; a run leaves its
+// directories behind inside this one folder, which can be deleted at any time.
+const TESTS_WORKSPACE = fileURLToPath(new URL('../tests_workspace/', import.meta.url))
+
+export function testsWorkspace() {
+  fs.mkdirSync(TESTS_WORKSPACE, { recursive: true })
+  return TESTS_WORKSPACE
+}
 
 // ---- tool batch contract (dsh-tools 0.2.2-rc.1) ---------------------------
 // ctx.tools.execute speaks ToolBatchInput/ToolBatchResult: {calls:[{type,id,name,

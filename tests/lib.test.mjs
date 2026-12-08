@@ -7,13 +7,13 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { mkdtemp, writeFile, rm, readFile, open } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
 import { execFileAsync, readJsonTolerant, readJsonBom, atomicWrite, atomicWriteSync } from '../src/lib/io.js'
 import { PKG_ROOT, dshHome } from '../src/lib/paths.js'
 import { remoteJoin, normalizeRemoteRoot, resolveRemoteDir, defaultRemoteScriptsDir, sanitizeRel } from '../src/lib/remotepath.js'
+import { testsWorkspace } from './helpers.mjs'
 
 test('io: BOM-tolerant reads, atomic writes, promisified exec', async () => {
-  const dir = await mkdtemp(path.join(tmpdir(), 'hams-lib-'))
+  const dir = await mkdtemp(path.join(testsWorkspace(), 'hams-lib-'))
   try {
     // readers: the tolerant face (null on missing/corrupt)…
     const bom = path.join(dir, 'bom.json')
@@ -42,7 +42,7 @@ test('io: BOM-tolerant reads, atomic writes, promisified exec', async () => {
 
 test('io: atomicWrite waits out a reader that holds the target open (win32 rename retry)',
   { skip: process.platform !== 'win32' && 'posix renames over an open file' }, async () => {
-    const dir = await mkdtemp(path.join(tmpdir(), 'hams-lib-rename-'))
+    const dir = await mkdtemp(path.join(testsWorkspace(), 'hams-lib-rename-'))
     try {
       const f = path.join(dir, 'held.json')
       await writeFile(f, 'old\n')
@@ -61,7 +61,7 @@ test('io: atomicWrite waits out a reader that holds the target open (win32 renam
 })
 
 test('io: concurrent writes of one target never interleave and leave no tmp', async () => {
-  const dir = await mkdtemp(path.join(tmpdir(), 'hams-lib-conc-'))
+  const dir = await mkdtemp(path.join(testsWorkspace(), 'hams-lib-conc-'))
   try {
     const f = path.join(dir, 'shared.json')
     // 12 writers, each with a distinct payload: the file must end as one of

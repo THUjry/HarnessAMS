@@ -14,9 +14,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
-import { registerRoutes, callRoute, callGet, callPost } from './helpers.mjs'
+import { registerRoutes, callRoute, callGet, callPost, testsWorkspace } from './helpers.mjs'
 import { makeTool } from '../src/tool.js'
 import { automationTools } from '../src/tools/automation.js'
 import {
@@ -51,7 +50,7 @@ const localExecTool = (ctx) => automationTools(ctx).map((d) => makeTool(d)).find
 // A project with .harnessams/ and a configured machine_id (the automation
 // runner's target); machineId null leaves the runner refused.
 async function makeProject({ machineId = 'node1' } = {}) {
-  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'hams-auto-'))
+  const dir = await fsp.mkdtemp(path.join(testsWorkspace(), 'hams-auto-'))
   const store = path.join(dir, '.harnessams')
   await fsp.mkdir(store, { recursive: true })
   await fsp.writeFile(path.join(store, 'workspace_config.json'), JSON.stringify({
@@ -505,7 +504,7 @@ test('store: oversize command files (>50 lines) warn through add, run and the li
 })
 
 test('store: fresh projects seed the two default local demo tasks, idempotently', async () => {
-  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'hams-auto-'))
+  const dir = await fsp.mkdtemp(path.join(testsWorkspace(), 'hams-auto-'))
   try {
     const first = await ensureDefaultAutomation(dir)
     assert.equal(first.created, true)
@@ -545,7 +544,7 @@ test('store: fresh projects seed the two default local demo tasks, idempotently'
     assert.equal(third.created, false)
     // the seeded copy follows the language the client renders in: zh names and
     // descriptions for lang=zh, the command files stay language-neutral
-    const dirZh = await fsp.mkdtemp(path.join(os.tmpdir(), 'hams-auto-zh-'))
+    const dirZh = await fsp.mkdtemp(path.join(testsWorkspace(), 'hams-auto-zh-'))
     try {
       const zh = await ensureDefaultAutomation(dirZh, { lang: 'zh' })
       assert.equal(zh.created, true)
@@ -558,7 +557,7 @@ test('store: fresh projects seed the two default local demo tasks, idempotently'
         'safe_trash {"action":"list"}')
     } finally { await rmrf(dirZh) }
     // an unknown lang seeds the en copy
-    const dirJunk = await fsp.mkdtemp(path.join(os.tmpdir(), 'hams-auto-junk-'))
+    const dirJunk = await fsp.mkdtemp(path.join(testsWorkspace(), 'hams-auto-junk-'))
     try {
       await ensureDefaultAutomation(dirJunk, { lang: 'fr' })
       const { automations: junk } = await readAutomations(dirJunk)

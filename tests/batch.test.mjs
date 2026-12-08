@@ -18,7 +18,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
 import { toolDefinitions } from '../src/index.js'
 import { makeTool } from '../src/tool.js'
@@ -32,6 +31,7 @@ import {
   BG_SUBMIT_CONCURRENCY, clearLiveSubmit, isLiveSubmit, markLiveSubmit, resetBgSubmitForTest,
   withAliasSlot, withSubmitLock,
 } from '../src/core/bgsubmit.js'
+import { testsWorkspace } from './helpers.mjs'
 
 const OLD_SIM_SCRIPTS = process.env.HARNESSAMS_SIM_SCRIPTS_DIR
 
@@ -42,7 +42,7 @@ const OLD_SIM_SCRIPTS = process.env.HARNESSAMS_SIM_SCRIPTS_DIR
 setBatchTimingForTest({ secMs: 60, waitGapMs: 10, bridgeGapMs: 10 })
 
 function tmp(prefix) {
-  return fs.mkdtempSync(path.join(os.tmpdir(), prefix))
+  return fs.mkdtempSync(path.join(testsWorkspace(), prefix))
 }
 
 function makeScriptsRoot() {
@@ -2038,7 +2038,7 @@ test('background submit: a foreground validation failure registers no job and le
 test('bgsubmit live records: only the owning submit clears, and Windows casing is one key', () => {
   resetBgSubmitForTest()
   try {
-    const run = path.join(os.tmpdir(), 'HamsLiveCase')
+    const run = path.join(testsWorkspace(), 'HamsLiveCase')
     markLiveSubmit(run, { bgJobId: 'job-a' })
     assert.equal(isLiveSubmit(run), true)
     // a different submit's finally must not clear this one

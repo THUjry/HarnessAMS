@@ -9,11 +9,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtemp, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { remoteBrowse, remoteMkdir, parseListing, remoteParent, validateDirName } from '../src/server/remotebrowse.js'
 import { writeSettings } from '../src/core/settings.js'
-import { registerRoutes, callGet, callPost, callRoute, batchOf } from './helpers.mjs'
+import { registerRoutes, callGet, callPost, callRoute, batchOf, testsWorkspace } from './helpers.mjs'
 
 test('remotebrowse: parseListing reads find TSV lines and ls fallback lines', () => {
   // primary find output: name TAB epoch-seconds (fractional seconds round)
@@ -227,7 +226,7 @@ test('remotebrowse: remoteMkdir runs a fenced plain mkdir through the exec funne
 })
 
 test('remotebrowse route: session->workspace mapping, root from settings, error codes', async () => {
-  const ws = await mkdtemp(path.join(tmpdir(), 'hams-rb-route-'))
+  const ws = await mkdtemp(path.join(testsWorkspace(), 'hams-rb-route-'))
   try {
     // the default root comes from the project's workspace_config.json settings
     await writeSettings(ws, {
@@ -253,7 +252,7 @@ test('remotebrowse route: session->workspace mapping, root from settings, error 
 
     // a project without remote_root in its settings -> the listing bootstraps
     // at the machine's $HOME (browse-only root, never a 409)
-    const bare = await mkdtemp(path.join(tmpdir(), 'hams-rb-bare-'))
+    const bare = await mkdtemp(path.join(testsWorkspace(), 'hams-rb-bare-'))
     try {
       const handler2 = await registerRoutes({
         workspaceRegistry: { list: () => [{ id: 'w2', path: bare, title: 'P2', sessionIds: ['s2'] }] },
@@ -274,7 +273,7 @@ test('remotebrowse route: session->workspace mapping, root from settings, error 
 })
 
 test('remotebrowse mkdir route: same-origin fence, validation codes, exec passthrough', async () => {
-  const ws = await mkdtemp(path.join(tmpdir(), 'hams-rb-mk-'))
+  const ws = await mkdtemp(path.join(testsWorkspace(), 'hams-rb-mk-'))
   try {
     const execs = []
     const handler = await registerRoutes({

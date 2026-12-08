@@ -6,16 +6,15 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtemp, rm, readFile, writeFile, mkdir } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { registerRoutes, callGet } from './helpers.mjs'
+import { registerRoutes, callGet, testsWorkspace } from './helpers.mjs'
 import { writeSessionConfig } from '../src/core/project.js'
 import {
   defaultCheckParams, validateCheckParams, readCheckParams, checkParamsPath,
 } from '../src/core/checkparams.js'
 
 test('checkparams: defaults on missing file, per-key fallback on a corrupted one', async () => {
-  const dir = await mkdtemp(path.join(tmpdir(), 'hams-chk-'))
+  const dir = await mkdtemp(path.join(testsWorkspace(), 'hams-chk-'))
   try {
     // missing file = the built-in defaults, not an error
     let r = await readCheckParams(dir)
@@ -72,7 +71,7 @@ test('checkparams: validateCheckParams rejects bad shapes, accepts good ones', (
 })
 
 test('per-session table + fallback_params ride /api/session-config', async () => {
-  const dir = await mkdtemp(path.join(tmpdir(), 'hams-chkapi-'))
+  const dir = await mkdtemp(path.join(testsWorkspace(), 'hams-chkapi-'))
   try {
     const handler = await registerRoutes({ workspaceRegistry: { list: () => [
       { id: 'w1', path: dir, title: 'P1', sessionIds: ['s1', 'session-sess1111-2222-3332-4444-555555555555'] },

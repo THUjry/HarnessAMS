@@ -25,7 +25,6 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
@@ -39,7 +38,7 @@ import { reconcileSettings, overlaySettingsAt } from '../src/core/reconcile.js'
 import { agentsMdPath, syncAgentsMd } from '../src/core/agentsmd.js'
 import { writeSessionConfig } from '../src/core/project.js'
 import { runSelfcheckAction } from '../src/tools/selfcheck.js'
-import { callRoute, getReq, clientSrc, assertDictKeys } from './helpers.mjs'
+import { callRoute, getReq, clientSrc, assertDictKeys, testsWorkspace } from './helpers.mjs'
 
 const execFileAsync = promisify(execFile)
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -47,7 +46,7 @@ const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 // isolate the plugin-global store — tests must never touch the real
 // ~/.dsh/harnessams.json (node memory, freshness window). Per-test overrides
 // point at their own tmp file for isolation between suites.
-process.env.HARNESSAMS_GLOBAL_STORE = path.join(os.tmpdir(), 'hams-globalstore-selfcheck-' + process.pid + '.json')
+process.env.HARNESSAMS_GLOBAL_STORE = path.join(testsWorkspace(), 'hams-globalstore-selfcheck-' + process.pid + '.json')
 
 // The poll and worker-start-gate loops run at the production cadence (5 s /
 // 2 s); the suite shrinks both to a few milliseconds — the loops' logic does
@@ -67,7 +66,7 @@ function guardShell(cmd) {
 }
 
 async function tmpDir() {
-  return fsp.mkdtemp(path.join(os.tmpdir(), 'hams-selfcheck-'))
+  return fsp.mkdtemp(path.join(testsWorkspace(), 'hams-selfcheck-'))
 }
 
 const R_VALS = ['1k', '2k', '5k']
@@ -617,7 +616,7 @@ test('settings: defaults, validation, persistence, workspace section', async () 
   // (plotly_url) enters the file only after a successful seed-on-open copy
   // (declarePlotlyUrl), plotly_asset stays hand-edit only. A fresh read has
   // no plotly keys.
-  const cfgDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'hams-cfg-'))
+  const cfgDir = await fsp.mkdtemp(path.join(testsWorkspace(), 'hams-cfg-'))
   try {
     const { config: cfg } = await readConfig(cfgDir)
     assert.equal(cfg.workspace.trash_dir, '.harnessams/trash')

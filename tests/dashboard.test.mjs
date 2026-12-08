@@ -13,7 +13,6 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync, readFileSync } from 'node:fs'
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { EventEmitter } from 'node:events'
 import { PassThrough } from 'node:stream'
@@ -21,7 +20,7 @@ import { writeSessionConfig, readSessionConfigs } from '../src/core/project.js'
 import { mimeFor, resolveReportFile } from '../src/server/dashboard.js'
 import { resolveOpenableFile, openWithDefaultApp } from '../src/channel/openlocal.js'
 import { pickFile, browseDir } from '../src/channel/picker.js'
-import { registerRoutes, callGet, fakeRes, clientSrc, settleRoute, assertDictKeys } from './helpers.mjs'
+import { registerRoutes, callGet, fakeRes, clientSrc, settleRoute, assertDictKeys, testsWorkspace } from './helpers.mjs'
 
 const SID = 'session-dash1111-2222-3332-4444-555555555555'
 
@@ -34,7 +33,7 @@ test('dashboard: MIME by extension (a blanket text/html kills data/*.js scripts)
 })
 
 test('dashboard: writeSessionConfig normalizes the session report list (ids, absolute paths, dedupe, name default)', async () => {
-  const ws = await mkdtemp(path.join(tmpdir(), 'hams-dash-'))
+  const ws = await mkdtemp(path.join(testsWorkspace(), 'hams-dash-'))
   try {
     const htmlPath = path.join(ws, 'demo', 'Analysis', 'round4_report.html')
     const w = await writeSessionConfig(ws, SID, {
@@ -74,7 +73,7 @@ test('dashboard: writeSessionConfig normalizes the session report list (ids, abs
 })
 
 test('dashboard: resolveReportFile finds the session store and bounds rel to the report dir', async () => {
-  const ws = await mkdtemp(path.join(tmpdir(), 'hams-dash-ws-'))
+  const ws = await mkdtemp(path.join(testsWorkspace(), 'hams-dash-ws-'))
   try {
     const analysis = path.join(ws, 'broadband3_round4_repro', 'Analysis')
     await mkdir(path.join(analysis, 'data'), { recursive: true })
@@ -103,7 +102,7 @@ test('dashboard: resolveReportFile finds the session store and bounds rel to the
 })
 
 test('dashboard: /api/dash-base hands out the viewer origin', async () => {
-  const ws = await mkdtemp(path.join(tmpdir(), 'hams-dash-base-'))
+  const ws = await mkdtemp(path.join(testsWorkspace(), 'hams-dash-base-'))
   const disposers = []
   try {
     const analysis = path.join(ws, 'r', 'Analysis')
@@ -165,7 +164,7 @@ test('dashboard: the iframe URL is composed from the handed-out viewer origin (s
 })
 
 test('dashboard: /api/report-stat answers the report mtime+size for the auto-refresh poll', async () => {
-  const ws = await mkdtemp(path.join(tmpdir(), 'hams-dash-stat-'))
+  const ws = await mkdtemp(path.join(testsWorkspace(), 'hams-dash-stat-'))
   try {
     const htmlPath = path.join(ws, 'demo', 'Analysis', 'r.html')
     await mkdir(path.dirname(htmlPath), { recursive: true })
@@ -190,7 +189,7 @@ test('dashboard: /api/report-stat answers the report mtime+size for the auto-ref
 })
 
 test('dashboard: browseDir lists dirs + *.html, hides dot entries, reports parent', async () => {
-  const dir = await mkdtemp(path.join(tmpdir(), 'hams-dash-browse-'))
+  const dir = await mkdtemp(path.join(testsWorkspace(), 'hams-dash-browse-'))
   try {
     await mkdir(path.join(dir, 'subdir'))
     await mkdir(path.join(dir, '.git'))
@@ -216,7 +215,7 @@ test('dashboard: browseDir lists dirs + *.html, hides dot entries, reports paren
 // ---- system-browser open (openlocal.js + POST /api/open-local) -------------
 
 test('openlocal: resolveOpenableFile enforces the viewable fence', async () => {
-  const ws = await mkdtemp(path.join(tmpdir(), 'hams-open-'))
+  const ws = await mkdtemp(path.join(testsWorkspace(), 'hams-open-'))
   try {
     const html = path.join(ws, 'r.html')
     const png = path.join(ws, 'fig.png')
@@ -264,7 +263,7 @@ test('openlocal: openWithDefaultApp composes the platform arg vector and surface
   // The opener's 15 s hung-opener guard is fast-forwarded: on win32 `start`
   // never settles for a missing file, so the REAL guard would burn its whole
   // window per call.
-  const missing = path.join(tmpdir(), 'hams-open-missing-file.html')
+  const missing = path.join(testsWorkspace(), 'hams-open-missing-file.html')
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const bareRun = openWithDefaultApp({}, missing)
   t.mock.timers.tick(15_000)
@@ -291,7 +290,7 @@ test('openlocal: openWithDefaultApp composes the platform arg vector and surface
 })
 
 test('openlocal: POST /api/open-local guards origin, fences the path, launches the direct spawn, declares plotly', async () => {
-  const ws = await mkdtemp(path.join(tmpdir(), 'hams-open-route-'))
+  const ws = await mkdtemp(path.join(testsWorkspace(), 'hams-open-route-'))
   try {
     const htmlPath = path.join(ws, 'demo', 'r.html')
     await mkdir(path.dirname(htmlPath), { recursive: true })

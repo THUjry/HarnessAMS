@@ -6,9 +6,8 @@ import assert from 'node:assert/strict'
 import { mkdtemp, mkdir, writeFile, readFile, rm, statfs } from 'node:fs/promises'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { batchOf, firstCall } from './helpers.mjs'
+import { batchOf, firstCall, testsWorkspace } from './helpers.mjs'
 import { sessionProject, readSessionConfigs, writeSessionConfig, sessionConfigsPath } from '../src/core/project.js'
 import { assetsStatus } from '../src/server/assets.js'
 import { fetchMachines, checkableMachines, remoteMachinesStatus } from '../src/server/machines.js'
@@ -32,7 +31,7 @@ test('project: sessionProject maps over the workspace registry', async () => {
   assert.ok(sessionProject(registry, null).reason) // missing sessionId
   // initialized keys the sidebar default-open policy: true only once the
   // workspace already has its .harnessams store
-  const tmp = await mkdtemp(path.join(tmpdir(), 'hams-ws-'))
+  const tmp = await mkdtemp(path.join(testsWorkspace(), 'hams-ws-'))
   const ws = { id: 'w3', path: tmp, title: 'W3', sessionIds: ['s9'] }
   try {
     assert.equal(sessionProject({ list: () => [ws] }, 's9').project.initialized, false)
@@ -44,7 +43,7 @@ test('project: sessionProject maps over the workspace registry', async () => {
 })
 
 test('session-config: v2 store read-missing is empty, write->read roundtrip, validation', async () => {
-  const dir = await mkdtemp(path.join(tmpdir(), 'hams-sesscfg-'))
+  const dir = await mkdtemp(path.join(testsWorkspace(), 'hams-sesscfg-'))
   const sid = 'session-aaaa1111-2222-3332-4444-555555555555'
   try {
     assert.deepEqual((await readSessionConfigs(dir)).sessions, {})
@@ -99,7 +98,7 @@ test('session-config: v2 store read-missing is empty, write->read roundtrip, val
 })
 
 test('session-config: loud skip — bad leaves warn and load partially, unknown fields ride, self-heal on write', async () => {
-  const dir = await mkdtemp(path.join(tmpdir(), 'hams-sessd26-'))
+  const dir = await mkdtemp(path.join(testsWorkspace(), 'hams-sessd26-'))
   const sid = 'session-bbbb1111-2222-3332-4444-555555555555'
   const C = 'session-cccc1111-2222-3332-4444-555555555555'
   const p = path.join(dir, '.harnessams', 'sessions.json')
@@ -451,7 +450,7 @@ test('checks: localEnvFacts carries node version + absolute path; the python fac
 })
 
 test('checks: runLocalChecks rows — no sky130, Node/Python carry absolute paths', async () => {
-  const dir = await mkdtemp(path.join(tmpdir(), 'hams-localchk-'))
+  const dir = await mkdtemp(path.join(testsWorkspace(), 'hams-localchk-'))
   try {
     const results = await runLocalChecks(dir, SAS_CTX)
     const items = results.map((r) => r.item)
@@ -487,7 +486,7 @@ async function freeRatio(dir) {
 }
 
 test('session-config: single-session merge-write never clobbers siblings; prune + null-delete + corrupt degrade', async () => {
-  const dir = await mkdtemp(path.join(tmpdir(), 'hams-sess-'))
+  const dir = await mkdtemp(path.join(testsWorkspace(), 'hams-sess-'))
   const A = 'session-aaaa1111-2222-3332-4444-555555555555'
   const B = 'session-bbbb1111-2222-3332-4444-555555555555'
   try {
