@@ -126,7 +126,7 @@ export function chartSpecs(rd) {
       })
       const traces = markerTraces.concat(curves.points.map((p, pi) => ({
         x: p.x, y: (p.y && p.y[sk.name]) ? p.y[sk.name] : [],
-        mode: 'lines+markers', name: p.label,
+        mode: 'lines', name: p.label,
         line: { width: 2, color: hslColor(pi, curves.points.length) },
         marker: { size: 7, opacity: 0.3, color: hslColor(pi, curves.points.length), line: { width: 0 } },
         legendgroup: String(p.index), cliponaxis: false, connectgaps: false,

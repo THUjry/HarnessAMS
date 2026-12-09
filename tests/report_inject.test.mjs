@@ -599,7 +599,7 @@ test('gen_sweep_report curve markers — annotation traces in any count/shape on
     assert.equal(c0.data[2].marker.symbol, 'x-thin')           // thin family: black 18
     assert.equal(c0.data[2].marker.color, '#000000')
     assert.equal(c0.data[2].marker.size, 18)
-    assert.equal(c0.data[3].mode, 'lines+markers')             // design points follow the markers
+    assert.equal(c0.data[3].mode, 'lines')                     // design points: plain lines (no per-point markers)
     // the s11 chart sees ONLY the round-wide marker
     const c1 = rd.charts[1]
     assert.equal(c1.data.length, 3)

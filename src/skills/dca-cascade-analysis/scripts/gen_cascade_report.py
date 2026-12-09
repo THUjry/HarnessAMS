@@ -435,13 +435,41 @@ def nominal_hint(cascade):
 # --------------------------------------------------------------------------- #
 # HTML assembly
 # --------------------------------------------------------------------------- #
+PLOTLY_ROUTE = "/harnessams/assets/plotly.min.js"   # same-origin bundled asset route
+PLOTLY_CDN = "https://cdn.plot.ly/plotly-3.0.1.min.js"
+
+
+def plotly_chain(out_dir):
+    """Plotly resolution chain, mirroring report_render.js: the plugin asset route,
+    then an in-project copy (relative path, works offline), then the CDN. The middle
+    step is omitted when the project has no .harnessams/assets/plotly.min.js."""
+    base = os.path.abspath(out_dir)
+    probe, rel = base, None
+    while True:
+        cand = os.path.join(probe, ".harnessams", "assets", "plotly.min.js")
+        if os.path.isfile(cand):
+            rel = os.path.relpath(cand, base).replace(os.sep, "/")
+            break
+        parent = os.path.dirname(probe)
+        if parent == probe:
+            break
+        probe = parent
+    steps = ['<script src="%s"></script>' % PLOTLY_ROUTE]
+    if rel:
+        steps.append('<script>window.Plotly || document.write(\''
+                     '<script src="%s"><\\/script>\');</script>' % rel)
+    steps.append('<script>window.Plotly || document.write(\''
+                 '<script src="%s"><\\/script>\');</script>' % PLOTLY_CDN)
+    return "\n".join(steps)
+
+
 HEAD = """<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>__CASCADE__ - Cascade Att Design Report</title>
-<script src="https://cdn.plot.ly/plotly-3.0.1.min.js"></script>
+__PLOTLY__
 <style>
 * { margin: 0; padding: 0; box-sizing: border-box; }
 body { background: #f9f9f7; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; padding: 36px; display: flex; flex-direction: column; align-items: center; }
@@ -613,7 +641,7 @@ function buildLegend() {
 function buildCharts() {
   for (let ci = 0; ci < 3; ci++) {
     const traces = RD.traces.map(t => ({
-      x: F, y: t[METRIC_KEY[ci]], type: 'scatter', mode: 'lines+markers', name: t.ctrl,
+      x: F, y: t[METRIC_KEY[ci]], type: 'scatter', mode: 'lines', name: t.ctrl,
       line: { color: ctrlColor[t.ctrl], width: 2 },
       marker: { size: 7, color: ctrlColor[t.ctrl], opacity: 0.3, line: { width: 0 } },
       cliponaxis: false,
@@ -622,7 +650,7 @@ function buildCharts() {
     Plotly.newPlot(METRIC_CH[ci], traces, baseLayout(TITLES[ci], Y_LABELS[ci], 480));
   }
   Plotly.newPlot('chart3', [{
-    x: F, y: RD.ref_s21_db, type: 'scatter', mode: 'lines+markers', name: '__REF__ (ref)',
+    x: F, y: RD.ref_s21_db, type: 'scatter', mode: 'lines', name: '__REF__ (ref)',
     line: { color: '#333', width: 3 }, marker: { size: 7, color: '#333', opacity: 0.3, line: { width: 0 } },
     hovertemplate: '__REF__<br>%{x:.1f} GHz<br>S21: %{y:.4f} dB<extra></extra>',
   }], baseLayout(TITLES[3], Y_LABELS[3], 480));
@@ -654,11 +682,11 @@ function buildCharts() {
 
   // Section 2b: RMS error vs frequency, dual axis (att error left, phase error right)
   Plotly.newPlot('chart-rms', [
-    { x: F, y: RD.rms_att_db, type: 'scatter', mode: 'lines+markers', name: 'RMS Δatt error',
+    { x: F, y: RD.rms_att_db, type: 'scatter', mode: 'lines', name: 'RMS Δatt error',
       line: { color: '#1f77b4', width: 2 }, marker: { size: 6, color: '#1f77b4', opacity: 0.5 },
       cliponaxis: false,
       hovertemplate: 'RMS att err<br>%{x:.1f} GHz<br>%{y:.4f} dB<extra></extra>' },
-    { x: F, y: RD.rms_phase_deg, type: 'scatter', mode: 'lines+markers', name: 'RMS Δphase error',
+    { x: F, y: RD.rms_phase_deg, type: 'scatter', mode: 'lines', name: 'RMS Δphase error',
       line: { color: '#d62728', width: 2, dash: 'dash' }, marker: { size: 6, color: '#d62728', opacity: 0.5 },
       cliponaxis: false, yaxis: 'y2',
       hovertemplate: 'RMS phase err<br>%{x:.1f} GHz<br>%{y:.3f} °<extra></extra>' },
@@ -942,7 +970,8 @@ def main():
     fspan = "%g-%d" % (freq[0] / 1e9, fmaxg)
     html = HEAD.replace("__CASCADE__", cname).replace("__TEMP__", str(temp)) \
                .replace("__REF__", REF) \
-               .replace("__FMAXG__", str(fmaxg)).replace("__FSPAN__", fspan)
+               .replace("__FMAXG__", str(fmaxg)).replace("__FSPAN__", fspan) \
+               .replace("__PLOTLY__", plotly_chain(out_dir))
     html += BODY_TOP.replace("__CONSIST__", build_consist_table(consist)) \
                    .replace("__NOMINAL__", nominal_hint(cascade)) \
                    .replace("__REF__", REF).replace("__FMAXG__", str(fmaxg))
