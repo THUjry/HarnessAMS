@@ -26,7 +26,7 @@ export function workflowTable(settings) {
   const rows = [
     ['Write', 'write', 'create the design folder (<project>/<design>, e.g. Pi12dB; the project root holds only .harnessams, AGENTS.md, and design folders) and the run dir directly under it: template*.scs + sweep_config.json'],
     ['Submit', 'batch_submit', 'run_dir + worker + worker_args; omit machine_id / remote_root / remote_python (they resolve from this config)'],
-    ['Monitor', 'batch_poll', 'run_dir + bounded wait_sec; terminal states auto-fetch the light results'],
+    ['Monitor', 'batch_poll', 'every submit starts a background watcher: wait for its notice; poll {run_dir, bounded wait_sec} only to hold the turn in the foreground'],
     ['Analyze', analyzeTool, 'run the parsers on the host that holds the data and write compact JSON into <design>/SimResults/'],
     ['Report', 'gen_sweep_report', 'spec = path to the report spec JSON, placed in <design>/SimResults/'],
   ]

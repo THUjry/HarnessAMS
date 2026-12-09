@@ -50,8 +50,10 @@ test('workflowTable: row contents', () => {
   assert.ok(!pinned.includes(PIN), 'the table never repeats a pin value')
   // Monitor: the action, not the cadence
   const monitor = t.split('\n').find((l) => l.startsWith('| Monitor |'))
+  assert.match(monitor, /every submit starts a background watcher/)
+  assert.match(monitor, /wait for its notice/)
   assert.match(monitor, /bounded wait_sec/)
-  assert.match(monitor, /terminal states auto-fetch the light results/)
+  assert.ok(!monitor.includes('terminal states auto-fetch'), 'the poll is not the monitor step')
   assert.ok(!monitor.includes('cadence'), 'no cadence pointer')
   assert.ok(!monitor.includes('blind-sleep'), 'no cadence rule restated')
   // Analyze: the one cluster_env fork (Tool cell), no recipe pointer
