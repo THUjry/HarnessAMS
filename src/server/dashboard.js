@@ -38,10 +38,33 @@ export function mimeFor(absPath) {
   return MIME_TYPES[path.extname(absPath).toLowerCase()] ?? 'application/octet-stream'
 }
 
+// A lookup can legally miss while the store write it depends on is still in
+// flight: the sidebar mounts the report iframe from its own state and PUTs
+// the session entry in the same breath (client.js persistConfig), while this
+// resolver reads sessions.json per request. Measured on the dev host: the id
+// appears in the store ~15 ms after the PUT is dispatched, and a frame that
+// answered 404 for that window stays on the error text (nothing reloads it).
+// So an unknown session/report id is retried briefly before it is final —
+// genuinely removed reports pay the bounded delay once, never a wrong answer.
+const MISS_RETRY_MS = 50
+const MISS_ATTEMPTS = 3
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+
 // Resolve <sessionId>/<reportId>/<rel> across every registered workspace's
 // session store: rel is interpreted against the report file's own directory.
 // Returns { abs } on success or { error, code } for the route to translate.
+// `retry: true` marks the id-not-found miss the wrapper above tolerates.
 export async function resolveReportFile(registry, sessionId, reportId, rel) {
+  for (let attempt = 1; ; attempt++) {
+    const hit = await findReportFile(registry, sessionId, reportId, rel)
+    if (!hit.retry) return hit
+    if (attempt >= MISS_ATTEMPTS) return { error: hit.error, code: hit.code }
+    await sleep(MISS_RETRY_MS)
+  }
+}
+
+async function findReportFile(registry, sessionId, reportId, rel) {
   if (!registry || typeof registry.list !== 'function') {
     return { error: 'workspaceRegistry service unavailable', code: 503 }
   }
@@ -77,5 +100,9 @@ export async function resolveReportFile(registry, sessionId, reportId, rel) {
     if (!st || !st.isFile()) return { error: 'not a regular file', code: 404 }
     return { abs: realAbs }
   }
-  return { error: 'report not found (session or report id unknown, or the report was removed)', code: 404 }
+  return {
+    error: 'report not found (session or report id unknown, or the report was removed)',
+    code: 404,
+    retry: true,
+  }
 }

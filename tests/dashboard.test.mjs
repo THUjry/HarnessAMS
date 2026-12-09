@@ -101,6 +101,27 @@ test('dashboard: resolveReportFile finds the session store and bounds rel to the
   }
 })
 
+test('dashboard: resolveReportFile rides out a session write that is still in flight', async () => {
+  const ws = await mkdtemp(path.join(testsWorkspace(), 'hams-dash-race-'))
+  try {
+    const htmlPath = path.join(ws, 'demo', 'Analysis', 'r.html')
+    await mkdir(path.dirname(htmlPath), { recursive: true })
+    await writeFile(htmlPath, '<html></html>')
+    const registry = { list: () => [{ path: ws }] }
+    // The sidebar mounts the iframe and PUTs the session entry in the same
+    // breath; the viewer asks for the id while that write is in flight. The
+    // entry lands a few ms later — the lookup must answer 200, not the 404 a
+    // frame would stay on forever (its poll errors are silent).
+    const late = new Promise((resolve) => setTimeout(resolve, 20))
+      .then(() => writeSessionConfig(ws, SID, { display: 'session', reports: [{ id: 'rep-late', path: htmlPath }], dashboard_selected: 'rep-late' }))
+    const doc = await resolveReportFile(registry, SID, 'rep-late', '')
+    await late
+    assert.equal(doc.abs, path.resolve(htmlPath))
+  } finally {
+    await rm(ws, { recursive: true, force: true })
+  }
+})
+
 test('dashboard: /api/dash-base hands out the viewer origin', async () => {
   const ws = await mkdtemp(path.join(testsWorkspace(), 'hams-dash-base-'))
   const disposers = []
@@ -161,6 +182,20 @@ test('dashboard: the iframe URL is composed from the handed-out viewer origin (s
   assert.match(src, /src: dashUrl \? dashUrl \+ '\?_r=' \+ nonce : undefined/)
   assert.ok(!src.includes("'/harnessams/dash/'"), 'no report URL on the DSH origin')
   assertDictKeys(src, ['dash.viewerUnavailable'])
+})
+
+test('dashboard: the iframe never points at a report id the store has not confirmed (static contract)', async () => {
+  const src = await clientSrc()
+  // The add path holds the fresh id out of the view until the PUT answers:
+  // the viewer resolves ids from sessions.json per request, so an optimistic
+  // mount answers "report not found" for the whole write round-trip.
+  assert.match(src, /const \[pendingId, setPendingId\] = useState\(null\)/)
+  assert.match(src, /const selectable = pendingId \? reports\.filter\(\(r\) => r\.id !== pendingId\) : reports/)
+  assert.match(src, /setPendingId\(id\)/)
+  assert.match(src, /setPendingId\(null\)/)
+  // the toolbar/iframe render from the confirmed list, never the raw one
+  assert.match(src, /disabled: !selectable\.length/)
+  assert.match(src, /selectable\.length\n\s+\? selectable\.map/)
 })
 
 test('dashboard: /api/report-stat answers the report mtime+size for the auto-refresh poll', async () => {

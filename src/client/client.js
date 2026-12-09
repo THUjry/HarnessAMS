@@ -3499,15 +3499,26 @@ window.__ModuleLoader__.load({
       const [dialogOpen, setDialogOpen] = useState(false)
       const [dialogCwd, setDialogCwd] = useState(null) // folder a system pick landed on
       const [openErr, setOpenErr] = useState(null)
+      // A report whose store write is still in flight. The viewer resolves
+      // (sessionId, reportId) from sessions.json on EVERY request, so mounting
+      // the iframe on the optimistic entry answers "report not found" for the
+      // whole PUT round-trip — and nothing reloads that frame afterwards (the
+      // report-stat poll's errors are silent), so it stays on the error text
+      // until a manual refresh. The fresh id therefore stays out of the view
+      // until the write is confirmed; the fork adoption has its own pre-PUT,
+      // this is the add path's half of the same rule.
+      const [pendingId, setPendingId] = useState(null)
       // newest first: the dropdown and every fallback pick order by added_at
       // descending, so the latest simulation's report is the default view
       // (storage order stays insertion; sort is stable for equal stamps)
       const reports = [...(config.reports ?? [])].sort((a, b) =>
         (Date.parse(b.added_at ?? '') || 0) - (Date.parse(a.added_at ?? '') || 0))
-      const selectedId = reports.some((r) => r.id === config.dashboard_selected)
+      // an unconfirmed id is not selectable and never becomes the iframe src
+      const selectable = pendingId ? reports.filter((r) => r.id !== pendingId) : reports
+      const selectedId = selectable.some((r) => r.id === config.dashboard_selected)
         ? config.dashboard_selected
-        : (reports[0]?.id ?? null)
-      const current = reports.find((r) => r.id === selectedId) ?? null
+        : (selectable[0]?.id ?? null)
+      const current = selectable.find((r) => r.id === selectedId) ?? null
 
       // Report-document freshness poll: 10 s while visible, paused when the
       // tab is hidden (visibilitychange catches up on return). The first sample
@@ -3576,11 +3587,19 @@ window.__ModuleLoader__.load({
         // selecting the new report is one persist round-trip.
         const id = 'r-' + Math.random().toString(36).slice(2, 10)
         const base = absPath.split(/[\\/]/).pop() || absPath
-        persistReportChange((c) => ({
+        // The mount waits for the confirmed write (see pendingId): the row
+        // appears in the list AFTER the PUT answers, so the iframe can never
+        // name an id sessions.json does not hold yet. A failed write rolls the
+        // config back through persistConfig, so no ghost row can linger.
+        setPendingId(id)
+        void updateConfig((c) => ({
           ...c,
           reports: [...(c.reports ?? []), { id, name: name || base, path: absPath }],
           dashboard_selected: id,
-        }))
+        })).then((saved) => {
+          if (!saved) setError(tr('dash.persistFailed'))
+          setPendingId(null)
+        })
       }
       // Add flow (2026-11-26 ruling, file-first): the add button pops OUR OWN
       // native OS FILE chooser through POST /api/pick-file — the host ships no
@@ -3639,12 +3658,12 @@ window.__ModuleLoader__.load({
           h('select', {
               className: 'hams-select',
               value: selectedId ?? '',
-              disabled: !reports.length,
+              disabled: !selectable.length,
               title: current ? current.path : tr('dash.noReports'),
               onChange: captureValue((id) => updateConfig((c) => ({ ...c, dashboard_selected: id }))),
             },
-            reports.length
-              ? reports.map((r) => h('option', { key: r.id, value: r.id }, txt(r.name)))
+            selectable.length
+              ? selectable.map((r) => h('option', { key: r.id, value: r.id }, txt(r.name)))
               : h('option', { value: '' }, tr('dash.noReports'))),
           h('button', { className: 'hams-btn hams-btn-sm', title: tr('dash.addTitle'), onClick: openAdd }, '\uFF0B ' + tr('dash.add')),
           h('button', { className: 'hams-btn hams-btn-sm', title: tr('dash.refresh'), disabled: !current, onClick: () => setNonce(nonce + 1) }, '↻ ' + tr('dash.refreshShort')),
