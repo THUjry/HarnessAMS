@@ -25,6 +25,7 @@ import { syncAgentsMd } from '../src/core/agentsmd.js'
 import { buildSshCommand, buildSubmitCommand, nextSimDir, parsePollOutput, pluginAssets, pluginScripts, pollCommand, postSubmitCommand, scriptsRootWarning, simScriptsDir } from '../src/core/batch.js'
 import { isUsableScriptsRoot, packagedScriptsCandidates } from '../src/core/settings.js'
 import { setBatchTimingForTest } from '../src/tools/batch.js'
+import { cancelAllBatchWatchesForTest, getBatchWatch } from '../src/core/batchwatch.js'
 import { callTool } from '../src/channel/remote.js'
 import { getPollFrame, resetPollFramesForTest } from '../src/core/pollframes.js'
 import {
@@ -2042,6 +2043,7 @@ const bsubCalls = (ctx) => ctx.calls.filter((c) => c.name === 'ssh_exec' && Stri
 test('background submit: a model call returns the handle at once; the task lands the three-state job file', async () => {
   try {
     resetBgSubmitForTest()
+    cancelAllBatchWatchesForTest()
     resetPollFramesForTest()
     const jobs = makeJobs()
     const gate = remoteGate()
@@ -2126,6 +2128,7 @@ test('background submit: a model call returns the handle at once; the task lands
     assert.equal(remotePolls(ctx).length, 1)
   } finally {
     resetBgSubmitForTest()
+    cancelAllBatchWatchesForTest()
     resetPollFramesForTest()
     restoreEnv()
   }
@@ -2165,6 +2168,7 @@ test('background submit: a foreground validation failure registers no job and le
     assert.equal(isLiveSubmit(run3), false)
   } finally {
     resetBgSubmitForTest()
+    cancelAllBatchWatchesForTest()
     restoreEnv()
   }
 })
@@ -2194,6 +2198,7 @@ test('bgsubmit live records: only the owning submit clears, and Windows casing i
 test('batch_poll wait_sec bridges a live submitting record with local reads, then flows into the remote poll', async () => {
   try {
     resetBgSubmitForTest()
+    cancelAllBatchWatchesForTest()
     resetPollFramesForTest()
     const jobs = makeJobs()
     const gate = remoteGate()
@@ -2224,6 +2229,7 @@ test('batch_poll wait_sec bridges a live submitting record with local reads, the
     assert.equal(getPollFrame('poll-bridge'), null, 'the store entry dies with the call')
   } finally {
     resetBgSubmitForTest()
+    cancelAllBatchWatchesForTest()
     resetPollFramesForTest()
     restoreEnv()
   }
@@ -2261,6 +2267,7 @@ test('batch_poll: a submit_failed record states the failing step; a submitting r
     assert.equal(ctx.calls.length, 0, 'a stale record costs no remote call')
   } finally {
     resetBgSubmitForTest()
+    cancelAllBatchWatchesForTest()
     restoreEnv()
   }
 })
@@ -2299,6 +2306,7 @@ test('background submit: a failure before the launch leaves a submit_failed reco
     assert.equal(bsubCalls(clobberCtx).length, 0)
   } finally {
     resetBgSubmitForTest()
+    cancelAllBatchWatchesForTest()
     restoreEnv()
   }
 })
@@ -2375,6 +2383,7 @@ test('background submit: a cancel before the launch stops the submit; once bsub 
     }
   } finally {
     resetBgSubmitForTest()
+    cancelAllBatchWatchesForTest()
     restoreEnv()
   }
 })
@@ -2418,6 +2427,7 @@ test('background submit: concurrent submits name distinct dirs (each dir is plac
     for (const run of runs) assert.equal(readJobFile(run).job_id, '777')
   } finally {
     resetBgSubmitForTest()
+    cancelAllBatchWatchesForTest()
     restoreEnv()
   }
 })
@@ -2557,7 +2567,503 @@ test('background submit: the hams-sim- funnel and a registry-less host stay inli
     assert.ok(icctx.commands.some((c) => c.includes('mkdir -p')), 'the dir is placed before the probe')
   } finally {
     resetBgSubmitForTest()
+    cancelAllBatchWatchesForTest()
     fs.rmSync(localShared, { recursive: true, force: true })
     restoreEnv()
   }
+})
+
+// ---- background watcher -------------------------------------------------------
+//
+// Every model-initiated submit on a host with a job registry starts a second
+// ctx.jobs task that reads the batch until it settles and reports the verdict
+// in batch_poll's own result shape; batch_poll then waits on it instead of
+// reading the remote side itself.
+
+// Wraps a mock ctx so every recorded call keeps the abort signal it carried.
+// The channel always hands down a composite that aborts with the caller's
+// own signal: a read made by a poll running under `probe.signal` aborts with
+// it, a watcher's read (the watcher owns a different controller) does not.
+function withSignals(ctx) {
+  const signals = []
+  const execute = ctx.tools.execute
+  ctx.tools.execute = (input) => {
+    signals.push(input.signal ?? null)
+    return execute(input)
+  }
+  return { signals }
+}
+
+// The remote poll reads recorded since call index `from`.
+const bjobReadsFrom = (ctx, signals, from = 0) => ctx.calls
+  .map((c, i) => ({ i, name: c.name, cmd: String(c.arguments?.command || ''), signal: signals[i] }))
+  .filter((c) => c.i >= from && c.name === 'ssh_exec' && c.cmd.includes('__BJOB__'))
+
+// A remote that answers every poll with the frame `getFrame` returns.
+const scriptedRemote = (getFrame) => ({
+  route: async (view, reply, ok) => (view.name === 'ssh_exec' && String(view.arguments.command).includes('__BJOB__'))
+    ? reply(ok(getFrame())) : null,
+})
+
+const RUNNING_ONE = pollValue({ meta: 1, status: 'running', succeeded: 1, bjobs: '777 RUN' })
+
+// Settles a background submit and returns its watcher (waited for until its
+// first frame lands — the tick is real async work).
+async function submitAndWatch(ctx, args) {
+  const res = await tool(ctx, 'batch_submit').execute(args, BG_EXEC)
+  const jobs = ctx.get('jobs')
+  assert.equal((await jobs.settle(res.jobId)).status, 'completed')
+  const watch = getBatchWatch(args.run_dir)
+  assert.ok(watch, 'the watcher is registered behind the complete record')
+  for (let i = 0; i < 500 && !watch.frame && !watch.settled; i++) await new Promise((r) => setTimeout(r, 2))
+  return { res, watch, record: jobs.records.get(watch.id) }
+}
+
+test('background watcher: reports the verdict in batch_poll shape; a poll while it runs makes no request of its own', async () => {
+  try {
+    resetBgSubmitForTest()
+    resetPollFramesForTest()
+    const jobs = makeJobs()
+    let frame = RUNNING_ONE
+    const ctx = makeCtx({ jobs, ...scriptedRemote(() => frame) })
+    const { signals } = withSignals(ctx)
+    const run = makeRunDir()
+    const { res, watch, record } = await submitAndWatch(ctx, { run_dir: run, remote_dir: 'batch1', ...BG_SUBMIT_ARGS })
+    assert.ok(!watch.settled, 'the watcher is live')
+    assert.equal(record.spec.kind, 'batch_watch')
+    assert.equal(record.spec.owner, BG_EXEC.agent.id)
+    assert.equal(record.spec.toolCall.callId, BG_EXEC.callId)
+    assert.equal(record.spec.label, 'batch1 (777)')
+    assert.match(jobs.records.get(res.jobId).output,
+      new RegExp(`watching 777: background job ${watch.id} reports the verdict`))
+    assert.equal(watch.frame.state, 'running')
+    // a blocking poll waits on the watcher: the latest frame comes back, and
+    // the call made no remote read of its own — none of the reads made while
+    // it ran abort with the poll's own signal
+    const from = ctx.calls.length
+    const probe = new AbortController()
+    const out = await tool(ctx, 'batch_poll').execute(
+      { run_dir: run, wait_sec: 1 }, { callId: 'poll-watch', signal: probe.signal })
+    assert.equal(out.state, 'running')
+    assert.equal(out.completed, 1)
+    assert.match(out.verdict, verdictRe('Running: 1/2 at <STAMP>'))
+    assert.match(out.hint, /no further poll needed/)
+    assert.equal(getPollFrame('poll-watch'), null, 'the store entry dies with the call')
+    const reads = bjobReadsFrom(ctx, signals, from)
+    assert.ok(reads.length >= 2, 'the watcher keeps reading')
+    probe.abort('probe')
+    assert.ok(reads.every((c) => !c.signal.aborted), 'every remote read was the watcher\'s')
+    // the batch settles: the notice carries batch_poll's own result
+    frame = pollValue({})
+    const outcome = await jobs.settle(watch.id)
+    assert.equal(outcome.status, 'completed')
+    assert.match(outcome.detail, /^All success at /)
+    const payload = JSON.parse(record.output)
+    assert.equal(payload.state, 'completed')
+    assert.equal(payload.job_id, '777')
+    assert.equal(payload.remote_dir, '/home/op/sim/batch1')
+    assert.equal(payload.verdict, outcome.detail)
+    assert.equal('hint' in payload, false)
+    // the terminal verdict stays cached: a later poll replays it with no remote read
+    const readsBefore = bjobReadsFrom(ctx, signals).length
+    const again = await tool(ctx, 'batch_poll').execute({ run_dir: run }, {})
+    assert.equal(again.verdict, payload.verdict)
+    assert.equal(again.state, 'completed')
+    assert.equal(bjobReadsFrom(ctx, signals).length, readsBefore)
+    // override arguments name another target: they keep a poll of their own
+    const fromOwn = ctx.calls.length
+    const ownProbe = new AbortController()
+    const own = await tool(ctx, 'batch_poll').execute(
+      { run_dir: run, remote_dir: '/home/op/sim/batch1' }, { signal: ownProbe.signal })
+    assert.equal(own.verdict, payload.verdict)
+    const ownReads = bjobReadsFrom(ctx, signals, fromOwn)
+    assert.equal(ownReads.length, 1)
+    ownProbe.abort('probe')
+    assert.equal(ownReads[0].signal.aborted, true, 'that read was the poll\'s own')
+  } finally {
+    resetBgSubmitForTest()
+    cancelAllBatchWatchesForTest()
+    resetPollFramesForTest()
+    restoreEnv()
+  }
+})
+
+test('background watcher: the 20-minute window ends as completed — the job runs on and the model decides', async () => {
+  setBatchTimingForTest({ watchCapMs: 80 })
+  try {
+    resetBgSubmitForTest()
+    const jobs = makeJobs()
+    const ctx = makeCtx({ jobs, ...scriptedRemote(() => RUNNING_ONE) })
+    const { signals } = withSignals(ctx)
+    const run = makeRunDir()
+    const { watch, record } = await submitAndWatch(ctx, { run_dir: run, remote_dir: 'batch1', ...BG_SUBMIT_ARGS })
+    const outcome = await jobs.settle(watch.id)
+    // not a failure, and not a verdict on the batch: the window simply ended
+    assert.equal(outcome.status, 'completed')
+    assert.match(outcome.detail, /^watch window over after 20 min: Running: 1\/2 at \S+ — the job keeps running$/)
+    const payload = JSON.parse(record.output)
+    assert.equal(payload.state, 'running')
+    assert.match(payload.hint, /20-minute watch window is over and the job keeps running/)
+    assert.match(payload.hint, /batch_poll \{run_dir, wait_sec\} or stop it as you judge \(ssh_exec: bkill 777\)/)
+    // a batch still running leaves nothing cached: the next poll reads it itself
+    assert.equal(getBatchWatch(run), null)
+    const from = ctx.calls.length
+    const probe = new AbortController()
+    const own = await tool(ctx, 'batch_poll').execute({ run_dir: run }, { signal: probe.signal })
+    assert.match(own.verdict, verdictRe('Running: 1/2 at <STAMP>'))
+    assert.equal(own.hint, undefined)
+    const ownReads = bjobReadsFrom(ctx, signals, from)
+    assert.equal(ownReads.length, 1)
+    probe.abort('probe')
+    assert.equal(ownReads[0].signal.aborted, true, 'that read was the poll\'s own')
+    // a detached launch has no job id to bkill: the hint names the worker instead
+    const sshJobs = makeJobs()
+    const sshProj = makeAnchoredProject('out-of-cluster', { scheduler: 'ssh', machine_id: 'node1', remote_root: '/home/op/sim' })
+    const sctx = makeCtx({ jobs: sshJobs, project: sshProj, ...scriptedRemote(() => RUNNING_ONE) })
+    const srun = makeRunDir()
+    const { watch: swatch, record: srecord } = await submitAndWatch(sctx,
+      { run_dir: srun, remote_dir: 'fore', ...BG_SUBMIT_ARGS, scheduler: 'ssh' })
+    assert.equal((await sshJobs.settle(swatch.id)).status, 'completed')
+    const spayload = JSON.parse(srecord.output)
+    assert.match(spayload.hint, /kill the worker, its pid is in \/home\/op\/sim\/fore\/\.worker_started/)
+  } finally {
+    setBatchTimingForTest({ watchCapMs: 20 * 60_000 })
+    resetBgSubmitForTest()
+    cancelAllBatchWatchesForTest()
+    restoreEnv()
+  }
+})
+
+test('background watcher: three failed checks end the watch as failed and leave the batch alone', async () => {
+  try {
+    resetBgSubmitForTest()
+    const jobs = makeJobs()
+    const ctx = makeCtx({
+      jobs,
+      route: async (view, reply, ok) => (view.name === 'ssh_exec' && String(view.arguments.command).includes('__BJOB__'))
+        ? reply(ok({ success: false, exitCode: 255, timedOut: false, stdout: '', stderr: 'connection lost', durationMs: 1 }))
+        : null,
+    })
+    const run = makeRunDir()
+    const res = await tool(ctx, 'batch_submit').execute({ run_dir: run, remote_dir: 'batch1', ...BG_SUBMIT_ARGS }, BG_EXEC)
+    assert.equal((await jobs.settle(res.jobId)).status, 'completed')
+    const watch = getBatchWatch(run)
+    assert.ok(watch)
+    const outcome = await jobs.settle(watch.id)
+    assert.equal(outcome.status, 'failed')
+    assert.match(outcome.detail, /^watch lost after 3 failed checks: poll failed: connection lost — the job is unaffected; /)
+    assert.match(jobs.records.get(watch.id).output, /watch lost after 3 failed checks/)
+    assert.equal(getBatchWatch(run), null, 'a lost watch leaves nothing to reuse')
+    assert.equal(remotePolls(ctx).length, 3)
+    // the poll that follows reads the batch itself and reports its own error
+    await assert.rejects(() => tool(ctx, 'batch_poll').execute({ run_dir: run }, {}), /poll failed: connection lost/)
+  } finally {
+    resetBgSubmitForTest()
+    cancelAllBatchWatchesForTest()
+    restoreEnv()
+  }
+})
+
+test('background watcher: a registry that refuses the watcher leaves the submit intact and the poll plain', async () => {
+  try {
+    resetBgSubmitForTest()
+    const jobs = makeJobs()
+    const realStart = jobs.start
+    jobs.start = (spec) => {
+      if (spec.kind === 'batch_watch') throw new Error('background job limit reached for this owner (limit: 10)')
+      return realStart(spec)
+    }
+    const ctx = makeCtx({ jobs })
+    const run = makeRunDir()
+    const res = await tool(ctx, 'batch_submit').execute({ run_dir: run, remote_dir: 'batch1', ...BG_SUBMIT_ARGS }, BG_EXEC)
+    assert.equal((await jobs.settle(res.jobId)).status, 'completed')
+    assert.match(jobs.records.get(res.jobId).output,
+      /no background watcher \(the job registry refused it\) — monitor with batch_poll/)
+    assert.equal(getBatchWatch(run), null)
+    const after = await tool(ctx, 'batch_poll').execute({ run_dir: run }, {})
+    assert.equal(after.state, 'completed')
+    assert.equal(remotePolls(ctx).length, 1, 'the poll reads the batch itself')
+  } finally {
+    resetBgSubmitForTest()
+    cancelAllBatchWatchesForTest()
+    restoreEnv()
+  }
+})
+
+test('background watcher: a new submit into the same run directory supersedes the watcher and its cached verdict', async () => {
+  try {
+    resetBgSubmitForTest()
+    const jobs = makeJobs()
+    let frame = RUNNING_ONE
+    const ctx = makeCtx({ jobs, ...scriptedRemote(() => frame) })
+    const run = makeRunDir()
+    const first = await submitAndWatch(ctx, { run_dir: run, remote_dir: 'batch1', ...BG_SUBMIT_ARGS })
+    // the second submit cancels the live watcher the moment its task starts
+    const second = await submitAndWatch(ctx, { run_dir: run, remote_dir: 'batch2', ...BG_SUBMIT_ARGS, overwrite: true })
+    const firstOutcome = await jobs.settle(first.watch.id)
+    assert.equal(firstOutcome.status, 'killed')
+    assert.equal(firstOutcome.detail, 'superseded by a newer submit for this run directory')
+    assert.match(jobs.records.get(first.watch.id).output,
+      /watcher cancelled \(superseded by a newer submit for this run directory\) — it reports nothing about the batch/)
+    assert.notEqual(second.watch, first.watch)
+    assert.equal(path.posix.basename(second.watch.remoteDir), 'batch2')
+    // the settled half: a cached terminal verdict is dropped the same way
+    frame = pollValue({})
+    assert.equal((await jobs.settle(second.watch.id)).status, 'completed')
+    assert.equal(getBatchWatch(run), second.watch, 'the terminal verdict stays cached')
+    const third = await tool(ctx, 'batch_submit').execute(
+      { run_dir: run, remote_dir: 'batch3', ...BG_SUBMIT_ARGS, overwrite: true }, BG_EXEC)
+    assert.equal(getBatchWatch(run), null, 'the cache dies with the new submit, before any new frame exists')
+    assert.equal((await jobs.settle(third.jobId)).status, 'completed')
+  } finally {
+    resetBgSubmitForTest()
+    cancelAllBatchWatchesForTest()
+    restoreEnv()
+  }
+})
+
+test('scheduler=local (in-cluster): a model call gets the same watcher, and a stale frame never survives the respawn', async () => {
+  // a worker that exits at once: with the previous run's progress file swept
+  // before the spawn, the batch reads as the failed startup it is
+  const scriptsRoot = tmp('hams-local-')
+  fs.mkdirSync(path.join(scriptsRoot, 'spectre'), { recursive: true })
+  fs.writeFileSync(path.join(scriptsRoot, 'spectre', 'spectre_sweep_worker.py'), 'import sys; sys.exit(0)\n')
+  process.env.HARNESSAMS_SIM_SCRIPTS_DIR = scriptsRoot
+  const proj = makeProjectRoot('in-cluster')
+  const run = makeRunDir({ under: proj })
+  try {
+    resetBgSubmitForTest()
+    fs.writeFileSync(path.join(run, 'sweep_progress.json'),
+      JSON.stringify({ status: 'completed', total_points: 2, completed: 2, succeeded: 2, failed: 0 }))
+    fs.writeFileSync(path.join(run, 'errlog.txt'), 'stale\n')
+    const jobs = makeJobs()
+    const ctx = makeCtx({ project: proj, jobs })
+    const res = await tool(ctx, 'batch_submit').execute(
+      { run_dir: run, worker: 'spectre/spectre_sweep_worker.py', scheduler: 'local' }, BG_EXEC)
+    assert.equal(res.ok, true, JSON.stringify(res))
+    assert.match(res.hint, new RegExp(`background job ${getBatchWatch(run).id} watches this batch and reports the verdict`))
+    assert.equal(fs.existsSync(path.join(run, 'sweep_progress.json')), false, 'the stale frame is gone before the spawn')
+    assert.equal(fs.existsSync(path.join(run, 'errlog.txt')), false)
+    const watch = getBatchWatch(run)
+    const outcome = await jobs.settle(watch.id)
+    assert.equal(outcome.status, 'completed')
+    assert.match(outcome.detail, /^Wrong at \S+: 0\/2 success$/)
+    const payload = JSON.parse(jobs.records.get(watch.id).output)
+    assert.equal(payload.scheduler, 'local')
+    assert.equal(payload.run_dir, run)
+    const again = await tool(ctx, 'batch_poll').execute({ run_dir: run }, {})
+    assert.equal(again.verdict, payload.verdict)
+    assert.equal(ctx.calls.filter((c) => c.name.startsWith('ssh_')).length, 0, 'zero ssh')
+  } finally {
+    resetBgSubmitForTest()
+    cancelAllBatchWatchesForTest()
+    restoreEnv()
+  }
+})
+
+test('batch_poll: a batch that failed before its first point adds its startup log tail', async () => {
+  const run = makeRunDir()
+  const failedAtStart = { meta: 0, total: 2, status: 'failed', succeeded: 0, failed: 2, bjobs: '777 EXIT', errlog: '' }
+  // the startup-log read (the poll's own command tails errlog.txt too)
+  const STARTUP_TAIL = /tail -n 5 \S*(bsub\.err|ssh_worker\.log)/
+  const tailRoute = (tails) => async (view, reply, ok) => {
+    const cmd = String(view.arguments?.command || '')
+    if (STARTUP_TAIL.test(cmd)) {
+      tails.push(cmd)
+      return reply(ok({
+        success: true, exitCode: 0, timedOut: false, stderr: '', durationMs: 1,
+        stdout: 'usage: spectre_sweep_worker.py [-h] ...\nspectre_sweep_worker.py: error: unrecognized arguments: --bogus\n',
+      }))
+    }
+    return null
+  }
+  try {
+    // LSF: the job's stderr file explains the death
+    fs.writeFileSync(path.join(run, '.batch_job.json'), JSON.stringify({ ...REMOTE_JOB, scheduler: 'lsf' }))
+    const lsfTails = []
+    const lsf = await tool(makeCtx({ poll: failedAtStart, route: tailRoute(lsfTails) }), 'batch_poll')
+      .execute({ run_dir: run }, {})
+    assert.equal(lsf.state, 'failed')
+    assert.match(lsf.verdict, verdictRe('Wrong at <STAMP>: 0/2 success'))
+    assert.equal(lsf.errlog, 'none')
+    assert.equal(lsf.startup_log, '/home/op/sim/batch1/bsub.err')
+    assert.equal(lsf.startup_log_tail, 'usage: spectre_sweep_worker.py [-h] ...\nspectre_sweep_worker.py: error: unrecognized arguments: --bogus')
+    assert.equal(lsfTails.length, 1)
+    assert.ok(lsfTails[0].includes('bsub.err') && !lsfTails[0].includes('ssh_worker.log'))
+    // a detached launch: its own log
+    fs.writeFileSync(path.join(run, '.batch_job.json'), JSON.stringify({ ...REMOTE_JOB, scheduler: 'ssh' }))
+    const sshTails = []
+    const ssh = await tool(makeCtx({ poll: failedAtStart, route: tailRoute(sshTails) }), 'batch_poll')
+      .execute({ run_dir: run }, {})
+    assert.equal(ssh.startup_log, '/home/op/sim/batch1/ssh_worker.log')
+    assert.ok(ssh.startup_log_tail.startsWith('usage: spectre_sweep_worker.py'))
+    assert.equal(sshTails.length, 1)
+    assert.ok(sshTails[0].includes('ssh_worker.log'))
+    // a batch that landed points explains itself through them: no startup log read
+    fs.writeFileSync(path.join(run, '.batch_job.json'), JSON.stringify({ ...REMOTE_JOB, scheduler: 'lsf' }))
+    const none = []
+    const partial = await tool(makeCtx({
+      poll: { ...failedAtStart, meta: 1, status: 'failed', succeeded: 1, failed: 1 }, route: tailRoute(none),
+    }), 'batch_poll').execute({ run_dir: run }, {})
+    assert.equal(partial.state, 'failed')
+    assert.equal('startup_log_tail' in partial, false)
+    assert.equal(none.length, 0)
+    // a log that cannot be read adds nothing
+    fs.writeFileSync(path.join(run, '.batch_job.json'), JSON.stringify({ ...REMOTE_JOB, scheduler: 'lsf' }))
+    const blind = await tool(makeCtx({
+      poll: failedAtStart,
+      route: async (view, reply, ok) => (STARTUP_TAIL.test(String(view.arguments?.command || '')))
+        ? reply(ok({ success: false, exitCode: 9, timedOut: false, stdout: '', stderr: 'lost dir' })) : null,
+    }), 'batch_poll').execute({ run_dir: run }, {})
+    assert.equal(blind.state, 'failed')
+    assert.equal('startup_log_tail' in blind, false)
+  } finally {
+    restoreEnv()
+  }
+})
+
+test('scripts sync marker: the tree uploads once per (machine, remote scripts root) until it changes', async () => {
+  try {
+    resetBgSubmitForTest()
+    const jobs = makeJobs()
+    const ctx = makeCtx({ jobs })
+    const scriptUploads = () => ctx.calls
+      .filter((c) => c.name === 'ssh_upload' && String(c.arguments.remotePath).includes('/.harnessams/'))
+      .map((c) => c.arguments.remotePath)
+    const treeCount = pluginScripts().length + pluginAssets().length
+    assert.ok(treeCount >= 3, 'the fixture tree has scripts')
+    const submit = async (extra) => {
+      const runDir = extra.run_dir ?? makeRunDir()
+      const res = await tool(ctx, 'batch_submit').execute({ run_dir: runDir, ...BG_SUBMIT_ARGS, ...extra }, BG_EXEC)
+      assert.equal((await jobs.settle(res.jobId)).status, 'completed')
+      return { runDir, ring: jobs.records.get(res.jobId).output }
+    }
+    // (a) the first submit uploads the whole tree and records it
+    const key = 'node1|/home/op/sim/.harnessams/scripts'
+    const a = await submit({ remote_dir: 'batch1' })
+    assert.match(a.ring, new RegExp(`^scripts uploaded \\(${treeCount} file\\(s\\)\\)`), a.ring)
+    const markerFile = path.join(ctx.__fixtureProject, '.harnessams', 'scripts_synced.json')
+    const marker = JSON.parse(fs.readFileSync(markerFile, 'utf8'))
+    assert.deepEqual(Object.keys(marker), [key])
+    assert.equal(marker[key].files, treeCount)
+    assert.match(marker[key].fingerprint, /^[0-9a-f]{40}$/)
+    assert.ok(Date.now() - Date.parse(marker[key].at) < 60_000)
+    assert.equal(scriptUploads().length, treeCount)
+    // (b) the next submit finds the marker and leaves the remote tree alone
+    const b = await submit({ remote_dir: 'batch2' })
+    assert.ok(b.ring.includes(`scripts already synced (${key})`), b.ring)
+    assert.ok(!b.ring.includes('scripts uploaded'), b.ring)
+    assert.equal(scriptUploads().length, treeCount)
+    assert.equal(readJobFile(b.runDir).scripts_dir, '/home/op/sim/.harnessams/scripts')
+    // (c) sync_scripts: true forces the upload
+    const c = await submit({ remote_dir: 'batch3', sync_scripts: true })
+    assert.match(c.ring, /scripts uploaded/)
+    assert.equal(scriptUploads().length, 2 * treeCount)
+    // (d) sync_scripts: false never stages the tree and says nothing about it
+    const d = await submit({ remote_dir: 'batch4', sync_scripts: false })
+    assert.ok(!d.ring.includes('scripts'), d.ring)
+    assert.equal(scriptUploads().length, 2 * treeCount)
+    // (e) a different local tree digests differently and uploads again; so does an edit to it
+    const root2 = makeScriptsRoot()
+    const root2Count = pluginScripts(root2).length + pluginAssets(root2).length
+    const e = await submit({ remote_dir: 'batch5', sim_scripts_dir: root2 })
+    assert.match(e.ring, /scripts uploaded/)
+    assert.equal(scriptUploads().length, 2 * treeCount + root2Count)
+    const skipped = await submit({ remote_dir: 'batch6', sim_scripts_dir: root2 })
+    assert.ok(skipped.ring.includes('scripts already synced'), skipped.ring)
+    fs.writeFileSync(path.join(root2, 'spectre', 'spectre_sweep_worker.py'), '# worker\n# edited\n')
+    const g = await submit({ remote_dir: 'batch7', sim_scripts_dir: root2 })
+    assert.match(g.ring, /scripts uploaded/)
+    assert.equal(scriptUploads().length, 2 * treeCount + 2 * root2Count)
+  } finally {
+    resetBgSubmitForTest()
+    cancelAllBatchWatchesForTest()
+    restoreEnv()
+  }
+})
+
+test('scripts sync marker: two concurrent submits stage the tree once — the second finds the marker inside the lock', async () => {
+  try {
+    resetBgSubmitForTest()
+    const jobs = makeJobs()
+    const ctx = makeCtx({ jobs })
+    const treeCount = pluginScripts().length + pluginAssets().length
+    const handles = []
+    for (const dir of ['batch1', 'batch2']) {
+      handles.push(await tool(ctx, 'batch_submit').execute(
+        { run_dir: makeRunDir(), remote_dir: dir, ...BG_SUBMIT_ARGS }, { ...BG_EXEC, callId: `call-${dir}` }))
+    }
+    for (const h of handles) assert.equal((await jobs.settle(h.jobId)).status, 'completed')
+    const rings = handles.map((h) => jobs.records.get(h.jobId).output)
+    assert.equal(rings.filter((r) => r.includes('scripts uploaded')).length, 1, rings.join('\n'))
+    assert.equal(rings.filter((r) => r.includes('scripts already synced')).length, 1, rings.join('\n'))
+    const scriptUploads = ctx.calls
+      .filter((c) => c.name === 'ssh_upload' && String(c.arguments.remotePath).includes('/.harnessams/'))
+    assert.equal(scriptUploads.length, treeCount)
+    const marker = JSON.parse(fs.readFileSync(
+      path.join(ctx.__fixtureProject, '.harnessams', 'scripts_synced.json'), 'utf8'))
+    assert.equal(marker['node1|/home/op/sim/.harnessams/scripts'].files, treeCount)
+  } finally {
+    resetBgSubmitForTest()
+    cancelAllBatchWatchesForTest()
+    restoreEnv()
+  }
+})
+
+test('a real launch clears the previous run state first; a replay leaves the finished run untouched', async () => {
+  const { clearStaleRunState, collectRunFiles } = await import('../src/core/batch.js')
+  const CLEAN = 'rm -f sweep_progress.json errlog.txt .worker_started;'
+  const CLEAN_OVER = 'rm -f sweep_progress.json errlog.txt .worker_started */point_meta.json;'
+  const base = { remoteDir: '/r/b', queue: 'normal', jobName: 'hams', node: null, python: 'python3', workerPath: '/s/w.py', workerArgs: [] }
+  // LSF: after the in-lock replay check (a replay still finds the finished
+  // run), before bsub
+  for (const [overwrite, clean] of [[false, CLEAN], [true, CLEAN_OVER]]) {
+    const cmd = buildSubmitCommand({ ...base, overwrite })
+    assert.ok(cmd.includes(clean), cmd)
+    assert.ok(cmd.indexOf(clean) > cmd.indexOf('flock 9;'), 'inside the lock')
+    assert.ok(cmd.indexOf(clean) < cmd.indexOf('out=$(bsub'), 'before the launch')
+    assert.equal(cmd.includes('*/point_meta.json'), overwrite)
+  }
+  const lsf = buildSubmitCommand({ ...base, overwrite: false })
+  assert.ok(lsf.indexOf(CLEAN) > lsf.indexOf('if [ -f .hams_submitted ]; then cat .hams_submitted; exit 0; fi;'),
+    'a replay of the same call short-circuits before anything is cleared')
+  // the detached launch: the same position inside the guarded block
+  for (const [overwrite, clean] of [[false, CLEAN], [true, CLEAN_OVER]]) {
+    const cmd = buildSshCommand({ ...base, overwrite })
+    assert.ok(cmd.includes(clean), cmd)
+    assert.ok(cmd.indexOf(clean) > cmd.indexOf('flock 9;'), 'inside the lock')
+    assert.ok(cmd.indexOf(clean) < cmd.indexOf('/s/w.py'), 'before the worker')
+    assert.equal(cmd.includes('*/point_meta.json'), overwrite)
+  }
+  // the local twin
+  const dir = makeRunDir()
+  const put = (rel, text) => {
+    fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true })
+    fs.writeFileSync(path.join(dir, rel), text)
+  }
+  put('sweep_progress.json', '{"status":"completed"}')
+  put('errlog.txt', 'stale\n')
+  put('.worker_started', '{}')
+  put('00/point_meta.json', '{"status":"success"}')
+  put('01/point_meta.json', '{"status":"failure"}')
+  put('00/netlist.scs', 'x')
+  clearStaleRunState(dir)
+  for (const gone of ['sweep_progress.json', 'errlog.txt', '.worker_started']) {
+    assert.equal(fs.existsSync(path.join(dir, gone)), false, gone)
+  }
+  assert.equal(fs.existsSync(path.join(dir, '00', 'point_meta.json')), true, 'point receipts stay without overwrite')
+  clearStaleRunState(dir, { overwrite: true })
+  for (const gone of ['00/point_meta.json', '01/point_meta.json']) {
+    assert.equal(fs.existsSync(path.join(dir, gone)), false, gone)
+  }
+  assert.equal(fs.existsSync(path.join(dir, '00', 'netlist.scs')), true, 'only the receipts go')
+  assert.equal(fs.existsSync(path.join(dir, 'sweep_config.json')), true)
+  clearStaleRunState(tmp('hams-empty-')) // an empty directory is fine
+  // the files a terminal poll pulled back are never staged as inputs
+  put('sweep_progress.json', '{"status":"completed"}')
+  put('errlog.txt', 'stale\n')
+  const names = collectRunFiles(dir).map((f) => f.name).sort()
+  assert.deepEqual(names, ['sweep_config.json', 'template.scs'])
+  // an explicit list is the caller's own call
+  assert.deepEqual(collectRunFiles(dir, ['errlog.txt']).map((f) => f.name), ['errlog.txt'])
 })

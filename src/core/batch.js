@@ -132,6 +132,11 @@ export function submitScriptsRoot(simScriptsDirArg, projectRoot) {
 // remote_scripts_dir keys are gone.
 export const DEFAULT_REMOTE_PYTHON = 'python3'
 
+// The light-result files a terminal poll pulls back into the run directory.
+// They are the outcome of an earlier submit, never an input: the auto-collect
+// below never stages them (an explicit `files` list is the caller's own call).
+export const FETCHED_RUN_FILES = new Set(['sweep_progress.json', 'errlog.txt'])
+
 export function collectRunFiles(runDir, files) {
   if (Array.isArray(files) && files.length) {
     return files.map((rel) => {
@@ -147,9 +152,53 @@ export function collectRunFiles(runDir, files) {
     })
   }
   return fs.readdirSync(runDir, { withFileTypes: true })
-    .filter((e) => e.isFile() && !e.name.startsWith('.') && !/^fetch_.*\.tgz$/.test(e.name))
+    .filter((e) => e.isFile() && !e.name.startsWith('.') && !/^fetch_.*\.tgz$/.test(e.name)
+      && !FETCHED_RUN_FILES.has(e.name))
     .map((e) => ({ local: path.join(runDir, e.name), name: e.name }))
     .sort((a, b) => a.name.localeCompare(b.name))
+}
+
+// The files a previous run left behind that would read as THIS run's state:
+// the progress file, the worker's own error log and its start marker. Every
+// real launch clears them right before the worker starts — after the in-lock
+// replay check, so a replay of the same call still finds the finished run it
+// belongs to untouched. Without this a re-run into an existing directory
+// opens on the previous run's terminal frame: the poll reads `failed` or
+// `completed` while the new job is still queued. `overwrite` additionally
+// drops the previous run's point receipts, so its point count starts at zero.
+export const STALE_RUN_STATE = ['sweep_progress.json', 'errlog.txt', '.worker_started']
+const POINT_META_GLOB = '*/point_meta.json'
+
+function cleanSlate(overwrite) {
+  return `rm -f ${STALE_RUN_STATE.join(' ')}${overwrite ? ` ${POINT_META_GLOB}` : ''};`
+}
+
+// The local twin of the launch commands' clean slate (scheduler=local,
+// in-cluster: the worker runs in the run directory itself).
+export function clearStaleRunState(runDir, { overwrite = false } = {}) {
+  for (const name of STALE_RUN_STATE) {
+    try { fs.rmSync(path.join(runDir, name), { force: true }) } catch { /* not there or busy: the worker rewrites it */ }
+  }
+  if (!overwrite) return
+  let entries = []
+  try { entries = fs.readdirSync(runDir, { withFileTypes: true }) } catch { return }
+  for (const ent of entries) {
+    if (!ent.isDirectory()) continue
+    try { fs.rmSync(path.join(runDir, ent.name, 'point_meta.json'), { force: true }) } catch { /* same */ }
+  }
+}
+
+// Where a worker that died before its first point explains itself: the LSF
+// job's stderr file, or the detached launch's log (its stdout and stderr).
+// The poll's per-tick command reads errlog.txt only, so a startup traceback
+// (a broken import, bad arguments) used to leave the failed frame with
+// nothing but "0/N success".
+export function startupLogName(scheduler) {
+  return scheduler === 'lsf' ? 'bsub.err' : 'ssh_worker.log'
+}
+
+export function startupTailCommand(remoteDir, name) {
+  return `cd ${shq(remoteDir)} || exit 9; tail -n 5 ${shq(name)} 2>/dev/null; true`
 }
 
 // template*.scs family (2026-11-21 relaxation, supersedes the exact-name
@@ -220,7 +269,10 @@ export function nextSimDir(names, today) {
 // writes carries a "#hams-overwrite" tag — a REPLAY of the same overwrite call
 // sees the tag and still short-circuits instead of double-submitting. An
 // untagged marker is by definition stale under overwrite (it predates this
-// call). parseJobId/parsePollOutput ignore the extra tag line.
+// call). parseJobId/parsePollOutput ignore the extra tag line. Every real
+// launch first clears the previous run's state files (STALE_RUN_STATE) —
+// after the replay check — and overwrite drops the old point receipts too,
+// so a re-run opens on its own 0 of N.
 // `node` (LSF only) pins the job to a host or host list: bsub -m "<node>".
 export function buildSubmitCommand({ remoteDir, queue, jobName, node, python, workerPath, workerArgs, overwrite }) {
   const args = (workerArgs || []).map(String)
@@ -238,6 +290,7 @@ export function buildSubmitCommand({ remoteDir, queue, jobName, node, python, wo
     preLock,
     'exec 9>.hams_submit.lock; flock 9;',
     inLock,
+    cleanSlate(overwrite),
     'out=$(bsub',
     '-q', shq(queue || 'normal'),
     '-J', shq(jobName || 'harnessams'),
@@ -268,7 +321,9 @@ export function buildSubmitCommand({ remoteDir, queue, jobName, node, python, wo
 // double-running while its foreground sees the existing .worker_started and
 // reports running; a dead holder releases the lock, letting the replay
 // rerun). overwrite=true uses the same clear-and-tag scheme as the LSF
-// submit (see there). The exec budget is launch-scale (tools/batch.js), NOT
+// submit (see there), and every real launch clears the previous run's state
+// files first (STALE_RUN_STATE). The exec budget is launch-scale
+// (tools/batch.js), NOT
 // a per-run ssh deadline — the worker's own global budget is the only
 // run-level deadline left.
 export function buildSshCommand({ remoteDir, python, workerPath, workerArgs, overwrite }) {
@@ -286,6 +341,7 @@ export function buildSshCommand({ remoteDir, python, workerPath, workerArgs, ove
   const guarded = [
     'exec 9>.hams_ssh.lock; flock 9;',
     inLock,
+    cleanSlate(overwrite),
     shq(python), shq(workerPath), ...args.map(shq), `&& ${done}`,
     // A dead worker (bad interpreter path, import failure, a cd that went
     // wrong) otherwise leaves no errlog and no meta, so the poll could never

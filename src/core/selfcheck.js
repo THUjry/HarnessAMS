@@ -1363,6 +1363,8 @@ async function remoteSpectreChain(run) {
         machine_id: settings.machine_id,
         remote_root: settings.remote_root,
         scheduler,
+        // the self-check refreshes the remote scripts tree after an upgrade
+        sync_scripts: true,
         project: run._priv.project.path,
       }, { timeoutMs: scheduler === 'lsf' ? 900_000 : 660_000, signal: run._priv.cancel.controller.signal })
       const job = readJob(staging)

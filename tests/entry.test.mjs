@@ -61,12 +61,14 @@ test('apply injects both system prompt sections (fail-open)', async () => {
   assert.ok(policy, 'wait-policy section registered')
   assert.equal(policy.order, 5500)
   // 2026-11-30 shrink (the "rules only, no justifications" ruling): the
-  // workflow pointer to AGENTS.md, the no-blind-sleep poll rule, ask-first
+  // workflow pointer to AGENTS.md, the no-blind-sleep rule (wait for the
+  // batch's background watcher, or hold the turn with batch_poll), ask-first
   // on failure, dsh-ssh tools only,
   // and the enforced legs (raw shell ssh, PDK reads) as one hard fact each —
   // the reasons live in the safety gate's deny text, not here
   assert.match(policy.text, /lives in the project's AGENTS\.md config block/)
-  assert.match(policy.text, /Never blind-sleep while jobs run: poll progress with batch_poll \(bounded wait_sec\)/)
+  assert.match(policy.text, /Never blind-sleep while jobs run: a submitted batch is watched in the background and reports its own verdict/)
+  assert.match(policy.text, /hold the turn with batch_poll \(bounded wait_sec\) when nothing else is left/)
   assert.ok(!/poll cadence/.test(policy.text), 'no poll-cadence guidance in the policy')
   assert.match(policy.text, /stop and ask the user; never improvise a workaround/)
   assert.match(policy.text, /dsh-ssh tools \(ssh_exec\/ssh_upload\/ssh_download\) only/)

@@ -96,15 +96,15 @@ export const inject = ['webServer', 'workspaceRegistry', 'tools', 'systemPrompt'
 // Execution safety rules injected into the system prompt while this plugin is
 // enabled. 2026-11-30 shrink (the "rules only, no justifications" ruling): the
 // text states the rules in four sentences — workflow pointer to the project
-// AGENTS.md config block, poll-instead-of-sleep for running jobs, ask-first
-// on failure, dsh-ssh tools only — and the
+// AGENTS.md config block, wait-for-the-watcher (never blind-sleep) for
+// running jobs, ask-first on failure, dsh-ssh tools only — and the
 // enforced legs (raw shell ssh, PDK reads, dsh-ssh.json credential-store
 // access) as one hard fact each, with no
 // reasoning: the pre-execute safety gate (src/core/safetyrules.js) already
 // denies them, so explanations only burn prompt tokens. Static text,
 // registered once at plugin load, so the KV prefix stays stable. Prose, not
 // bullets: the assembled host prompt is plain paragraphs.
-export const REMOTE_WAIT_POLICY = 'HarnessAMS execution rules: the recommended workflow (cluster_env, scheduler) lives in the project\'s AGENTS.md config block — read it before acting. Never blind-sleep while jobs run: poll progress with batch_poll (bounded wait_sec) instead of sleeping. If a step fails or the chain stalls, stop and ask the user; never improvise a workaround. Remote access goes through the dsh-ssh tools (ssh_exec/ssh_upload/ssh_download) only; raw shell ssh, PDK reads and the plaintext dsh-ssh.json store are already hard-denied by the pre-execute safety gate.'
+export const REMOTE_WAIT_POLICY = 'HarnessAMS execution rules: the recommended workflow (cluster_env, scheduler) lives in the project\'s AGENTS.md config block — read it before acting. Never blind-sleep while jobs run: a submitted batch is watched in the background and reports its own verdict — keep working and wait for that notice, or hold the turn with batch_poll (bounded wait_sec) when nothing else is left. If a step fails or the chain stalls, stop and ask the user; never improvise a workaround. Remote access goes through the dsh-ssh tools (ssh_exec/ssh_upload/ssh_download) only; raw shell ssh, PDK reads and the plaintext dsh-ssh.json store are already hard-denied by the pre-execute safety gate.'
 
 // Model-source discipline (2026-11-23, the schematic round-trip wave; shrunk
 // 2026-11-30 with the same rules-only ruling): model sections and simulator
@@ -118,8 +118,9 @@ export function toolDefinitions(ctx = {}) {
   return [...selfcheckTools(ctx), ...batchTools(ctx), ...genReportTools(ctx), safeTrashTool(ctx), ...automationTools(ctx)]
 }
 // Current tool surface: harnessams_selfcheck (self-check + project config),
-// batch_submit (local/ssh/lsf, per cluster_env) / batch_poll (monitor + terminal
-// auto-fetch), gen_sweep_report (pure JS report renderer), safe_trash,
+// batch_submit (local/ssh/lsf, per cluster_env; each submit starts a background
+// watcher that reports the batch verdict) / batch_poll (foreground wait +
+// terminal auto-fetch), gen_sweep_report (pure JS report renderer), safe_trash,
 // config_automation + run_automation + local_exec (the automation trio).
 
 export function apply(ctx) {

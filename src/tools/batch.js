@@ -48,6 +48,17 @@
 // it the launch runs to its record (a sent bsub never becomes an orphan).
 // (covered by tests/batch.test.mjs — the background submit group)
 //
+// Background watcher: every model-initiated submit on a host with a job
+// registry starts a second ctx.jobs task as soon as its job record is
+// complete — the remote submit inside its own job body, the in-cluster
+// local one after the spawn. The watcher reads the batch every WAIT_GAP_MS
+// and its completion notice carries the verdict in batch_poll's own result
+// shape, so the model keeps working and waits for it. batch_poll is the
+// foreground wait: with a live watcher it waits on that watcher and makes no
+// remote request of its own; without one (a host restart, override
+// arguments, the funnel's inline submits) it polls by itself as before.
+// (covered by tests/batch.test.mjs — the background watcher group)
+//
 // Cluster toolchain pins (§7.1): the project settings name the executables
 // this channel launches on the cluster side by ABSOLUTE path —
 // settings.remote_python (the worker interpreter) and settings.remote_spectre_cmd
@@ -73,11 +84,13 @@ import { anchorToolPath, resolveProjectTool } from '../core/project.js'
 import { effectiveSessionId } from '../subagent.js'
 import {
   DEFAULT_REMOTE_PYTHON, TERMINAL_POLL_STATES, buildSshCommand, buildSubmitCommand,
-  classifyBjobsState, collectRunFiles,
+  classifyBjobsState, clearStaleRunState, collectRunFiles,
   nextSimDir, parseJobId, parsePollOutput, pluginAssets, pluginScripts,
   pollCommand, postSubmitCommand, readJob, scriptsRootWarning,
-  submitScriptsRoot, templateUploadPlan, writeJob,
+  startupLogName, startupTailCommand, submitScriptsRoot, templateUploadPlan, writeJob,
 } from '../core/batch.js'
+import { markScriptsSynced, scriptsSyncKey, scriptsSynced, scriptsTreeFingerprint } from '../core/scriptSync.js'
+import { clearBatchWatch, getBatchWatch, registerBatchWatch, supersedeBatchWatch } from '../core/batchwatch.js'
 
 // The fixed light-result set a terminal poll pulls straight down (2026-11-23:
 // poll absorbed fetch — no includes, no archive; raw psf/sp data stays remote
@@ -93,12 +106,10 @@ function runDirOf(ctx, exec, args) {
   return resolveDir(anchored ?? args.run_dir)
 }
 
-// batch_poll wait_sec cadence (§4.1): the gap between re-polls of a blocking
-// wait. 5 s keeps the session card's data as fresh as its own polling cadence
-// — the card reads this call's published frames (core/pollframes.js), so the
-// tick gap IS the card's freshness. The model-facing backoff ladder in the
-// tool description (10 s -> 20 s -> 40 s) is the discipline for re-calling
-// the tool across turns and stays as it is.
+// The re-poll gap shared by batch_poll's wait_sec loop and the background
+// watcher (§4.1). 5 s keeps the session card's data as fresh as its own
+// polling cadence — the card reads this call's published frames
+// (core/pollframes.js), so the tick gap IS the card's freshness.
 const WAIT_GAP_MS = 5_000
 
 // Abortable gap for the wait loops (§3.7): sleeps up to `ms`, but wakes the
@@ -142,9 +153,21 @@ const BRIDGE_GAP_MS = 1_000
 // Wait-loop timing, live: the two re-poll gaps and the length of one wait_sec
 // second — the production cadence, replaceable so the test suite never sits
 // through real seconds (setBatchTimingForTest). The wait_sec cap stays.
-const timing = { waitGapMs: WAIT_GAP_MS, bridgeGapMs: BRIDGE_GAP_MS, secMs: 1000 }
+// watchCapMs is the background watcher's window: it retires with the latest
+// counts when it ends, and the job itself runs on.
+const WATCH_CAP_MIN = 20
+// A watcher gives up on a batch it could not read this many checks running.
+const WATCH_MAX_FAILED_CHECKS = 3
+// One remote check's own budget (the poll exec timeout): the longest a
+// snapshot poll waits for a watcher's first frame.
+const TICK_BUDGET_MS = 30_000
+
+const timing = {
+  waitGapMs: WAIT_GAP_MS, bridgeGapMs: BRIDGE_GAP_MS, secMs: 1000,
+  watchCapMs: WATCH_CAP_MIN * 60_000, tickBudgetMs: TICK_BUDGET_MS,
+}
 export function setBatchTimingForTest(t = {}) {
-  for (const k of ['waitGapMs', 'bridgeGapMs', 'secMs']) {
+  for (const k of ['waitGapMs', 'bridgeGapMs', 'secMs', 'watchCapMs', 'tickBudgetMs']) {
     if (Number.isFinite(t[k]) && t[k] > 0) timing[k] = t[k]
   }
 }
@@ -253,6 +276,10 @@ async function submitLocal(args, runDir, settings, projectPath, signal, pythonFa
   if (!python) throw new Error(`cannot start the local worker: ${NO_HOST_PYTHON}`)
   const workerArgs = withSpectrePin(rel, args.worker_args, settings)
   if (!workerArgs.includes('--work-dir')) workerArgs.push('--work-dir', runDir)
+  // A re-run into this directory opens on its own state: the previous run's
+  // progress file, errlog and start marker go first — its point receipts too
+  // under overwrite — the same clean slate the remote launches run.
+  clearStaleRunState(runDir, { overwrite: args.overwrite === true })
   const out = fs.openSync(path.join(runDir, '.batch_local.out'), 'a')
   const err = fs.openSync(path.join(runDir, '.batch_local.err'), 'a')
   let child
@@ -435,6 +462,318 @@ function localPollFrame(runDir) {
   }
 }
 
+// ---- what one poll reads, and the background watcher ----
+//
+// pollTargetOf resolves, once per job record, where a poll reads: the run
+// directory itself (in-cluster scheduler=local) or the remote batch dir. The
+// tool's own wait loop and the background watcher both run it — `tick`
+// yields one frame, `settle` turns a frame into the model-facing result (a
+// terminal frame pulls the light files down and explains a wrong one).
+async function pollTargetOf({
+  ctx, args = {}, job, settings, runDir, jobId, scheduler, signal = null, warnings = [],
+}) {
+  if (scheduler === 'local' && job?.cluster_env !== 'out-of-cluster') {
+    // In-cluster local submission: the run directory IS the truth — read the
+    // shared ladder (sweep_progress.json -> .worker_started ->
+    // .batch_job.json -> sweep_config.json), no ssh.
+    // (An out-of-cluster scheduler=local job — the login-node run — is a
+    // remote batch like ssh: it takes the remote target below.)
+    return {
+      chain: 'local', scheduler: 'local', remoteDir: null,
+      tick: () => localPollFrame(runDir),
+      settle: async (frame) => ({
+        ok: true,
+        ...verdictOf(frame, { first: firstWrong(frame.points), errlog: frame.errlog_file ?? 'none' }),
+        job_id: jobId,
+        run_dir: runDir,
+        scheduler: 'local',
+        ...pickFields(frame, POLL_RESULT_FIELDS),
+        ...(warnings.length ? { warnings } : {}),
+      }),
+    }
+  }
+  // Remote-side channel mirrors the submit matrix: an in-cluster LSF job
+  // (no machine in the job file) polls locally — bjobs and the progress
+  // files live on this host's shared filesystem; everything else polls
+  // over ssh on the job's machine — the detached launches (ssh, and the
+  // out-of-cluster local run) read the progress files there. cluster_env
+  // falls back to the session-project settings (AGENTS.md-overlaid, §2.3).
+  const inCluster = (job?.cluster_env ?? settings.cluster_env) === 'in-cluster'
+  const sshExec = scheduler !== 'lsf' || !inCluster
+  let target
+  if (!sshExec) {
+    const root = String(args.remote_root || job?.remote_root || '').trim().replace(/\\/g, '/')
+    if (!root || !root.startsWith('/')) {
+      throw new Error('remote_root is required (the absolute shared-filesystem root — pass it or re-submit so the job file records it)')
+    }
+    target = { alias: null, remoteRoot: root }
+  } else {
+    const machineId = args.machine_id || job?.machine_id || undefined
+    target = await resolveMachine(ctx, machineId, args.remote_root || job?.remote_root)
+  }
+  const channel = buildChannel(ctx, { alias: target.alias, inCluster, signal })
+  const remoteDir = resolveRemoteDir(target.remoteRoot, args.remote_dir || job?.remote_dir)
+  const command = pollCommand({ remoteDir, jobId, scheduler })
+  return {
+    chain: 'remote', scheduler, remoteDir,
+    tick: async () => {
+      const r = await channel.exec(command, { timeoutMs: 30_000 })
+      if (!r.ok) throw new Error(`poll failed: ${(r.stderr || r.stdout || r.text).slice(0, 800)}`)
+      return parsePollOutput(r.stdout, { total: job?.total_points })
+    },
+    settle: (frame) => remoteSettle({ channel, runDir, remoteDir, jobId, scheduler, frame, warnings }),
+  }
+}
+
+// The terminal half of a remote poll — absorb the old fetch: pull the light
+// result files straight down per file (existence probed once, no archive).
+// The probe must tolerate MISSING files: ls exits 2 when any listed name
+// is absent (errlog.txt only exists on a failed run — the green-run norm),
+// and that nonzero exit used to skip the whole fetch, so sweep_progress.json
+// never landed locally on a clean run. The trailing true keeps the exit code
+// 0; stdout still lists only what exists.
+async function fetchLightFiles(channel, remoteDir, runDir) {
+  const fetched = []
+  const probe = await channel.exec(
+    `cd ${shq(remoteDir)} && ls -1 ${AUTO_FETCH_FILES.map(shq).join(' ')} 2>/dev/null; true`,
+    { timeoutMs: 30_000 })
+  if (!probe.ok) return fetched
+  for (const name of String(probe.stdout || '').split(/\r?\n/).map((s) => s.trim())) {
+    if (!AUTO_FETCH_FILES.includes(name)) continue
+    const dl = await channel.download(remoteJoin(remoteDir, name), path.join(runDir, name))
+    if (dl.ok) fetched.push(name)
+  }
+  return fetched
+}
+
+// The tail of the startup log of a batch that failed before its first
+// point. errlog.txt holds the worker's own startup-error classes; a worker
+// that died before it could write one (a broken import, bad arguments)
+// explains itself only in the LSF job's stderr or the detached launch's log
+// — the in-cluster local poll reads .batch_local.err for the same reason.
+// Best-effort: a log that cannot be read adds nothing.
+async function startupTail(channel, remoteDir, scheduler) {
+  const name = startupLogName(scheduler)
+  try {
+    const r = await channel.exec(startupTailCommand(remoteDir, name), { timeoutMs: 30_000 })
+    if (!r.ok) return null
+    const tail = String(r.stdout ?? '').trim().slice(-600)
+    return tail ? { name, tail } : null
+  } catch {
+    return null
+  }
+}
+
+// The model-facing result of one remote frame — the shape batch_poll and
+// the watcher's completion notice share.
+async function remoteSettle({ channel, runDir, remoteDir, jobId, scheduler, frame, warnings }) {
+  const terminal = TERMINAL_POLL_STATES.has(frame.state)
+  const fetched = terminal ? await fetchLightFiles(channel, remoteDir, runDir) : []
+  // The explaining entry of a wrong frame: off the pulled-down progress
+  // file (the entry as the worker wrote it), else off the frame digest.
+  const first = (fetched.includes('sweep_progress.json') ? firstWrong(localProgressPoints(runDir)) : null)
+    ?? firstWrong(frame.points)
+  // A pulled-down errlog is a local path to hand over; one the fetch
+  // did not bring names its remote place; no errlog at all is 'none'.
+  const errlog = fetched.includes('errlog.txt') ? path.join(runDir, 'errlog.txt')
+    : frame.errlog_tail ? remoteJoin(remoteDir, 'errlog.txt') : 'none'
+  // A batch that failed before its first point adds its startup log's tail.
+  const startup = terminal && frame.state === 'failed' && frame.completed === 0
+    ? await startupTail(channel, remoteDir, scheduler)
+    : null
+  return {
+    ok: true,
+    ...verdictOf(frame, { first, errlog }),
+    job_id: jobId,
+    remote_dir: remoteDir,
+    scheduler,
+    ...pickFields(frame, POLL_RESULT_FIELDS),
+    ...(startup ? { startup_log: remoteJoin(remoteDir, startup.name), startup_log_tail: startup.tail } : {}),
+    ...(warnings.length ? { warnings } : {}),
+  }
+}
+
+// The watcher's job body (see the header note). Its output ring holds
+// exactly one payload — the settled one — because the completion notice
+// inlines the ring (up to 2048 bytes); the live counts ride the progress
+// line. Every settle is a statement about the WATCH, never about the job:
+// `completed` for a verdict and for the end of the window alike, `failed`
+// only when the watcher itself lost the batch.
+async function runBatchWatch({ ctx, handle, signal, watch, runDir, job, settings }) {
+  let target
+  try {
+    target = await pollTargetOf({
+      ctx, job, settings, runDir, jobId: job.job_id, scheduler: job.scheduler, signal,
+    })
+  } catch (e) {
+    const detail = `watch lost: ${String(e?.message ?? e)} — the job is unaffected; batch_poll or ssh_exec to verify`
+    handle.append(`${detail}\n`)
+    return { status: 'failed', detail }
+  }
+  const startedAt = Date.now()
+  let failedChecks = 0
+  for (;;) {
+    let frame
+    try {
+      frame = await target.tick()
+      failedChecks = 0
+    } catch (e) {
+      failedChecks += 1
+      if (failedChecks < WATCH_MAX_FAILED_CHECKS) {
+        await sleepAbortable(timing.waitGapMs, signal)
+        if (signal.aborted) break
+        continue
+      }
+      const detail = `watch lost after ${failedChecks} failed checks: ${String(e?.message ?? e)} `
+        + '— the job is unaffected; batch_poll or ssh_exec to verify'
+      handle.append(`${detail}\n`)
+      return { status: 'failed', detail }
+    }
+    watch.frame = frame
+    handle.updateProgress(`${frame.state}: ${frame.completed}/${frame.total ?? '?'}`)
+    if (TERMINAL_POLL_STATES.has(frame.state)) {
+      watch.result = await target.settle(frame)
+      handle.append(`${JSON.stringify(watch.result, null, 2)}\n`)
+      return { status: 'completed', detail: watch.result.verdict }
+    }
+    const left = timing.watchCapMs - (Date.now() - startedAt)
+    if (left <= 0) {
+      // The window is over and the batch is still running: not a failure
+      // and not a verdict on the job. Whether to keep waiting or to stop it
+      // is the model's call, so the notice says so and names both handles.
+      const stop = job.scheduler === 'lsf'
+        ? `ssh_exec: bkill ${job.job_id}`
+        : `ssh_exec: kill the worker, its pid is in ${job.remote_dir}/.worker_started`
+      watch.result = {
+        ...await target.settle(frame),
+        hint: `the ${WATCH_CAP_MIN}-minute watch window is over and the job keeps running — `
+          + `keep waiting with batch_poll {run_dir, wait_sec} or stop it as you judge (${stop})`,
+      }
+      handle.append(`${JSON.stringify(watch.result, null, 2)}\n`)
+      return {
+        status: 'completed',
+        detail: `watch window over after ${WATCH_CAP_MIN} min: ${watch.result.verdict} — the job keeps running`,
+      }
+    }
+    await sleepAbortable(Math.min(timing.waitGapMs, left), signal)
+    if (signal.aborted) break
+  }
+  // cancelled: a newer submit took the run directory, or the job was killed
+  const reason = String(signal.reason ?? 'watcher cancelled')
+  handle.append(`watcher cancelled (${reason}) — it reports nothing about the batch\n`)
+  return { status: 'killed', detail: reason }
+}
+
+// Start the watcher of one submitted batch: a ctx.jobs task owned like the
+// submit itself (same owner, same tool call). Returns the watcher, or null
+// when the registry refused it (owner limit, owner gone) — the batch runs on
+// and batch_poll monitors the plain way.
+function startBatchWatch({ ctx, jobs, exec, runDir, job, settings }) {
+  const watch = {
+    id: null, jobId: job.job_id, remoteDir: job.remote_dir ?? null,
+    frame: null, settled: false, result: null, done: null,
+    cancel: () => {},
+  }
+  try {
+    watch.id = jobs.start({
+      kind: 'batch_watch',
+      label: `${path.basename(job.remote_dir || runDir)} (${job.job_id})`,
+      ...(exec?.agent?.id ? { owner: exec.agent.id } : {}),
+      toolCall: { callId: exec.callId, rootCallId: exec?.rootCallId },
+      run(handle) {
+        const controller = new AbortController()
+        watch.cancel = (reason) => {
+          if (!controller.signal.aborted) controller.abort(reason || 'background job killed')
+        }
+        // committed here, synchronously with the job: a poll that reads the
+        // complete job record always finds the watcher right behind it
+        registerBatchWatch(runDir, watch)
+        const done = runBatchWatch({
+          ctx, handle, signal: controller.signal, watch, runDir, job, settings,
+        }).then((outcome) => {
+          watch.outcome = outcome
+          return outcome
+        }).catch((e) => ({
+          status: 'failed',
+          detail: `watch lost: ${String(e?.message ?? e)} — the job is unaffected`,
+        }))
+        watch.done = done.finally(() => {
+          watch.settled = true
+          // a terminal verdict stays cached for the polls that follow (the
+          // batch cannot change until a new submit supersedes it); everything
+          // else — the end of the window, a lost or cancelled watch — leaves
+          // nothing for a poll to reuse
+          if (!watch.result || !TERMINAL_POLL_STATES.has(watch.result.state)) {
+            clearBatchWatch(runDir, watch)
+          }
+        })
+        return { cancel: (reason) => watch.cancel(reason), done: watch.done }
+      },
+    })
+    return watch
+  } catch {
+    // the registry refused it: nothing runs under this watcher
+    clearBatchWatch(runDir, watch)
+    watch.cancel('the job registry refused the watcher')
+    return null
+  }
+}
+
+// batch_poll while the submit's watcher is live (or settled on a terminal
+// verdict): the call waits on the watcher — no remote request of its own.
+// The watcher's latest frame is re-published under this call's id for the
+// card; a terminal frame is handed out in its explained form; a watcher that
+// was lost, cancelled, or retired at the end of its window yields null, so
+// the caller polls by itself.
+async function waitOnWatch(watch, { waitSec, signal, callId, runDir, job }) {
+  const deadline = Date.now() + waitSec * timing.secMs
+  const seed = {
+    state: 'submitted', job_state: 'submitted',
+    total: Number(job?.total_points) || totalFromConfig(runDir) || 0,
+    completed: 0, succeeded: 0, failed: 0,
+  }
+  const publish = (frame) => { if (callId) setPollFrame(callId, runDir, frame) }
+  try {
+    publish(watch.frame ?? seed)
+    // A snapshot still reads the batch once: until the watcher's first frame
+    // lands the wait goes on whatever wait_sec says, bounded by one check's
+    // own budget — then the caller polls by itself.
+    const firstFrameBy = Date.now() + timing.tickBudgetMs
+    for (;;) {
+      if (watch.settled) return watch.result
+      // a frame that just turned terminal gets its explained form: the
+      // watcher's own settle is already running
+      if (watch.frame && TERMINAL_POLL_STATES.has(watch.frame.state) && !signal?.aborted) {
+        publish(watch.frame)
+        await watch.done
+        return watch.result
+      }
+      const remain = deadline - Date.now()
+      if (signal?.aborted || (remain <= 0 && watch.frame)) break
+      if (!watch.frame && Date.now() >= firstFrameBy) break
+      const gap = remain > 0 ? Math.min(remain, timing.bridgeGapMs) : timing.bridgeGapMs
+      await Promise.race([watch.done ?? new Promise(() => {}), sleepAbortable(gap, signal)])
+      if (watch.frame) publish(watch.frame)
+    }
+    if (!watch.frame) return null
+    const frame = watch.frame
+    return {
+      ok: true,
+      ...verdictOf(frame),
+      job_id: watch.jobId,
+      ...(watch.remoteDir ? { remote_dir: watch.remoteDir } : { run_dir: runDir }),
+      scheduler: job?.scheduler,
+      ...pickFields(frame, POLL_RESULT_FIELDS),
+      hint: 'the background watcher keeps monitoring this batch and reports the verdict when it '
+        + 'settles — no further poll needed',
+    }
+  } finally {
+    // the store entry dies with the call: settled cards fall back to the
+    // endpoint's own poll
+    if (callId) deletePollFrame(callId)
+  }
+}
+
 // ---- remote submit chain: the segments the inline and background paths share ----
 //
 // Both compose the SAME helpers below — the command strings and error texts
@@ -460,12 +799,16 @@ function jobsRegistry(ctx) {
 // root, a missing worker or a template/config mismatch fails before anything
 // is staged.
 function planRemoteSubmit(args, runDir, projectPath, target, settings, remotePython) {
-  const syncScripts = args.sync_scripts !== false
+  // sync_scripts, three states: false never stages the tree, true stages it
+  // now whatever the sync marker says, omitted stages it once per (machine,
+  // remote scripts root) until the local tree changes (core/scriptSync.js).
+  const syncMode = args.sync_scripts === false ? 'off'
+    : args.sync_scripts === true ? 'force' : 'auto'
   const rawScripts = args.remote_scripts_dir
     || defaultRemoteScriptsDir(target.remoteRoot)
   const scriptsRoot = rawScripts.startsWith('/') ? rawScripts.replace(/\/+$/, '')
     : resolveRemoteDir(target.remoteRoot, rawScripts)
-  if (syncScripts && !underRoot(target.remoteRoot, scriptsRoot)) {
+  if (syncMode !== 'off' && !underRoot(target.remoteRoot, scriptsRoot)) {
     throw new Error(`remote_scripts_dir must be under the remote workspace when syncing scripts: ${scriptsRoot}`)
   }
 
@@ -492,10 +835,15 @@ function planRemoteSubmit(args, runDir, projectPath, target, settings, remotePyt
   const sweepConfig = readJsonTolerant(path.join(runDir, 'sweep_config.json'))
   const files = templateUploadPlan(runDir,
     collectRunFiles(runDir, args.files), sweepConfig)
+  const scriptsRootLocal = syncMode === 'off' ? null : submitScriptsRoot(args.sim_scripts_dir, projectPath)
   return {
-    syncScripts,
+    syncMode,
     scriptsRoot,
-    scriptsRootLocal: syncScripts ? submitScriptsRoot(args.sim_scripts_dir, projectPath) : null,
+    scriptsRootLocal,
+    // the sync marker's home, key and the digest of the local tree as it stands now
+    projectPath,
+    syncKey: scriptsSyncKey(target.alias, scriptsRoot),
+    fingerprint: scriptsRootLocal ? scriptsTreeFingerprint(scriptsRootLocal) : null,
     remoteWorker,
     workerArgs,
     remotePython,
@@ -541,12 +889,18 @@ async function probeExisting(channel, remoteDir, { overwrite = false, mkdir = fa
   }
 }
 
-// The worker scripts tree plus the sibling assets bucket (sync_scripts,
-// default on): one unit so any worker and its shared modules resolve
-// remotely. The assets land at <scripts root>/../assets so snp_common's
-// here.parents[1]/assets resolution finds them. Returns the file count.
-async function uploadScriptsAndAssets(channel, plan, target) {
-  if (!plan.syncScripts) return 0
+// The worker scripts tree plus the sibling assets bucket: one unit so any
+// worker and its shared modules resolve remotely. The assets land at
+// <scripts root>/../assets so snp_common's here.parents[1]/assets resolution
+// finds them. Staged per the plan's sync mode (planRemoteSubmit): `auto`
+// skips the upload when the project's sync marker already holds this key with
+// the local tree's current digest, and a complete successful upload records
+// it. Returns { staged, skipped } — staged is the file count.
+async function uploadScriptsAndAssets(channel, plan, target, { projectPath }) {
+  if (plan.syncMode === 'off') return { staged: 0, skipped: false }
+  if (plan.syncMode === 'auto' && scriptsSynced(projectPath, plan.syncKey, plan.fingerprint)) {
+    return { staged: 0, skipped: true }
+  }
   let count = 0
   for (const script of pluginScripts(plan.scriptsRootLocal)) {
     const remote = remoteJoin(plan.scriptsRoot, script.rel)
@@ -563,7 +917,19 @@ async function uploadScriptsAndAssets(channel, plan, target) {
     if (!up.ok) throw new Error(`upload failed for assets/${asset.rel}: ${up.text}`)
     count += 1
   }
-  return count
+  // best-effort: a marker that fails to write only costs one more upload
+  await markScriptsSynced(projectPath, plan.syncKey, { files: count, fingerprint: plan.fingerprint })
+    .catch(() => {})
+  return { staged: count, skipped: false }
+}
+
+// The job's milestone line for one staging pass ('' when the tree is not
+// staged at all).
+function stagedLine(staged, plan) {
+  if (plan.syncMode === 'off') return ''
+  return staged.skipped
+    ? `scripts already synced (${plan.syncKey})\n`
+    : `scripts uploaded (${staged.staged} file(s))\n`
 }
 
 async function uploadRunFiles(channel, files, remoteDir) {
@@ -728,7 +1094,7 @@ function remoteJobRecord({
 // notice inlines it, so the job id reaches the model without a job_output
 // call.
 function startBackgroundSubmit({
-  ctx, jobs, args, exec, runDir, plan, target, scheduler, inCluster, remotePython, warnings,
+  ctx, jobs, args, exec, runDir, plan, target, scheduler, inCluster, remotePython, settings, warnings,
 }) {
   const jobId = jobs.start({
     kind: 'batch_submit',
@@ -737,12 +1103,16 @@ function startBackgroundSubmit({
     toolCall: { callId: exec.callId, rootCallId: exec?.rootCallId },
     run(handle) {
       const controller = new AbortController()
+      // a watcher of an earlier run on this run directory must not report
+      // that run's verdict as this submit's
+      supersedeBatchWatch(runDir)
       writeJob(runDir, remoteJobRecord({
         scheduler, args, target, plan, inCluster, runDir, bgJobId: handle.id,
       }))
       markLiveSubmit(runDir, { bgJobId: handle.id })
       const done = runBackgroundSubmit({
-        ctx, handle, signal: controller.signal, args, runDir, plan, target, scheduler, inCluster, remotePython,
+        ctx, jobs, exec, settings, handle, signal: controller.signal,
+        args, runDir, plan, target, scheduler, inCluster, remotePython,
       }).finally(() => clearLiveSubmit(runDir, handle.id))
       return {
         cancel: (reason) => {
@@ -758,17 +1128,19 @@ function startBackgroundSubmit({
     state: 'submitting',
     run_dir: runDir,
     warnings,
-    hint: 'staging and the launch run as a background job — batch_poll {run_dir, wait_sec} bridges the '
-      + 'submitting state with local file reads only; the completion notice names the job id',
+    hint: 'staging and the launch run as a background job; its notice names the watcher that then '
+      + `reports the batch verdict (${WATCH_CAP_MIN} min window) — keep working and wait for it; `
+      + 'batch_poll {run_dir, wait_sec} only to wait in the foreground',
   }
 }
 
 // The background body: alias slot -> naming critical section (scripts tree,
-// name, mkdir + probe) -> run-dir upload -> launch -> complete record. A
-// failure before the launch leaves a `submit_failed` record with its step;
-// after the launch the task ignores its signal and runs to the record.
+// name, mkdir + probe) -> run-dir upload -> launch -> complete record ->
+// the batch's watcher. A failure before the launch leaves a `submit_failed`
+// record with its step; after the launch the task ignores its signal and
+// runs to the record.
 async function runBackgroundSubmit({
-  ctx, handle, signal, args, runDir, plan, target, scheduler, inCluster, remotePython,
+  ctx, jobs, exec, settings, handle, signal, args, runDir, plan, target, scheduler, inCluster, remotePython,
 }) {
   // The two detached launches (ssh, and out-of-cluster local on the login
   // node) share the launch; only lsf asks a queue.
@@ -781,8 +1153,11 @@ async function runBackgroundSubmit({
   let launchSent = false
   try {
     await withAliasSlot(target.alias, () => withSubmitLock(target.remoteRoot, async () => {
-      const staged = await uploadScriptsAndAssets(channel, plan, target)
-      if (staged) handle.append(`scripts uploaded (${staged} file(s))\n`)
+      // inside the critical section on purpose: a second submit queued on
+      // the lock finds the sync marker the first one wrote and leaves the
+      // remote tree alone while the first submit's worker imports it
+      const staged = await uploadScriptsAndAssets(channel, plan, target, { projectPath: plan.projectPath })
+      handle.append(stagedLine(staged, plan))
       step = 'name'
       remoteDir = args.remote_dir
         ? resolveRemoteDir(target.remoteRoot, args.remote_dir)
@@ -806,11 +1181,19 @@ async function runBackgroundSubmit({
     const launch = detached
       ? sshLaunchOutcome(await launchSshWorker(launchChannel, { plan, remoteDir, remotePython, overwrite }), scheduler)
       : await launchLsfJob(launchChannel, { plan, remoteDir, remotePython, overwrite, node })
-    writeJob(runDir, remoteJobRecord({
+    const record = remoteJobRecord({
       scheduler, args, target, plan, remoteDir, launch, inCluster, runDir, bgJobId: handle.id,
-    }))
+    })
+    writeJob(runDir, record)
+    // The watcher starts the moment the record is complete — no await between
+    // the two — so a poll that reads the record finds the watcher behind it.
+    const watch = startBatchWatch({ ctx, jobs, exec, runDir, job: record, settings })
     handle.append(`${detached ? 'worker' : 'bsub'} ${launch.jobId} ${launch.state} -> ${remoteDir}\n`)
     for (const w of launch.warnings) handle.append(`warning: ${w}\n`)
+    handle.append(watch
+      ? `watching ${launch.jobId}: background job ${watch.id} reports the verdict when the batch settles `
+        + `(${WATCH_CAP_MIN} min window)\n`
+      : 'no background watcher (the job registry refused it) — monitor with batch_poll\n')
     return { status: 'completed', detail: `${scheduler} job ${launch.jobId} ${launch.state}` }
   } catch (e) {
     const cancelled = !launchSent && (signal.aborted || e instanceof BgSubmitCancelled)
@@ -857,16 +1240,16 @@ export function batchTools(ctx) {
     {
       name: 'batch_submit',
       description: 'Submit a batch: stages the run dir + worker scripts, starts the worker, verifies startup, '
-        + 'writes .batch_job.json, returns a non-terminal state; ALL monitoring + light-result retrieval go '
-        + 'through batch_poll. Scheduler semantics + sweep workflow: the batch-sweep skill. '
-        + 'Idempotent vs replays (flock + markers; overwrite waives). Grid shaping: exactly ONE sweep '
-        + 'level per spectre run — no single-point-per-run splitting, no multi-level sweeps in one deck '
-        + '(extra dimensions iterate as batch points); scans above the session\'s Max points '
-        + 'per scan (default 100) are rejected — split into batches. ABORT: a launched worker keeps running '
-        + 'by design; an aborted submit leaves the remote state UNCERTAIN — re-verify before resubmitting.',
+        + 'writes .batch_job.json, returns a non-terminal state. A background watcher reports the verdict '
+        + 'when the batch settles (20 min window): wait for its notice; batch_poll is the foreground wait. '
+        + 'Scheduler semantics + sweep workflow: the batch-sweep skill. '
+        + 'Replay-safe (flock + markers; overwrite waives). Grid shaping: ONE sweep '
+        + 'level per spectre run (extra dimensions iterate as batch points); scans above the session\'s '
+        + 'Max points per scan (default 100) are rejected — split into batches. ABORT: a launched worker '
+        + 'keeps running; an aborted submit leaves the remote state UNCERTAIN — re-verify before resubmitting.',
       parameters: {
         run_dir: { type: 'string', required: true, description: 'Local run dir (template + sweep_config.json)' },
-        remote_dir: { type: 'string', description: 'Remote batch dir (auto-named under remote_root/RawResults if omitted)' },
+        remote_dir: { type: 'string', description: 'Remote batch dir (auto-named if omitted)' },
         remote_root: { type: 'string', description: 'Fence for remote_dir (default: project value)' },
         worker: { type: 'string', required: true, description: 'Worker script (scripts-relative or absolute)' },
         worker_args: { type: 'array', items: { type: 'string' }, description: 'Worker args (spectre-cmd pin appended if absent)' },
@@ -877,13 +1260,17 @@ export function batchTools(ctx) {
         files: { type: 'array', items: { type: 'string' } },
         queue: { type: 'string' },
         scheduler: { type: 'string', enum: ['lsf', 'ssh', 'local'],
-          description: 'lsf (default) = bsub; ssh = detached nohup, no per-run deadline; local = direct run: this host (in-cluster) or the login node' },
-        lsf_node: { type: 'string', description: 'bsub -m host pin (repeat submits spread nodes)' },
+          description: 'lsf (default) = bsub; ssh = detached nohup; local = this host (in-cluster) or the login node' },
+        lsf_node: { type: 'string', description: 'bsub -m host or host list' },
         job_name: { type: 'string' },
-        sync_scripts: { type: 'boolean' },
-        overwrite: { type: 'boolean', description: 'Re-run into a dir with existing results' },
-        no_pre_check: { type: 'boolean', description: 'Skip the built-in pre-check (only after a reviewed failure)' },
-        project: { type: 'string', description: 'Workspace override (default: calling session)' },
+        sync_scripts: {
+          type: 'boolean',
+          description: 'false = never upload the scripts tree, true = upload now, '
+            + 'omitted = once per remote root until it changes',
+        },
+        overwrite: { type: 'boolean', description: 'Re-run a dir with existing results' },
+        no_pre_check: { type: 'boolean', description: 'Skip the netlist pre-check (after a reviewed failure)' },
+        project: { type: 'string', description: 'Workspace override (default: this session)' },
       },
       async execute(args, exec) {
         const runDir = runDirOf(ctx, exec, args)
@@ -978,10 +1365,22 @@ export function batchTools(ctx) {
         // scheduler=local is the login-node run — it takes the remote chain
         // below like every other remote schedule.
         if (scheduleFormOf(settings.cluster_env, scheduler)?.chain === 'local') {
+          // the same watcher as the remote submits: a model call on a host
+          // with a job registry gets one right after the job file lands
+          const jobs = modelCall ? jobsRegistry(ctx) : null
+          supersedeBatchWatch(runDir)
           // the project pin outranks the SmartAnaSim-resolved python; a
           // per-call remote_python outranks both inside submitLocal
           const local = await submitLocal(args, runDir, settings, projectPath, turnSignal, await hostPython(ctx, settings.remote_python))
           local.warnings = [...preCheckWarnings, ...(local.warnings || [])]
+          const record = jobs ? readJob(runDir) : null
+          const watch = record?.job_id
+            ? startBatchWatch({ ctx, jobs, exec, runDir, job: record, settings })
+            : null
+          if (watch) {
+            local.hint = `background job ${watch.id} watches this batch and reports the verdict when it `
+              + `settles (${WATCH_CAP_MIN} min window) — wait for its notice; batch_poll only to wait in the foreground`
+          }
           return local
         }
         // Toolchain pins (§7.1): resolved and validated BEFORE anything is
@@ -1033,13 +1432,16 @@ export function batchTools(ctx) {
         // the foreground: a wrong root or a template/config mismatch fails
         // before anything is staged.
         const plan = planRemoteSubmit(args, runDir, projectPath, target, settings, remotePython)
+        // A watcher of an earlier run on this run directory must not report
+        // that run's verdict as this submit's — whichever path launches.
+        supersedeBatchWatch(runDir)
         // A MODEL call hands the remote chain to a background job and returns
         // at once; the funnel, and any host without a job registry, run the
         // same chain inline below.
         const jobs = modelCall ? jobsRegistry(ctx) : null
         if (jobs) {
           return startBackgroundSubmit({
-            ctx, jobs, args, exec, runDir, plan, target, scheduler, inCluster, remotePython,
+            ctx, jobs, args, exec, runDir, plan, target, scheduler, inCluster, remotePython, settings,
             warnings: preCheckWarnings,
           })
         }
@@ -1047,7 +1449,7 @@ export function batchTools(ctx) {
           ? resolveRemoteDir(target.remoteRoot, args.remote_dir)
           : await autoNameRemoteDir(channel, target)
         await probeExisting(channel, remoteDir, { overwrite: args.overwrite })
-        await uploadScriptsAndAssets(channel, plan, target)
+        await uploadScriptsAndAssets(channel, plan, target, { projectPath })
         await uploadRunFiles(channel, plan.files, remoteDir)
         const launch = detached
           ? sshLaunchOutcome(await launchSshWorker(channel, {
@@ -1074,13 +1476,14 @@ export function batchTools(ctx) {
     },
     {
       name: 'batch_poll',
-      description: 'Poll a batch: one verdict line (all success, or n/N success with the first non-success point '
-        + 'and the errlog path) plus the point counts; the per-point detail is in the run directory\'s '
-        + 'sweep_progress.json (auto-fetched at a terminal state, with errlog.txt when '
-        + 'there is one; until then both sit only in the batch dir on the executing host: ssh_exec). '
-        + 'Raw psf/sp data stays on the executing side by design. '
-        + 'Machine, dir and job id default to <run_dir>/.batch_job.json. Poll, '
-        + 'never blind-sleep: re-check after each bounded wait (wait_sec), back off 10 s -> 20 s -> 40 s. '
+      description: 'Wait for a batch in the FOREGROUND: call it only when nothing else is left to do — every '
+        + 'submit already runs a background watcher that reports the verdict when the batch settles '
+        + '(20 min window), so do other work and wait for that notice instead of polling. Returns one '
+        + 'verdict line (all success, or n/N success with the first non-success point and the errlog path) '
+        + 'plus the point counts; the per-point detail is in the run directory\'s sweep_progress.json '
+        + '(auto-fetched at a terminal state, with errlog.txt when there is one; until then both sit only in '
+        + 'the batch dir on the executing host: ssh_exec). Raw psf/sp data stays on the executing side by '
+        + 'design. Machine, dir and job id default to <run_dir>/.batch_job.json. '
         + 'An aborted SUBMIT may leave no job file — the remote state is UNCERTAIN, verify with ssh_exec '
         + 'before concluding. Analysis recipe: the batch-sweep skill.',
       parameters: {
@@ -1172,36 +1575,20 @@ export function batchTools(ctx) {
           + '(ssh_exec the run dir: cat sweep_progress.json / .worker_started / .hams_ssh_done, tail errlog.txt), '
           + 'or pass job_id')
         if (!/^[\w.-]+$/.test(jobId)) throw new Error(`invalid job_id ${JSON.stringify(jobId)} (word/dot/dash only — it is joined into local paths)`)
-        let scheduler = args.scheduler || job?.scheduler || 'lsf'
-        if (scheduler === 'local' && job?.cluster_env !== 'out-of-cluster') {
-          // In-cluster local submission: the run directory IS the truth — read
-          // the shared ladder (sweep_progress.json -> .worker_started ->
-          // .batch_job.json -> sweep_config.json), same wait loop, no ssh.
-          // (An out-of-cluster scheduler=local job — the login-node run — is a
-          // remote batch like ssh: it takes the remote poll below.)
-          const frame = await pollUntilTerminal({
-            waitSec, signal: turnSignal,
-            isTerminal: (f) => TERMINAL_POLL_STATES.has(f.state),
-            tick: () => localPollFrame(runDir),
+        const scheduler = args.scheduler || job?.scheduler || 'lsf'
+        // The submit's watcher is already reading this batch: wait on it and
+        // make no remote request of our own. Override arguments name another
+        // target than the record does, so they keep a poll of their own; so
+        // does a watcher that was lost or cancelled.
+        const overrides = Boolean(
+          args.machine_id || args.remote_root || args.remote_dir || args.scheduler || args.job_id)
+        const watch = overrides ? null : getBatchWatch(runDir)
+        if (watch && watch.jobId === jobId) {
+          const watched = await waitOnWatch(watch, {
+            waitSec, signal: turnSignal, callId: exec?.callId ?? null, runDir, job,
           })
-          return {
-            ok: true,
-            ...verdictOf(frame, { first: firstWrong(frame.points), errlog: frame.errlog_file ?? 'none' }),
-            job_id: jobId,
-            run_dir: runDir,
-            scheduler: 'local',
-            ...pickFields(frame, POLL_RESULT_FIELDS),
-            ...(overlayWarnings.length ? { warnings: overlayWarnings } : {}),
-          }
+          if (watched) return watched
         }
-        // Remote-side channel mirrors the submit matrix: an in-cluster LSF job
-        // (no machine in the job file) polls locally — bjobs and the progress
-        // files live on this host's shared filesystem; everything else polls
-        // over ssh on the job's machine — the detached launches (ssh, and the
-        // out-of-cluster local run) read the progress files there. cluster_env
-        // falls back to the session-project settings (AGENTS.md-overlaid, §2.3).
-        const inCluster = (job?.cluster_env ?? settings.cluster_env) === 'in-cluster'
-        const sshExec = scheduler !== 'lsf' || !inCluster
         // §4.1 shared source: while this call ticks, the session card polls
         // /api/progress-remote with this call's exec.callId and is served the
         // frames published below straight from memory (core/pollframes.js) —
@@ -1209,8 +1596,10 @@ export function batchTools(ctx) {
         // call (the finally deletes it whatever the outcome), so a settled or
         // replayed card misses and falls back to the endpoint's own poll; a
         // host that hands down no callId skips the store entirely — same
-        // fallback, the feature degrades without a trace.
-        const callId = exec?.callId ?? null
+        // fallback, the feature degrades without a trace. (An in-cluster
+        // local run publishes nothing: its card reads the run directory.)
+        const localChain = scheduler === 'local' && job?.cluster_env !== 'out-of-cluster'
+        const callId = localChain ? null : exec?.callId ?? null
         try {
           if (callId) {
             // Seed at dispatch, before the first tick: the 0/N submitted frame
@@ -1222,73 +1611,22 @@ export function batchTools(ctx) {
               completed: 0, succeeded: 0, failed: 0,
             })
           }
-          let target
-          if (!sshExec) {
-            const root = String(args.remote_root || job?.remote_root || '').trim().replace(/\\/g, '/')
-            if (!root || !root.startsWith('/')) {
-              throw new Error('remote_root is required (the absolute shared-filesystem root — pass it or re-submit so the job file records it)')
-            }
-            target = { alias: null, remoteRoot: root }
-          } else {
-            const machineId = args.machine_id || job?.machine_id || undefined
-            target = await resolveMachine(ctx, machineId, args.remote_root || job?.remote_root)
-          }
           // §3.7: turnSignal rides the poll execs and the terminal fetch —
           // read-only calls, so an abort settles at once and leaves nothing.
-          const channel = buildChannel(ctx, { alias: target.alias, inCluster, signal: turnSignal })
-          const remoteDir = resolveRemoteDir(target.remoteRoot, args.remote_dir || job?.remote_dir)
-          const command = pollCommand({ remoteDir, jobId, scheduler })
-          const parsed = await pollUntilTerminal({
+          const target = await pollTargetOf({
+            ctx, args, job, settings, runDir, jobId, scheduler, signal: turnSignal, warnings: overlayWarnings,
+          })
+          const frame = await pollUntilTerminal({
             waitSec, signal: turnSignal,
-            isTerminal: (p) => TERMINAL_POLL_STATES.has(p.state),
+            isTerminal: (f) => TERMINAL_POLL_STATES.has(f.state),
             tick: async () => {
-              const r = await channel.exec(command, { timeoutMs: 30_000 })
-              if (!r.ok) throw new Error(`poll failed: ${(r.stderr || r.stdout || r.text).slice(0, 800)}`)
-              const frame = parsePollOutput(r.stdout, { total: job?.total_points })
+              const fresh = await target.tick()
               // publish the fresh frame for the card's zero-exec reads
-              if (callId) setPollFrame(callId, runDir, frame)
-              return frame
+              if (callId) setPollFrame(callId, runDir, fresh)
+              return fresh
             },
           })
-          // Terminal state: absorb the old fetch — pull the light result files
-          // straight down per file (existence probed once, no archive). The
-          // probe must tolerate MISSING files: ls exits 2 when any listed name
-          // is absent (errlog.txt only exists on a failed run — the green-run
-          // norm), and that nonzero exit used to skip the whole fetch, so
-          // sweep_progress.json never landed locally on a clean run (found
-          // 2026-11-25 while verifying the §7.1 telemetry harvest; the
-          // trailing true keeps the exit code 0, stdout still lists only what
-          // exists).
-          const fetched = []
-          if (TERMINAL_POLL_STATES.has(parsed.state)) {
-            const probe = await channel.exec(
-              `cd ${shq(remoteDir)} && ls -1 ${AUTO_FETCH_FILES.map(shq).join(' ')} 2>/dev/null; true`,
-              { timeoutMs: 30_000 })
-            if (probe.ok) {
-              for (const name of String(probe.stdout || '').split(/\r?\n/).map((s) => s.trim())) {
-                if (!AUTO_FETCH_FILES.includes(name)) continue
-                const dl = await channel.download(remoteJoin(remoteDir, name), path.join(runDir, name))
-                if (dl.ok) fetched.push(name)
-              }
-            }
-          }
-          // The explaining entry of a wrong frame: off the pulled-down progress
-          // file (the entry as the worker wrote it), else off the frame digest.
-          const first = (fetched.includes('sweep_progress.json') ? firstWrong(localProgressPoints(runDir)) : null)
-            ?? firstWrong(parsed.points)
-          // A pulled-down errlog is a local path to hand over; one the fetch
-          // did not bring names its remote place; no errlog at all is 'none'.
-          const errlog = fetched.includes('errlog.txt') ? path.join(runDir, 'errlog.txt')
-            : parsed.errlog_tail ? remoteJoin(remoteDir, 'errlog.txt') : 'none'
-          return {
-            ok: true,
-            ...verdictOf(parsed, { first, errlog }),
-            job_id: jobId,
-            remote_dir: remoteDir,
-            scheduler,
-            ...pickFields(parsed, POLL_RESULT_FIELDS),
-            ...(overlayWarnings.length ? { warnings: overlayWarnings } : {}),
-          }
+          return await target.settle(frame)
         } finally {
           // the store entry dies with the call: settled cards fall back to
           // the endpoint's own poll
