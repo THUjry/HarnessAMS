@@ -428,9 +428,10 @@ export function genReportTools(ctx) {
       name: 'gen_sweep_report',
       description: 'Render the sweep-result HTML report from a model-written spec JSON and register it into the '
         + 'CALLING session\'s dashboard. This tool ONLY draws — you process the raw data and pass compact '
-        + 'results. Spec: {project_dir?, title?, conclusions?, out?, meta?, rounds:[{id, title?, points, '
-        + 'curves?, smith?, aux?, note?}]} (rounds list by descending natural id, page and result alike '
-        + '— order them by id, not by array position); points/curves/smith are inline arrays or {"$file": path} '
+        + 'results. Spec: {project_dir?, title?, conclusions?, out?, meta?, default_round?, rounds:[{id, '
+        + 'title?, points, curves?, smith?, aux?, note?}]} (rounds list by descending natural id, page and '
+        + 'result alike — order them by id, not by array position; default_round is the id the page opens '
+        + 'on, the first-listed when omitted); points/curves/smith are inline arrays or {"$file": path} '
         + 'references (big arrays belong in files). points: [{index?, label?, params:{}, metrics:{}, '
         + 'status?}] (scalar metrics render in the table). curves: {x_signal, signals:[{name, dB?}], '
         + 'points:[{index, label?, x:[], y:{}}], markers?:[{signal?, label?, x, y, symbol?, color?, '
@@ -444,7 +445,9 @@ export function genReportTools(ctx) {
         + '{label?, zre:[], zim:[], dash?}). Pitfalls: "out" is a bare .html filename (no directories; '
         + 'same name overwrites; the data JS lands in SimResults/<name>/); "meta" must be a plain '
         + 'string. Ctrl/Cmd-click adds to the cross-highlight selection; PNG export into Figs/ only '
-        + 'with the session\'s "Report figures" option. project_dir defaults to the spec\'s parent.',
+        + 'with the session\'s "Report figures" option. project_dir is the design folder the report '
+        + 'lands in: absolute, or relative to the session project root; without it the spec must sit '
+        + 'directly inside <design>/SimResults/.',
       parameters: {
         spec: { type: 'string', required: true, description: 'Report spec JSON path (schema in the description)' },
         project: { type: 'string', description: 'Workspace override (default: calling session)' },
@@ -493,11 +496,19 @@ export function genReportTools(ctx) {
           if (!r || typeof r !== 'object') throw new Error(`rounds[${i}] is not an object`)
           return buildRoundData(r, project, i)
         })
+        // the round the page opens on must be one of the spec's own rounds:
+        // a typo would otherwise fall back to the first-listed one silently
+        const defaultRound = spec.default_round == null ? null : String(spec.default_round)
+        if (defaultRound !== null && !roundData.some((rd) => rd.round === defaultRound)) {
+          throw new Error(`default_round ${JSON.stringify(defaultRound)} matches no round id `
+            + `(rounds: ${roundData.map((rd) => rd.round).join(', ')})`)
+        }
         const prepared = {
           title: typeof spec.title === 'string' && spec.title ? spec.title : null,
           metaLine: typeof spec.meta === 'string' && spec.meta ? spec.meta : null,
           conclusions: typeof spec.conclusions === 'string' ? spec.conclusions : null,
           outName,
+          open: defaultRound,
           rounds: roundData,
         }
         const gen = genReportFromSpec(project, prepared, { configRoot })

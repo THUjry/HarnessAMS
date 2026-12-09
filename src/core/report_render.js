@@ -378,8 +378,8 @@ export function curveMids(rd) {
 
 // --- HTML templates ---------------------------------------------------------
 // Placeholders: __TITLE__, __PLOTLY__, __PLOTLY_FALLBACK__, __NOW__, __META__,
-// __CONCLUSIONS__, __ROUNDS__. Everything is placeholder replacement — no
-// interpolation — matching the original generator's style. Raw template
+// __CONCLUSIONS__, __OPEN__, __ROUNDS__. Everything is placeholder replacement
+// — no interpolation — matching the original generator's style. Raw template
 // preserves regex backslashes in FOOT_JS verbatim.
 
 const HEAD = `<!DOCTYPE html>
@@ -471,7 +471,7 @@ __CONCLUSIONS__
 
 const FOOT_JS = String.raw`
 <script>
-const MANIFEST = { project: "__TITLE__", rounds: [__ROUNDS__] };
+const MANIFEST = { project: "__TITLE__", open: __OPEN__, rounds: [__ROUNDS__] };
 var ROUND_DATA = null;                       // hard rule: var, not const (batch switching re-declares)
 
 var SEL = [], clickFired = false, sortCol = null, sortAsc = true;  // SEL = selected point indices (strings)
@@ -513,6 +513,11 @@ function populateSelect() {
 }
 
 function loadRound(file) {                   // hard rule: script injection + ?v= cache-bust
+  // the dropdown shows the round on screen, whichever round opened the page
+  const selEl = document.getElementById("round-select");
+  if (selEl && Array.prototype.some.call(selEl.options, function (o) { return o.value === file; })) {
+    selEl.value = file;
+  }
   const old = document.getElementById("round-data-script");
   if (old) old.remove();
   const el = document.createElement("script");
@@ -837,7 +842,7 @@ document.getElementById("legend-grid").addEventListener("click", function (e) {
 });
 
 populateSelect();
-if (MANIFEST.rounds.length) { loadRound(MANIFEST.rounds[0].file); }
+if (MANIFEST.rounds.length) { loadRound(MANIFEST.open || MANIFEST.rounds[0].file); }
 </script>
 </body>
 </html>
@@ -1014,9 +1019,10 @@ function naturalCompare(a, b) {
 // one's numbers (the session dashboard could list both, but both rendered the
 // newest one's data). `configRoot` (the session project root) drives the
 // plotly source; without one the CDN fallback applies.
-// prepared = { title, metaLine?, conclusions?, outName?, rounds: [roundData] }
-// where each roundData already carries .charts specs. Returns { reportPath,
-// dataDir, entries, plotlyLocal }.
+// prepared = { title, metaLine?, conclusions?, outName?, open? (the id of the
+// round the page opens on; the first-listed round when absent), rounds:
+// [roundData] } where each roundData already carries .charts specs. Returns
+// { reportPath, dataDir, entries, plotlyLocal }.
 export function genReportFromSpec(projectDir, prepared, { configRoot } = {}) {
   const project = path.resolve(projectDir)
   const projectName = path.basename(project.replace(/[\\/]+$/, ''))
@@ -1037,6 +1043,10 @@ export function genReportFromSpec(projectDir, prepared, { configRoot } = {}) {
   const roundsJs = entries.map((e) => (
     `{id:${inlineJson(e.id)},title:${inlineJson(e.title)},file:${inlineJson(e.file)},n_points:${e.n_points}}`
   )).join(',')
+  // the round the page opens on: the dropdown order (descending id) decides
+  // nothing about it — only this field does
+  const openEntry = prepared.open != null ? entries.find((e) => e.id === prepared.open) : null
+  const openJs = openEntry ? inlineJson(openEntry.file) : 'null'
   const plotly = resolvePlotlySrc(project, configRoot)
   // Step-1 in-page fallback line: the PROJECT copy by relative path. The copy
   // may not exist yet (it is seeded on demand by the open-outside-sidebar
@@ -1066,6 +1076,7 @@ export function genReportFromSpec(projectDir, prepared, { configRoot } = {}) {
       : ''))
   html += FOOT_JS
     .replaceAll('__TITLE__', () => htmlEscape(title))
+    .replaceAll('__OPEN__', () => openJs)
     .replaceAll('__ROUNDS__', () => roundsJs)
   // hard rule: main HTML is utf-8-sig (BOM prevents single-byte-locale misreads)
   const reportPath = path.join(project, reportFile)

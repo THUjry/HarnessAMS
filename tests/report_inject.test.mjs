@@ -205,6 +205,9 @@ test('gen_sweep_report e2e — spec renders at the project root, registers into 
     const mLine = html.split('\n').find((l) => l.includes('const MANIFEST')) ?? ''
     assert.ok(mLine.includes('Sim0_20260805_batch2') && mLine.indexOf('Sim0_20260805_batch2') < mLine.indexOf('Sim0_20260805_batch1'),
       'manifest must list the newest round first')
+    // no default_round: the page opens on the first-listed round
+    assert.ok(mLine.includes('open: null'), 'no default_round names nothing to open')
+    assert.ok(html.includes('loadRound(MANIFEST.open || MANIFEST.rounds[0].file);'), 'the startup line reads the open field')
     // the param branch reads p.params, not the root
     assert.ok(html.includes('c.kind === "param") return { txt: esc(show(p.params ? p.params[c.key] : null))'),
       'cellVal must carry the param branch')
@@ -261,6 +264,33 @@ test('gen_sweep_report e2e — spec renders at the project root, registers into 
     assert.equal(noAgent.ok, true)
     assert.equal(noAgent.registered, false)
     assert.match(noAgent.register_error, /no session identity/)
+
+    // default_round names the round the page opens on — the dropdown order
+    // (descending id) does not decide it
+    const openSpec = {
+      project_dir: proj, out: 'projX_open.html', default_round: 'Sim0_20260805_batch1',
+      rounds: [
+        { id: 'Sim0_20260805_batch1', points: [{ index: 0, params: { cpf: '40f' }, metrics: { s21_at_10g: -0.49 } }] },
+        { id: 'Sim0_20260805_batch2', points: [{ index: 0, params: { SW: 0 }, metrics: { s21_at_10g: -0.52 } }] },
+      ],
+    }
+    await writeFile(path.join(simres, 'spec_open.json'), JSON.stringify(openSpec), 'utf8')
+    const opened = await tool.execute(
+      { spec: path.join(simres, 'spec_open.json'), register: false }, { agent: { id: SID_A } })
+    assert.equal(opened.ok, true)
+    const openHtml = await readFile(opened.report_path, 'utf8')
+    const openLine = openHtml.split('\n').find((l) => l.includes('const MANIFEST')) ?? ''
+    assert.ok(openLine.includes('open: "SimResults/projX_open/Sim0_20260805_batch1.js"'), openLine)
+    const roundsPart = openLine.slice(openLine.indexOf('rounds:'))
+    assert.ok(roundsPart.indexOf('Sim0_20260805_batch2') < roundsPart.indexOf('Sim0_20260805_batch1'),
+      'the dropdown still lists the newest round first')
+    assert.ok(openHtml.includes('selEl.value = file;'), 'the dropdown follows the round on screen')
+    // a default_round that names no round is an error, never a silent fallback
+    await writeFile(path.join(simres, 'spec_open_bad.json'),
+      JSON.stringify({ ...openSpec, out: 'projX_bad.html', default_round: 'nope' }), 'utf8')
+    await assert.rejects(
+      () => tool.execute({ spec: path.join(simres, 'spec_open_bad.json'), register: false }, { agent: { id: SID_A } }),
+      /default_round "nope" matches no round id \(rounds: Sim0_20260805_batch1, Sim0_20260805_batch2\)/)
   } finally {
     await rm(ws, { recursive: true, force: true })
   }
