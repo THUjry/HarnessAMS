@@ -240,6 +240,42 @@ function underRoot(root, candidate) {
   return candidate === root || candidate.startsWith(root + '/')
 }
 
+// A worker name is scripts-root relative (`spectre/spectre_sweep_worker.py`
+// for the bundled one), so a bare file name misses even when the tree is
+// right. On a miss, look the base name up inside the tree: naming the path the
+// caller meant is actionable, while pointing at sim_scripts_dir is not.
+function suggestWorkerRel(root, rawWorker) {
+  const base = path.posix.basename(String(rawWorker).replace(/\\/g, '/'))
+  if (!base || base === '.' || base === '..') return null
+  const skip = new Set(['node_modules', '.git', '__pycache__'])
+  const queue = ['']
+  let budget = 4000
+  while (queue.length && budget-- > 0) {
+    const rel = queue.shift()
+    let entries
+    try { entries = fs.readdirSync(path.join(root, rel), { withFileTypes: true }) } catch { continue }
+    for (const entry of entries) {
+      const childRel = rel ? `${rel}/${entry.name}` : entry.name
+      if (entry.isDirectory()) {
+        if (!skip.has(entry.name)) queue.push(childRel)
+      } else if (entry.isFile() && entry.name === base) {
+        return childRel
+      }
+    }
+  }
+  return null
+}
+
+// One wording for both launch paths: keep the miss on record, then either name
+// the path found in the tree (bare-name slip) or question the root itself.
+function missingWorkerMessage(rel, root, rawWorker, fixScriptsRoot) {
+  const head = `worker script not found under the project sim_scripts_dir: ${rel}`
+  const suggestion = suggestWorkerRel(root, rawWorker)
+  return suggestion
+    ? `${head} — a worker name is relative to that root; did you mean "${suggestion}"?`
+    : `${head} (${fixScriptsRoot})`
+}
+
 // scheduler=local, in-cluster: spawn the worker on THIS host detached (stdio to
 // .batch_local.out/.err inside the run directory), record the same job file,
 // and return immediately — the model then batch_poll's the run directory
@@ -259,11 +295,12 @@ async function submitLocal(args, runDir, settings, projectPath, signal, pythonFa
     throw new Error('scheduler=local needs a scripts-root-relative worker (e.g. "spectre/spectre_sweep_worker.py"), not an absolute path')
   }
   const rel = sanitizeRel(rawWorker)
-  const workerAbs = path.join(submitScriptsRoot(args.sim_scripts_dir, projectPath), ...rel.split('/'))
+  const scriptsRoot = submitScriptsRoot(args.sim_scripts_dir, projectPath)
+  const workerAbs = path.join(scriptsRoot, ...rel.split('/'))
   if (!fs.existsSync(workerAbs)) {
-    throw new Error(`worker script not found under the project sim_scripts_dir: ${rel} `
-      + '(set workspace.sim_scripts_dir in the project\'s .harnessams/workspace_config.json '
-      + 'to the SmartAnaSim scripts directory, or pass sim_scripts_dir)')
+    throw new Error(missingWorkerMessage(rel, scriptsRoot, rawWorker,
+      'set workspace.sim_scripts_dir in the project\'s .harnessams/workspace_config.json '
+      + 'to the SmartAnaSim scripts directory, or pass sim_scripts_dir'))
   }
   // Pre-flight the same template/config contract the remote uploader checks —
   // nothing is uploaded, but a bad run directory should fail before a worker
@@ -821,12 +858,13 @@ function planRemoteSubmit(args, runDir, projectPath, target, settings, remotePyt
     workerRel = sanitizeRel(workerRaw)
     // Project-anchored like the upload root below: resolving a relative
     // workspace.sim_scripts_dir against runDir went looking in the run tree.
-    const localWorker = path.join(submitScriptsRoot(args.sim_scripts_dir, projectPath), ...workerRel.split('/'))
+    const localWorkerRoot = submitScriptsRoot(args.sim_scripts_dir, projectPath)
+    const localWorker = path.join(localWorkerRoot, ...workerRel.split('/'))
     if (!fs.existsSync(localWorker)) {
-      throw new Error(`worker script not found under the project sim_scripts_dir: ${workerRel} `
-        + `(fix workspace.sim_scripts_dir in ${configPath(path.resolve(projectPath))} — hand-edit it, the `
+      throw new Error(missingWorkerMessage(workerRel, localWorkerRoot, workerRaw,
+        `fix workspace.sim_scripts_dir in ${configPath(path.resolve(projectPath))} — hand-edit it, the `
         + 'Overview settings table and the harnessams_selfcheck settings argument cannot write the workspace '
-        + 'section — or pass sim_scripts_dir)')
+        + 'section — or pass sim_scripts_dir'))
     }
     remoteWorker = remoteJoin(scriptsRoot, workerRel)
   }
@@ -1414,16 +1452,16 @@ export function batchTools(ctx) {
         // the callTool race; transfers get the race (sftp has no abort path —
         // the orphaned upload is harmless, re-staging is idempotent).
         const channel = buildChannel(ctx, { alias: target.alias, inCluster, signal: turnSignal })
-        if (sshExec && scheduler !== 'local'
+        if (detached && scheduler !== 'local'
           && Array.isArray(target.machine?.proxyJump) && target.machine.proxyJump.length === 0) {
-          // 2026-11-26 ruling: a dsh-ssh entry without ProxyJump (the second
-          // hop) still runs — DIRECT, never blocked — but the submit result
-          // says so, because a compute node that is only reachable through a
-          // login host will burn the connect budget instead of working. An
-          // alias entirely absent from the registry still fails up front in
-          // resolveMachine (that half stays an error). The out-of-cluster
-          // local run is the exception: it targets the login node by
-          // definition, so a direct connection is the point, not a gap.
+          // The second hop matters only when the worker runs ON that host
+          // (scheduler=ssh): a compute node reachable only through a login
+          // host would burn the connect budget on a direct connection, so the
+          // submit result says which way it is going. Never blocks — an alias
+          // absent from the registry is the only hard error (resolveMachine).
+          // The queue submits (lsf) and the out-of-cluster local run both
+          // target a submit host by definition (they bsub / launch there), so
+          // a direct connection is the point, not a gap.
           preCheckWarnings.push(`machine_id ${target.machine.id} has no ProxyJump (second hop) configured in dsh-ssh — `
             + 'running a direct connection; add the jump chain in the dsh-ssh panel if this host is not directly reachable')
         }

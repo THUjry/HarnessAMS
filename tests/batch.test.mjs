@@ -581,49 +581,49 @@ test('postSubmitCommand: a missing .worker_started is not a failed check; only a
   assert.ok(!cmd.includes('&& sleep 1'), cmd)
 })
 
-// The second-hop (ProxyJump) policy — a dsh-ssh entry without a
-// jump chain still runs DIRECT (never blocked), but the submit result warns;
-// an entry carrying a jump chain stays silent. An alias entirely absent from
-// the registry remains the hard up-front error (resolveMachine).
-test('batch_submit second-hop policy: no ProxyJump warns and still runs direct; a jump chain stays silent', async () => {
-  const base = tmp('hams-jump-')
-  const scriptsRoot = path.join(base, 'scripts')
-  fs.mkdirSync(path.join(scriptsRoot, 'spectre'), { recursive: true })
-  fs.writeFileSync(path.join(scriptsRoot, 'spectre', 'spectre_sweep_worker.py'), '# worker\n')
-  process.env.HARNESSAMS_SIM_SCRIPTS_DIR = scriptsRoot
-  const root = tmp('hams-proj-')
-  fs.mkdirSync(path.join(root, '.harnessams'), { recursive: true })
-  fs.writeFileSync(path.join(root, '.harnessams', 'workspace_config.json'), JSON.stringify({
-    version: 1,
-    settings: {
-      cluster_env: 'out-of-cluster', machine_id: 'lab9', remote_root: '/home/op/sim',
-      remote_dir: '.harnessams/selfcheck', scheduler: 'lsf', simulator: 'spectre',
-      compute_script_local: 'python', compute_script_remote: 'python',
-    },
-  }, null, 2))
+// The second-hop (ProxyJump) policy — a dsh-ssh entry without a jump chain
+// still runs DIRECT (never blocked), and the submit says so only when the
+// worker runs ON that host (scheduler=ssh). The queue submits (lsf) and the
+// out-of-cluster local run both target a submit host, where the direct
+// connection is the point of the schedule. An alias absent from the registry
+// stays the hard up-front error (resolveMachine).
+test('batch_submit second-hop policy: scheduler=ssh warns on a jump-less entry; queue and local runs stay silent', async () => {
   try {
-    const run = makeRunDir({ under: root })
-    const ctx = makeCtx({ project: root, post: '777 PEND\n' })
+    // scheduler=ssh runs the worker on the host: a jump-less entry is worth
+    // saying out loud, and the detached launch still goes through
+    const sshProj = makeAnchoredProject('out-of-cluster', {
+      scheduler: 'ssh', machine_id: 'lab9', remote_root: '/home/op/sim',
+    })
+    const ctx = makeCtx({ project: sshProj })
     const res = await tool(ctx, 'batch_submit').execute({
-      run_dir: run, remote_dir: 'batch1', worker: 'spectre/spectre_sweep_worker.py',
+      run_dir: makeRunDir({ under: sshProj }), remote_dir: 'batch1', scheduler: 'ssh',
+      worker: 'spectre/spectre_sweep_worker.py',
     }, {})
-    // the direct connection runs: the submit succeeds and the warning rides
-    // the result (warn, never block)
     assert.equal(res.ok, true, JSON.stringify(res))
-    assert.equal(res.state, 'queued')
+    assert.equal(res.state, 'running')
     assert.ok(res.warnings.some((w) => /no ProxyJump \(second hop\)/.test(String(w))), JSON.stringify(res.warnings))
 
-    // a machine with a jump chain carries no second-hop warning
-    const run2 = makeRunDir({ under: root })
-    const res2 = await tool(ctx, 'batch_submit').execute({
-      run_dir: run2, remote_dir: 'batch2', machine_id: 'node1', worker: 'spectre/spectre_sweep_worker.py',
+    // a machine carrying a jump chain stays silent
+    const res2 = await tool(makeCtx({ project: sshProj }), 'batch_submit').execute({
+      run_dir: makeRunDir({ under: sshProj }), remote_dir: 'batch2', machine_id: 'node1',
+      scheduler: 'ssh', worker: 'spectre/spectre_sweep_worker.py',
     }, {})
     assert.equal(res2.ok, true, JSON.stringify(res2))
     assert.ok(!res2.warnings.some((w) => /ProxyJump/.test(String(w))), JSON.stringify(res2.warnings))
+
+    // scheduler=lsf submits THROUGH that host (upload + bsub), so the direct
+    // connection is the definition of the schedule, not a missing second hop
+    const lsfProj = makeAnchoredProject('out-of-cluster', {
+      scheduler: 'lsf', machine_id: 'lab9', remote_root: '/home/op/sim',
+    })
+    const res3 = await tool(makeCtx({ project: lsfProj, post: '777 PEND\n' }), 'batch_submit').execute({
+      run_dir: makeRunDir({ under: lsfProj }), remote_dir: 'batch3', worker: 'spectre/spectre_sweep_worker.py',
+    }, {})
+    assert.equal(res3.ok, true, JSON.stringify(res3))
+    assert.equal(res3.state, 'queued')
+    assert.ok(!res3.warnings.some((w) => /ProxyJump/.test(String(w))), JSON.stringify(res3.warnings))
   } finally {
     restoreEnv()
-    fs.rmSync(base, { recursive: true, force: true })
-    fs.rmSync(root, { recursive: true, force: true })
   }
 })
 
@@ -969,6 +969,18 @@ test('batch_submit rejects a worker outside the scripts root with guidance', asy
       run_dir: makeRunDir(), remote_dir: 'batch1', machine_id: 'node1', remote_root: '/home/op/sim',
       worker: 'spectre/no_such_worker.py',
     }, {}), /worker script not found under the project sim_scripts_dir/)
+    // A bare file name is a path-form slip, not a bad scripts root: the error
+    // names the path the caller meant and does not send them to the config.
+    let bare = null
+    try {
+      await tool(ctx, 'batch_submit').execute({
+        run_dir: makeRunDir(), remote_dir: 'batch2', machine_id: 'node1', remote_root: '/home/op/sim',
+        worker: 'spectre_sweep_worker.py',
+      }, {})
+    } catch (e) { bare = e }
+    assert.ok(bare, 'a bare worker name is rejected')
+    assert.match(String(bare.message), /did you mean "spectre\/spectre_sweep_worker\.py"/)
+    assert.ok(!String(bare.message).includes('workspace_config.json'), String(bare.message))
   } finally {
     restoreEnv()
   }
