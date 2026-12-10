@@ -2809,6 +2809,30 @@ test('background watcher: a registry that refuses the watcher leaves the submit 
   }
 })
 
+test('background submit: the marker warning hands the next report to the watcher; the funnel keeps the poll hint', async () => {
+  try {
+    resetBgSubmitForTest()
+    // RUN without .worker_started: the launch-time marker race
+    const jobs = makeJobs()
+    const ctx = makeCtx({ jobs, post: '777 RUN\n' })
+    const run = makeRunDir()
+    const res = await tool(ctx, 'batch_submit').execute({ run_dir: run, ...BG_SUBMIT_ARGS }, BG_EXEC)
+    assert.equal((await jobs.settle(res.jobId)).status, 'completed')
+    const out = jobs.records.get(res.jobId).output
+    assert.match(out, /\.worker_started marker is not there yet — the watcher reports either way/, out)
+    assert.ok(!out.includes('poll to confirm'), 'a watcher is armed: the notice must not send the model to batch_poll')
+    // no registry behind a funnel call: no watcher, so the warning keeps the
+    // poll instruction it can honour
+    const funnel = await tool(makeCtx({ post: '777 RUN\n' }), 'batch_submit')
+      .execute({ run_dir: makeRunDir(), ...BG_SUBMIT_ARGS }, {})
+    assert.ok(funnel.warnings.some((w) => /— poll to confirm$/.test(String(w))), JSON.stringify(funnel.warnings))
+  } finally {
+    resetBgSubmitForTest()
+    cancelAllBatchWatchesForTest()
+    restoreEnv()
+  }
+})
+
 test('batch_poll foreground budget: a blocking call past the turn budget fails; force_wait and snapshots stay open', async () => {
   resetBatchTurnBudgetForTest()
   setBatchTimingForTest({ turnBudgetMs: 30 })

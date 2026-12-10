@@ -1232,6 +1232,19 @@ function startBackgroundSubmit({
   }
 }
 
+// The launch builders cannot see whether a watcher came up (the job record is
+// written and the watch armed only after the launch returns), so their "poll
+// to confirm" tails are re-rendered where the notice is assembled: with a
+// watcher armed the next report is the watcher's, not a poll of the model's.
+// The inline funnel result carries the builder text unchanged (no registry
+// there, so no watcher to point at).
+const POLL_TAIL = ' — poll to confirm'
+const WATCH_TAIL = ' — the watcher reports either way'
+function noticeWarnings(warnings, watch) {
+  if (!watch) return warnings
+  return warnings.map((w) => (w.endsWith(POLL_TAIL) ? w.slice(0, -POLL_TAIL.length) + WATCH_TAIL : w))
+}
+
 // The background body: alias slot -> naming critical section (scripts tree,
 // name, mkdir + probe) -> run-dir upload -> launch -> complete record ->
 // the batch's watcher. A failure before the launch leaves a `submit_failed`
@@ -1287,7 +1300,7 @@ async function runBackgroundSubmit({
     // the two — so a poll that reads the record finds the watcher behind it.
     const watch = startBatchWatch({ ctx, jobs, exec, runDir, job: record, settings, reportFirstFailure: true })
     handle.append(`${detached ? 'worker' : 'bsub'} ${launch.jobId} ${launch.state} -> ${remoteDir}\n`)
-    for (const w of launch.warnings) handle.append(`warning: ${w}\n`)
+    for (const w of noticeWarnings(launch.warnings, watch)) handle.append(`warning: ${w}\n`)
     handle.append(watch
       ? `watching ${launch.jobId}: background job ${watch.id} reports the verdict when the batch settles `
         + `(${WATCH_CAP_MIN} min window; a first failure is reported at once)\n`
