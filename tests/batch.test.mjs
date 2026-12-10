@@ -24,7 +24,7 @@ import { makeTool } from '../src/tool.js'
 import { syncAgentsMd } from '../src/core/agentsmd.js'
 import { buildSshCommand, buildSubmitCommand, nextSimDir, parsePollOutput, pluginAssets, pluginScripts, pollCommand, postSubmitCommand, scriptsRootWarning, simScriptsDir } from '../src/core/batch.js'
 import { isUsableScriptsRoot, packagedScriptsCandidates } from '../src/core/settings.js'
-import { setBatchTimingForTest } from '../src/tools/batch.js'
+import { resetBatchTurnBudgetForTest, setBatchTimingForTest } from '../src/tools/batch.js'
 import { cancelAllBatchWatchesForTest, getBatchWatch } from '../src/core/batchwatch.js'
 import { callTool } from '../src/channel/remote.js'
 import { getPollFrame, resetPollFramesForTest } from '../src/core/pollframes.js'
@@ -167,6 +167,7 @@ const serviceGet = (jobs) => (name) => {
 
 function makeCtx({ poll = {}, pollSeq = null, archive = null, failUpload = false, existing = 0, ls = '', post = '777 RUN\n__STARTED__\n', preCheck = {}, project = null, jobs = null, route = null } = {}) {
   const calls = []
+  const listeners = []
   const ok = (value) => ({ isError: false, value })
   let seqIdx = 0 // pollSeq cursor: successive __BJOB__ polls shift through the
   // scripted states (last entry repeats) — the wait_sec loop re-polls
@@ -174,6 +175,11 @@ function makeCtx({ poll = {}, pollSeq = null, archive = null, failUpload = false
   return {
     calls,
     __fixtureProject: proj,
+    // session/event subscribers (the turn clock in tools/batch.js)
+    on: (name, cb) => { listeners.push([name, cb]); return () => {} },
+    emitSession: (type, id) => {
+      for (const [n, cb] of listeners) if (n === 'session/event') cb({ id }, { type, data: {} })
+    },
     // a host job registry (the background-submit group): read through ctx.get,
     // the way the tool probes it
     get: serviceGet(jobs),
@@ -2670,6 +2676,7 @@ test('background watcher: reports the verdict in batch_poll shape; a poll while 
     const outcome = await jobs.settle(watch.id)
     assert.equal(outcome.status, 'completed')
     assert.match(outcome.detail, /^All success at /)
+    assert.equal(getBatchWatch(run), watch, 'a green batch keeps its single watch')
     const payload = JSON.parse(record.output)
     assert.equal(payload.state, 'completed')
     assert.equal(payload.job_id, '777')
@@ -2795,6 +2802,96 @@ test('background watcher: a registry that refuses the watcher leaves the submit 
     const after = await tool(ctx, 'batch_poll').execute({ run_dir: run }, {})
     assert.equal(after.state, 'completed')
     assert.equal(remotePolls(ctx).length, 1, 'the poll reads the batch itself')
+  } finally {
+    resetBgSubmitForTest()
+    cancelAllBatchWatchesForTest()
+    restoreEnv()
+  }
+})
+
+test('batch_poll foreground budget: a blocking call past the turn budget fails; force_wait and snapshots stay open', async () => {
+  resetBatchTurnBudgetForTest()
+  setBatchTimingForTest({ turnBudgetMs: 30 })
+  const run = makeRunDir()
+  try {
+    fs.writeFileSync(path.join(run, '.batch_job.json'), JSON.stringify(REMOTE_JOB))
+    const ctx = makeCtx({ poll: { meta: 2, total: 2 } })
+    const poll = tool(ctx, 'batch_poll')
+    const exec = { agent: { id: 'session-budget' } }
+    // the turn clock rides the host's session/event stream
+    ctx.emitSession('turn/start', 'session-budget')
+    await new Promise((r) => setTimeout(r, 80))
+    await assert.rejects(
+      () => poll.execute({ run_dir: run, wait_sec: 1 }, exec),
+      (e) => /foreground poll budget exceeded/.test(e.message)
+        && /force_wait: true/.test(e.message) && /wait_sec: 0/.test(e.message))
+    // the escape hatches stay open in the same over-budget turn
+    assert.equal((await poll.execute({ run_dir: run, wait_sec: 1, force_wait: true }, exec)).state, 'completed')
+    assert.equal((await poll.execute({ run_dir: run, wait_sec: 0 }, exec)).state, 'completed')
+    // an unknown turn start (a session this plugin never saw) fails open
+    assert.equal((await poll.execute({ run_dir: run, wait_sec: 1 }, { agent: { id: 'session-unknown' } })).state, 'completed')
+    // a new turn restarts the clock
+    ctx.emitSession('turn/start', 'session-budget')
+    assert.equal((await poll.execute({ run_dir: run, wait_sec: 1 }, exec)).state, 'completed')
+  } finally {
+    setBatchTimingForTest({ turnBudgetMs: 20 * 60_000 })
+    resetBatchTurnBudgetForTest()
+    restoreEnv()
+  }
+})
+
+test('background watcher: a first failed point settles the watch early; a successor reports the terminal verdict', async () => {
+  try {
+    resetBgSubmitForTest()
+    const jobs = makeJobs()
+    const frames = [
+      pollValue({ meta: 1, total: 2, status: 'running', succeeded: 0, failed: 1 }),
+      pollValue({ meta: 2, total: 2, status: 'failed', succeeded: 1, failed: 1 }),
+    ]
+    let idx = 0
+    const ctx = makeCtx({ jobs, ...scriptedRemote(() => frames[Math.min(idx++, frames.length - 1)]) })
+    const run = makeRunDir()
+    const { watch, record } = await submitAndWatch(ctx, { run_dir: run, remote_dir: 'batch1', ...BG_SUBMIT_ARGS })
+    // the first-failure segment settles on the current frame in poll shape
+    const first = await jobs.settle(watch.id)
+    assert.equal(first.status, 'completed')
+    assert.match(first.detail, /^first failure at 1\/2 — the batch keeps running$/)
+    const payload = JSON.parse(record.output)
+    assert.equal(payload.state, 'running')
+    assert.equal(payload.failed, 1)
+    assert.equal(payload.job_id, '777')
+    // the successor watch holds the run directory and reports the verdict
+    const successor = getBatchWatch(run)
+    assert.ok(successor && successor.id !== watch.id, 'a successor watcher holds the run directory')
+    const verdict = await jobs.settle(successor.id)
+    assert.equal(verdict.status, 'completed')
+    assert.match(verdict.detail, /^Wrong at \S+: 1\/2 success$/)
+    assert.equal(getBatchWatch(run), successor, 'the terminal verdict stays cached')
+  } finally {
+    resetBgSubmitForTest()
+    cancelAllBatchWatchesForTest()
+    restoreEnv()
+  }
+})
+
+test('background watcher: a refused successor watch leaves a poll-for-the-verdict note', async () => {
+  try {
+    resetBgSubmitForTest()
+    const jobs = makeJobs()
+    const realStart = jobs.start
+    let watches = 0
+    jobs.start = (spec) => {
+      if (spec.kind === 'batch_watch' && ++watches > 1) throw new Error('background job limit reached for this owner (limit: 10)')
+      return realStart(spec)
+    }
+    const frame = pollValue({ meta: 1, total: 2, status: 'running', succeeded: 0, failed: 1 })
+    const ctx = makeCtx({ jobs, ...scriptedRemote(() => frame) })
+    const run = makeRunDir()
+    const { watch } = await submitAndWatch(ctx, { run_dir: run, remote_dir: 'batch1', ...BG_SUBMIT_ARGS })
+    const outcome = await jobs.settle(watch.id)
+    assert.equal(outcome.status, 'completed')
+    assert.match(outcome.detail, /^first failure at 1\/2 — the batch keeps running; poll for the verdict$/)
+    assert.equal(getBatchWatch(run), null, 'no successor was registered')
   } finally {
     resetBgSubmitForTest()
     cancelAllBatchWatchesForTest()

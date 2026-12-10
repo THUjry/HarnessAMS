@@ -149,7 +149,7 @@ https://github.com/THUjry/HarnessAMS#path:src
 
 | 功能块 | 做什么 | 对应工具 / 技能 |
 |---|---|---|
-| 扫描通道 | 运行目录的快速启动与监控：`local` / `ssh` / `lsf` 三调度，提交前自动跑网表预检；模型调用的远程提交是后台任务，前台立即返回类型化句柄 | `batch_submit`、`batch_poll` |
+| 扫描通道 | 运行目录的快速启动与监控：`local` / `ssh` / `lsf` 三调度，提交前自动跑网表预检；模型调用的远程提交是后台任务，前台立即返回类型化句柄；`batch_poll` 为带预算的前台等待（批内首败单独通知、终态随后） | `batch_submit`、`batch_poll` |
 | 报告 | 吃模型写的 spec JSON，出 HTML 报告（曲线图、Smith 圆图、数据表、辅助图、Ctrl 多选、可选 PNG）并登记到会话仪表盘；也可把任意已有本地 HTML 挂上去 | `gen_sweep_report`、`register_report` |
 | 项目自检 | 机器、连接、环境、权限、工具、计算六段，用理想 RC 测试台（3×3 网格、不碰 PDK）走完整条流水线，全程无 LLM；没有仿真器时回放内置黄金数据。也是项目设置的唯一写入面 | `harnessams_selfcheck` |
 | 工作流自动化 | 任务档在 `.harnessams/automation.json`，命令库是同目录 `automation/*.txt`；`remote` 在指定机器跑 shell，`local` 每行一次工具调用、本机命令走 `local_exec` | `config_automation`、`run_automation`、`local_exec` |
