@@ -10,18 +10,21 @@
 //             the local_python_numpy tri-state): measured by a self-check's
 //             finalize-side probe, remembered here, prefilling fresh projects
 //             on the same machine. Null until the first measurement.
-//   display — the UI globals; today one: selfcheck_fresh_sec, the freshness
-//             window (seconds) the settings-table status cells restore by (a
-//             verdict within the window shows its check mark, past it the
-//             table says "not self-checked for > N s"; the console page owns
-//             the write face).
-//   timing  — the runtime cadence and tool timeouts, ALL IN SECONDS:
-//             poll_gap_sec / bridge_gap_sec / tick_budget_sec / watch_cap_sec /
-//             poll_turn_budget_sec / wait_sec_cap_sec / tool_timeout_sec.
+//   display — the UI globals; today one: selfcheck_fresh, the freshness
+//             window the settings-table status cells restore by (a verdict
+//             within the window shows its check mark, past it the table says
+//             "not self-checked for > N min"; the console page owns the write
+//             face).
+//   timing  — the runtime cadence and tool timeouts:
+//             poll_gap / bridge_gap / tick_budget / watch_cap /
+//             poll_turn_budget / wait_sec_cap / tool_timeout.
 //             Every consumer reads its defaults from here; a hand-edit of the
 //             file changes the cadence without restarting the host.
-//   progress_remote — the remote progress endpoint knobs: cache_ttl_sec,
-//             cache_max, poll_timeout_sec.
+//   progress_remote — the remote progress endpoint knobs: cache_ttl,
+//             cache_max, poll_timeout.
+// Duration fields in the file are strings "<number><unit>" with unit s / min /
+// h, so the unit the user picked survives a reload; every reader parses them
+// to seconds for the runtime.
 // Location: HARNESSAMS_GLOBAL_STORE (tests point it at a tmp file) ->
 // (DSH_HOME || ~/.dsh)/harnessams.json — the dsh-ssh.json neighborhood, NOT the
 // family workspace (that one is cleanable at any time). Every read is
@@ -37,26 +40,37 @@ export const DEFAULT_FRESH_SEC = 1800
 const FRESH_SEC_MIN = 1
 const FRESH_SEC_MAX = 86400
 
-// Runtime timing defaults (seconds). Every positive finite number accepted;
-// an invalid/absent key falls back to its own default without rejecting the
-// rest of the section.
-export const DEFAULT_TIMING = {
-  poll_gap_sec: 5,
-  bridge_gap_sec: 1,
-  tick_budget_sec: 30,
-  watch_cap_sec: 1200,
-  poll_turn_budget_sec: 1200,
-  wait_sec_cap_sec: 600,
-  tool_timeout_sec: 30,
+// Duration strings stored in the file: "<number><unit>", unit s / min / h.
+// parseDuration returns null on anything else (a bare number, zero, an
+// unknown unit); runtime consumers keep working in seconds.
+export const DURATION_UNITS = { s: 1, min: 60, h: 3600 }
+export function parseDuration(raw) {
+  if (typeof raw !== 'string') return null
+  const m = /^\s*(\d+(?:\.\d+)?)\s*(s|min|h)\s*$/.exec(raw)
+  if (!m) return null
+  const value = Number(m[1])
+  const unit = m[2]
+  if (!Number.isFinite(value) || value <= 0) return null
+  return { value, unit, seconds: value * DURATION_UNITS[unit], text: `${value}${unit}` }
 }
-const TIMING_KEYS = Object.keys(DEFAULT_TIMING)
+
+// Runtime timing defaults (seconds). An invalid/absent key falls back to its
+// own default without rejecting the rest of the section.
+export const DEFAULT_TIMING = {
+  poll_gap: 5,
+  bridge_gap: 1,
+  tick_budget: 30,
+  watch_cap: 1200,
+  poll_turn_budget: 1200,
+  wait_sec_cap: 600,
+  tool_timeout: 30,
+}
 
 export const DEFAULT_PROGRESS_REMOTE = {
-  cache_ttl_sec: 4,
+  cache_ttl: 4,
   cache_max: 64,
-  poll_timeout_sec: 10,
+  poll_timeout: 10,
 }
-const PROGRESS_REMOTE_KEYS = Object.keys(DEFAULT_PROGRESS_REMOTE)
 
 // The numpy tri-state both python-fact fields use (2026-11-25 ruling): "yes"
 // the interpreter imports numpy natively, "fallback" it does not but the staged
@@ -75,7 +89,7 @@ function emptyStore() {
   return {
     nodes: {},
     local: null,
-    display: { selfcheck_fresh_sec: DEFAULT_FRESH_SEC },
+    display: { selfcheck_fresh: DEFAULT_FRESH_SEC },
     timing: { ...DEFAULT_TIMING },
     progress_remote: { ...DEFAULT_PROGRESS_REMOTE },
   }
@@ -108,14 +122,24 @@ async function patchRaw(mutator) {
   })
 }
 
-function readPositive(raw, defaults, integer = false) {
+// One stored section entry -> runtime value: seconds for duration fields,
+// the positive integer itself for the cache_max count (null on invalid/absent).
+function readConfigValue(section, key, value) {
+  if (section === 'progress_remote' && key === 'cache_max') {
+    const n = Number(value)
+    return Number.isInteger(n) && n > 0 ? n : null
+  }
+  const d = parseDuration(value)
+  return d ? d.seconds : null
+}
+
+function readSection(raw, defaults, section) {
   const out = { ...defaults }
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out
   for (const key of Object.keys(defaults)) {
-    const v = Number(raw[key])
-    if (!Number.isFinite(v) || v <= 0) continue
-    if (integer && !Number.isInteger(v)) continue
-    out[key] = v
+    if (!(key in raw)) continue
+    const v = readConfigValue(section, key, raw[key])
+    if (v != null) out[key] = v
   }
   return out
 }
@@ -130,11 +154,11 @@ export async function readGlobalStore() {
   const store = emptyStore()
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return store
   if (raw.display && typeof raw.display === 'object' && !Array.isArray(raw.display)) {
-    const s = Number(raw.display.selfcheck_fresh_sec)
-    if (Number.isFinite(s) && s >= FRESH_SEC_MIN && s <= FRESH_SEC_MAX) store.display.selfcheck_fresh_sec = Math.round(s)
+    const d = parseDuration(raw.display.selfcheck_fresh)
+    if (d && d.seconds >= FRESH_SEC_MIN && d.seconds <= FRESH_SEC_MAX) store.display.selfcheck_fresh = d.seconds
   }
-  store.timing = readPositive(raw.timing, DEFAULT_TIMING)
-  store.progress_remote = readPositive(raw.progress_remote, DEFAULT_PROGRESS_REMOTE, true)
+  store.timing = readSection(raw.timing, DEFAULT_TIMING, 'timing')
+  store.progress_remote = readSection(raw.progress_remote, DEFAULT_PROGRESS_REMOTE, 'progress_remote')
   if (raw.nodes && typeof raw.nodes === 'object' && !Array.isArray(raw.nodes)) {
     for (const [k, v] of Object.entries(raw.nodes)) {
       if (!k || typeof k !== 'string' || !v || typeof v !== 'object') continue
@@ -174,12 +198,12 @@ function readRawSync() {
 
 export function readTimingConfigSync() {
   const raw = readRawSync()
-  return readPositive(raw?.timing, DEFAULT_TIMING)
+  return readSection(raw?.timing, DEFAULT_TIMING, 'timing')
 }
 
 export function readProgressRemoteConfigSync() {
   const raw = readRawSync()
-  return readPositive(raw?.progress_remote, DEFAULT_PROGRESS_REMOTE, true)
+  return readSection(raw?.progress_remote, DEFAULT_PROGRESS_REMOTE, 'progress_remote')
 }
 
 // Remote-progress endpoint knobs, fail-open defaults for every key.
@@ -264,40 +288,40 @@ export async function updateLocalFacts({ local_python_version, local_python_path
 }
 
 export async function getFreshSec() {
-  return (await readGlobalStore()).display.selfcheck_fresh_sec
+  return (await readGlobalStore()).display.selfcheck_fresh
 }
 
-// selfcheck_fresh_sec (seconds, 1..86400). null clears the explicit field so
-// the default applies again (the file stays without the key).
-export async function setFreshSec(seconds) {
-  if (seconds === null || seconds === undefined) {
-    return patchRaw((raw) => {
-      if (raw.display && typeof raw.display === 'object' && !Array.isArray(raw.display)) {
-        delete raw.display.selfcheck_fresh_sec
-        delete raw.display.selfcheck_fresh_min
-        if (!Object.keys(raw.display).length) delete raw.display
+// selfcheck_fresh duration string ("30s" / "5min" / "1h"), 1..86400 seconds.
+// null clears the explicit field so the default applies again (the file stays
+// without the key). Returns the canonical stored string as value.
+export async function setFreshDuration(raw) {
+  if (raw === null || raw === undefined) {
+    return patchRaw((rawObj) => {
+      if (rawObj.display && typeof rawObj.display === 'object' && !Array.isArray(rawObj.display)) {
+        delete rawObj.display.selfcheck_fresh
+        if (!Object.keys(rawObj.display).length) delete rawObj.display
       }
-      return { ok: true, value: DEFAULT_FRESH_SEC, stored: false }
+      return { ok: true, value: null }
     })
   }
-  const s = Number(seconds)
-  if (!Number.isFinite(s) || s < FRESH_SEC_MIN || s > FRESH_SEC_MAX) {
-    return { error: `selfcheck_fresh_sec must be a number of seconds within ${FRESH_SEC_MIN}..${FRESH_SEC_MAX}` }
+  const d = parseDuration(raw)
+  if (!d || d.seconds < FRESH_SEC_MIN || d.seconds > FRESH_SEC_MAX) {
+    return { error: `selfcheck_fresh must be a duration like "30s", "5min" or "1h" within ${FRESH_SEC_MIN}..${FRESH_SEC_MAX} seconds` }
   }
-  const value = Math.round(s)
-  return patchRaw((raw) => {
-    const display = raw.display && typeof raw.display === 'object' && !Array.isArray(raw.display) ? raw.display : {}
-    delete display.selfcheck_fresh_min
-    display.selfcheck_fresh_sec = value
-    raw.display = display
-    return { ok: true, value, stored: true }
+  return patchRaw((rawObj) => {
+    const display = rawObj.display && typeof rawObj.display === 'object' && !Array.isArray(rawObj.display) ? rawObj.display : {}
+    display.selfcheck_fresh = d.text
+    rawObj.display = display
+    return { ok: true, value: d.text }
   })
 }
 
 // Patch explicit timing / progress_remote entries. null deletes a key (the
-// default takes over); values are validated against the section's default
-// table. Only touched keys are written — untouched keys stay absent.
-async function patchSectionEntries(section, defaults, entries, integerKeys = []) {
+// default takes over); duration keys require a "<number><unit>" string and
+// are stored in the canonical form the user picked ("5min" stays "5min");
+// cache_max is a positive integer. Only touched keys are written — untouched
+// keys stay absent.
+async function patchSectionEntries(section, defaults, entries) {
   if (!entries || typeof entries !== 'object' || Array.isArray(entries)) {
     return { error: `${section} must be an object of key -> value` }
   }
@@ -310,12 +334,15 @@ async function patchSectionEntries(section, defaults, entries, integerKeys = [])
     }
     const val = entries[key]
     if (val === null || val === undefined) { clean[key] = null; continue }
-    const n = Number(val)
-    if (!Number.isFinite(n) || n <= 0) return { error: `${section}.${key} must be a positive number` }
-    if (integerKeys.includes(key) && !Number.isInteger(n)) {
-      return { error: `${section}.${key} must be a positive integer` }
+    if (section === 'progress_remote' && key === 'cache_max') {
+      const n = Number(val)
+      if (!Number.isInteger(n) || n <= 0) return { error: `${section}.${key} must be a positive integer` }
+      clean[key] = n
+      continue
     }
-    clean[key] = n
+    const d = parseDuration(val)
+    if (!d) return { error: `${section}.${key} must be a duration like "30s", "5min" or "1h"` }
+    clean[key] = d.text
   }
   return patchRaw((raw) => {
     const cur = raw[section] && typeof raw[section] === 'object' && !Array.isArray(raw[section]) ? { ...raw[section] } : {}
@@ -334,25 +361,30 @@ export async function setTimingConfig(entries) {
 }
 
 export async function setProgressRemoteConfig(entries) {
-  return patchSectionEntries('progress_remote', DEFAULT_PROGRESS_REMOTE, entries, ['cache_max'])
+  return patchSectionEntries('progress_remote', DEFAULT_PROGRESS_REMOTE, entries)
 }
 
 // The explicitly stored config (no defaults) for the console form: absent
-// values come back null / absent keys so rows render empty until the user sets them.
+// values come back null / absent keys so rows render empty until the user sets
+// them. Duration values stay the stored strings ("30min") so the form can
+// restore the unit the user picked; cache_max is the bare integer.
 export async function readStoredConfig() {
   const raw = await readRawObject()
-  const out = { selfcheck_fresh_sec: null, timing: {}, progress_remote: {} }
-  const d = raw.display && typeof raw.display === 'object' && !Array.isArray(raw.display) ? raw.display.selfcheck_fresh_sec : undefined
-  if (Number.isFinite(Number(d)) && Number(d) >= FRESH_SEC_MIN && Number(d) <= FRESH_SEC_MAX) out.selfcheck_fresh_sec = Math.round(Number(d))
-  for (const [section, defaults, integerKeys] of [['timing', DEFAULT_TIMING, []], ['progress_remote', DEFAULT_PROGRESS_REMOTE, ['cache_max']]]) {
+  const out = { selfcheck_fresh: null, timing: {}, progress_remote: {} }
+  const d = raw.display && typeof raw.display === 'object' && !Array.isArray(raw.display) ? parseDuration(raw.display.selfcheck_fresh) : null
+  if (d && d.seconds >= FRESH_SEC_MIN && d.seconds <= FRESH_SEC_MAX) out.selfcheck_fresh = d.text
+  for (const [section, defaults] of [['timing', DEFAULT_TIMING], ['progress_remote', DEFAULT_PROGRESS_REMOTE]]) {
     const src = raw[section]
     if (!src || typeof src !== 'object' || Array.isArray(src)) continue
     for (const key of Object.keys(defaults)) {
       if (!(key in src)) continue
-      const n = Number(src[key])
-      if (!Number.isFinite(n) || n <= 0) continue
-      if (integerKeys.includes(key) && !Number.isInteger(n)) continue
-      out[section][key] = n
+      if (section === 'progress_remote' && key === 'cache_max') {
+        const n = Number(src[key])
+        if (Number.isInteger(n) && n > 0) out[section][key] = n
+        continue
+      }
+      const p = parseDuration(src[key])
+      if (p) out[section][key] = p.text
     }
   }
   return out

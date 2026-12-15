@@ -1,24 +1,24 @@
 # Business constants and where they live
 
-This file lists every business-level constant in the HarnessAMS plugin, where it is stored, what it controls, and how to change it. All time values in `~/.dsh/harnessams.json` are in seconds; the code converts to milliseconds only at timer boundaries.
+This file lists every business-level constant in the HarnessAMS plugin, where it is stored, what it controls, and how to change it. Duration values in `~/.dsh/harnessams.json` are strings `<number><unit>` with unit `s` / `min` / `h` (the runtime reads them as seconds, converting to milliseconds only at timer boundaries).
 
 ## 1. Plugin-global store: `~/.dsh/harnessams.json`
 
-Location resolution: `HARNESSAMS_GLOBAL_STORE` (absolute path, used by tests) -> `(DSH_HOME || ~/.dsh)/harnessams.json`. Missing or malformed entries fail open to the built-in defaults; writes are atomic read-modify-write and keep all sections. The timing / progress_remote / display rows live on the HarnessAMS console page (left sidebar entry "HarnessAMS", under Execution limits, Polling parameters and Display settings); a row starts empty when the JSON has no key, saving writes the field in seconds (the input accepts s / min / h; changing the unit rewrites the stored seconds for the entered number), clearing the input removes the key. Hand-editing the file works too.
+Location resolution: `HARNESSAMS_GLOBAL_STORE` (absolute path, used by tests) -> `(DSH_HOME || ~/.dsh)/harnessams.json`. Missing or malformed entries fail open to the built-in defaults; writes are atomic read-modify-write and keep all sections. The timing / progress_remote / display rows live on the HarnessAMS console page (left sidebar entry "HarnessAMS", under Execution limits, Polling parameters and Display settings); a row starts empty when the JSON has no key, saving writes the field as a duration string such as `"5min"` (the unit the user picked stays in the file and comes back on reload; changing the unit rewrites the string for the entered number), clearing the input removes the key. Hand-editing the file works too.
 
 | Section / key | Default | Purpose | How to configure |
 |---|---|---|---|
-| `timing.poll_gap_sec` | `5` | `batch_poll` re-poll gap, background watcher tick, and the self-check poll interval | Hand-edit the JSON; re-read on each `batch_submit` / `batch_poll` / self-check action |
-| `timing.bridge_gap_sec` | `1` | `batch_poll` bridge tick while a background submit is still `submitting` (local job-file reads) | Same |
-| `timing.tick_budget_sec` | `30` | One remote poll/check exec budget and the wait for a watcher's first frame | Same |
-| `timing.watch_cap_sec` | `1200` | Background watcher observation window (retires with the latest frame; the job keeps running) | Same; tool descriptions embed the value loaded at plugin start |
-| `timing.poll_turn_budget_sec` | `1200` | Foreground `batch_poll(wait_sec>0)` turn-age budget; `force_wait: true` or `wait_sec: 0` bypasses | Same |
-| `timing.wait_sec_cap_sec` | `600` | Upper bound for a single `batch_poll` `wait_sec` | Same |
-| `timing.tool_timeout_sec` | `30` | Shared tool timeout for SmartAnaSim python tool calls (probe, `runPython` default, `post_check`, `snp_read`, `snp_extract`) | Hand-edit; re-read on each tool call in the SmartAnaSim package |
-| `progress_remote.cache_ttl_sec` | `4` | Single-flight cache window for `/api/progress-remote` | Hand-edit; re-read per request |
+| `timing.poll_gap` | `"5s"` | `batch_poll` re-poll gap, background watcher tick, and the self-check poll interval | Hand-edit the JSON; re-read on each `batch_submit` / `batch_poll` / self-check action |
+| `timing.bridge_gap` | `"1s"` | `batch_poll` bridge tick while a background submit is still `submitting` (local job-file reads) | Same |
+| `timing.tick_budget` | `"30s"` | One remote poll/check exec budget and the wait for a watcher's first frame | Same |
+| `timing.watch_cap` | `"20min"` | Background watcher observation window (retires with the latest frame; the job keeps running) | Same; tool descriptions embed the value loaded at plugin start |
+| `timing.poll_turn_budget` | `"20min"` | Foreground `batch_poll(wait_sec>0)` turn-age budget; `force_wait: true` or `wait_sec: 0` bypasses | Same |
+| `timing.wait_sec_cap` | `"10min"` | Upper bound for a single `batch_poll` `wait_sec` | Same |
+| `timing.tool_timeout` | `"30s"` | Shared tool timeout for SmartAnaSim python tool calls (probe, `runPython` default, `post_check`, `snp_read`, `snp_extract`) | Hand-edit; re-read on each tool call in the SmartAnaSim package |
+| `progress_remote.cache_ttl` | `"4s"` | Single-flight cache window for `/api/progress-remote` | Hand-edit; re-read per request |
 | `progress_remote.cache_max` | `64` | Max entries in the remote-progress cache | Same |
-| `progress_remote.poll_timeout_sec` | `10` | Timeout of the remote progress poll exec | Same |
-| `display.selfcheck_fresh_sec` | `1800` | Self-check verdict freshness window (seconds, 1..86400) | Console page config row (`PUT /harnessams/api/global-config`) or hand-edit |
+| `progress_remote.poll_timeout` | `"10s"` | Timeout of the remote progress poll exec | Same |
+| `display.selfcheck_fresh` | `"30min"` | Self-check verdict freshness window (duration string, 1..86400 seconds) | Console page config row (`PUT /harnessams/api/global-config`) or hand-edit |
 | `nodes.<machine_id>` | `{}` | Remembered toolchain pins (`remote_python`, `remote_spectre_cmd`, `remote_python_numpy`) measured by a green self-check | Written by self-check finalize / `harnessams_selfcheck` pin writes; hand-read only |
 | `local` | `null` | This host's measured python facts | Written by self-check finalize |
 

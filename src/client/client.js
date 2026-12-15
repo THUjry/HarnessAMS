@@ -289,7 +289,7 @@ window.__ModuleLoader__.load({
         'selfchk.scopeLocal': '本地链路',
         'selfchk.scopeRemote': '远程链路（{machine}）',
         'selfchk.noneYet': '尚未运行自检。',
-        'selfchk.stale': '超过{sec}秒未自检',
+        'selfchk.stale': '超过{val}未自检',
         'selfchk.lastRun': '上次自检 {time}',
         'selfchk.skipped': '跳过',
         'selfchk.summaryOk': '自检通过',
@@ -315,7 +315,7 @@ window.__ModuleLoader__.load({
         'set.freshHint': '刷新后窗口内的上次自检结果仍显示对勾，超出窗口显示超时提示。',
         'set.limitsTitle': '执行限制',
         'set.pollingTitle': '轮询参数',
-        'set.defaultSec': '缺省值 {v} 秒',
+        'set.defaultVal': '缺省值 {v}',
         'set.defaultCount': '缺省值 {v}',
         'set.invalidSec': '需为正数',
         'set.invalidInt': '需为正整数',
@@ -610,7 +610,7 @@ window.__ModuleLoader__.load({
         'selfchk.scopeLocal': 'Local pipeline',
         'selfchk.scopeRemote': 'Remote pipeline ({machine})',
         'selfchk.noneYet': 'No self-check yet.',
-        'selfchk.stale': 'not self-checked for > {sec} s',
+        'selfchk.stale': 'not self-checked for > {val}',
         'selfchk.lastRun': 'last self-check {time}',
         'selfchk.skipped': 'skipped',
         'selfchk.summaryOk': 'self-check passed',
@@ -640,7 +640,7 @@ window.__ModuleLoader__.load({
         'set.freshHint': 'Verdicts within the window keep their check mark; older ones show a timeout.',
         'set.limitsTitle': 'Execution limits',
         'set.pollingTitle': 'Polling parameters',
-        'set.defaultSec': 'default {v} s',
+        'set.defaultVal': 'default {v}',
         'set.defaultCount': 'default {v}',
         'set.invalidSec': 'must be a positive number',
         'set.invalidInt': 'must be a positive integer',
@@ -732,6 +732,17 @@ window.__ModuleLoader__.load({
         }
       } catch { /* fall back below */ }
       return ACTIVE_LANG
+    }
+    // Human-readable duration from seconds: 1800 -> "30 min", 7200 -> "2 h";
+    // anything else stays in whole seconds.
+    function fmtDurationSec(seconds) {
+      const n = Number(seconds)
+      if (!Number.isFinite(n) || n <= 0) return String(seconds)
+      let v = n
+      let key = 'set.unit_s'
+      if (n >= 3600 && n % 3600 === 0) { v = n / 3600; key = 'set.unit_h' }
+      else if (n >= 60 && n % 60 === 0) { v = n / 60; key = 'set.unit_min' }
+      return effectiveLang() === 'zh' ? `${v}${tr(key)}` : `${v} ${tr(key)}`
     }
     // Called from apply() once the real locale service is reachable; registers
     // both dictionaries and rebinds tr so the client's Language setting wins.
@@ -1587,18 +1598,19 @@ window.__ModuleLoader__.load({
     // check mark vs "not checked for > N min").
     // Plugin-global config rows on the console page (timing / progress_remote
     // in ~/.dsh/harnessams.json via PUT /api/global-config, plus the self-check
-    // freshness window). A row starts empty when the JSON has no field; the
-    // stored unit is always seconds while the input accepts s / min / h.
+    // freshness window). A row starts empty when the JSON has no field; time
+    // rows store a "<number><unit>" string (s / min / h) so the chosen unit
+    // comes back on reload. cache_max is a plain integer.
     const GLOBAL_UNITS = [['s', 1, 'set.unit_s'], ['min', 60, 'set.unit_min'], ['h', 3600, 'set.unit_h']]
     const GLOBAL_GROUPS = [
       {
         id: 'limits',
         titleKey: 'set.limitsTitle',
         rows: [
-          { section: 'timing', key: 'tool_timeout_sec', unit: true, titleKey: 'gc.toolTimeout', hintKey: 'gc.toolTimeoutHint' },
-          { section: 'timing', key: 'watch_cap_sec', unit: true, titleKey: 'gc.watchCap', hintKey: 'gc.watchCapHint' },
-          { section: 'timing', key: 'poll_turn_budget_sec', unit: true, titleKey: 'gc.pollTurnBudget', hintKey: 'gc.pollTurnBudgetHint' },
-          { section: 'timing', key: 'wait_sec_cap_sec', unit: true, titleKey: 'gc.waitSecCap', hintKey: 'gc.waitSecCapHint' },
+          { section: 'timing', key: 'tool_timeout', unit: true, titleKey: 'gc.toolTimeout', hintKey: 'gc.toolTimeoutHint' },
+          { section: 'timing', key: 'watch_cap', unit: true, titleKey: 'gc.watchCap', hintKey: 'gc.watchCapHint' },
+          { section: 'timing', key: 'poll_turn_budget', unit: true, titleKey: 'gc.pollTurnBudget', hintKey: 'gc.pollTurnBudgetHint' },
+          { section: 'timing', key: 'wait_sec_cap', unit: true, titleKey: 'gc.waitSecCap', hintKey: 'gc.waitSecCapHint' },
           { section: 'progress_remote', key: 'cache_max', unit: false, titleKey: 'gc.cacheMax', hintKey: 'gc.cacheMaxHint' },
         ],
       },
@@ -1606,11 +1618,11 @@ window.__ModuleLoader__.load({
         id: 'polling',
         titleKey: 'set.pollingTitle',
         rows: [
-          { section: 'timing', key: 'poll_gap_sec', unit: true, titleKey: 'gc.pollGap', hintKey: 'gc.pollGapHint' },
-          { section: 'timing', key: 'bridge_gap_sec', unit: true, titleKey: 'gc.bridgeGap', hintKey: 'gc.bridgeGapHint' },
-          { section: 'timing', key: 'tick_budget_sec', unit: true, titleKey: 'gc.tickBudget', hintKey: 'gc.tickBudgetHint' },
-          { section: 'progress_remote', key: 'cache_ttl_sec', unit: true, titleKey: 'gc.cacheTtl', hintKey: 'gc.cacheTtlHint' },
-          { section: 'progress_remote', key: 'poll_timeout_sec', unit: true, titleKey: 'gc.pollTimeout', hintKey: 'gc.pollTimeoutHint' },
+          { section: 'timing', key: 'poll_gap', unit: true, titleKey: 'gc.pollGap', hintKey: 'gc.pollGapHint' },
+          { section: 'timing', key: 'bridge_gap', unit: true, titleKey: 'gc.bridgeGap', hintKey: 'gc.bridgeGapHint' },
+          { section: 'timing', key: 'tick_budget', unit: true, titleKey: 'gc.tickBudget', hintKey: 'gc.tickBudgetHint' },
+          { section: 'progress_remote', key: 'cache_ttl', unit: true, titleKey: 'gc.cacheTtl', hintKey: 'gc.cacheTtlHint' },
+          { section: 'progress_remote', key: 'poll_timeout', unit: true, titleKey: 'gc.pollTimeout', hintKey: 'gc.pollTimeoutHint' },
         ],
       },
     ]
@@ -1628,14 +1640,20 @@ window.__ModuleLoader__.load({
     }
 
     // One config row: title + description + default on the left, an input
-    // (empty until set) and a unit select on the right. Saves in seconds; a
-    // cleared input removes the field from the JSON (default takes over).
+    // (empty until set) and a unit select on the right. Time rows store the
+    // "<number><unit>" string as typed (unit survives reload); cache_max stores
+    // a plain integer. A cleared input removes the field from the JSON.
     function GlobalConfigRow({ section, field, title, hint, defaultVal, withUnit, stored, onSaved }) {
-      const [text, setText] = useState(stored != null ? String(stored) : '')
-      const [unit, setUnit] = useState('s')
+      const init = (() => {
+        if (stored == null) return { text: '', unit: 's' }
+        if (!withUnit) return { text: String(stored), unit: 's' }
+        const m = /^(\d+(?:\.\d+)?)(s|min|h)$/.exec(String(stored))
+        return m ? { text: m[1], unit: m[2] } : { text: '', unit: 's' }
+      })()
+      const [text, setText] = useState(init.text)
+      const [unit, setUnit] = useState(init.unit)
       const [err, setErr] = useState(null)
       const [saving, setSaving] = useState(false)
-      const factor = (u) => GLOBAL_UNITS.find((x) => x[0] === u)?.[1] ?? 1
       const put = async (body) => {
         await fetchJson(API + '/global-config', {
           method: 'PUT',
@@ -1643,13 +1661,14 @@ window.__ModuleLoader__.load({
           body: JSON.stringify(body),
         })
       }
+      const send = (value) => put(section === 'display' ? { [field]: value } : { [section]: { [field]: value } })
       const commit = async () => {
         const raw = text.trim()
         if (raw === '') {
           if (stored == null) return
           setErr(null); setSaving(true)
           try {
-            await put(section === 'display' ? { [field]: null } : { [section]: { [field]: null } })
+            await send(null)
             setText(''); setUnit('s'); onSaved(null)
           } catch (e) { setErr(String(e.message ?? e)) } finally { setSaving(false) }
           return
@@ -1657,31 +1676,32 @@ window.__ModuleLoader__.load({
         const n = Number(raw)
         const bad = !Number.isFinite(n) || n <= 0 || (!withUnit && !Number.isInteger(n))
         if (bad) { setErr(tr(withUnit ? 'set.invalidSec' : 'set.invalidInt')); return }
-        const seconds = withUnit ? Number((n * factor(unit)).toFixed(3)) : n
+        const value = withUnit ? `${n}${unit}` : n
         setErr(null); setSaving(true)
         try {
-          await put(section === 'display' ? { [field]: seconds } : { [section]: { [field]: seconds } })
-          onSaved(seconds)
+          await send(value)
+          onSaved(value)
         } catch (e) { setErr(String(e.message ?? e)) } finally { setSaving(false) }
       }
-      // Changing the unit keeps the typed number and the selected unit, and
-      // rewrites the JSON value (seconds) for that duration.
+      // Changing the unit keeps the typed number, selects the new unit, and
+      // rewrites the JSON string for that number in the new unit.
       const changeUnit = (next) => {
         if (next === unit) return
         setUnit(next)
         const t = text.trim()
         if (t === '') return
         const n = Number(t)
-        const bad = !Number.isFinite(n) || n <= 0 || (!withUnit && !Number.isInteger(n))
-        if (bad) return
-        const seconds = withUnit ? Number((n * factor(next)).toFixed(3)) : n
+        if (!Number.isFinite(n) || n <= 0) return
+        const value = `${n}${next}`
         setErr(null); setSaving(true)
-        put(section === 'display' ? { [field]: seconds } : { [section]: { [field]: seconds } })
-          .then(() => onSaved(seconds))
+        send(value)
+          .then(() => onSaved(value))
           .catch((e) => setErr(String(e.message ?? e)))
           .finally(() => setSaving(false))
       }
-      const defaultLabel = withUnit ? tr('set.defaultSec', { v: defaultVal }) : tr('set.defaultCount', { v: defaultVal })
+      const defaultLabel = withUnit
+        ? tr('set.defaultVal', { v: fmtDurationSec(defaultVal) })
+        : tr('set.defaultCount', { v: defaultVal })
       return h('div', { className: 'hams-setrow' },
         h('div', { className: 'hams-setrow-main' },
           h('div', { className: 'hams-setrow-title' }, title,
@@ -1733,7 +1753,7 @@ window.__ModuleLoader__.load({
         return () => window.removeEventListener(TOOLVIEW_EVENT, sync)
       }, [])
       useEffect(() => {
-        if (cfg?.stored) setFreshStored(cfg.stored.selfcheck_fresh_sec ?? null)
+        if (cfg?.stored) setFreshStored(cfg.stored.selfcheck_fresh ?? null)
       }, [cfg])
       return h('section', { className: 'hams-setsec' },
         h('h2', { className: 'hams-setsec-title' }, tr('set.title')),
@@ -1744,9 +1764,9 @@ window.__ModuleLoader__.load({
           h(SetSwitch, { checked: on, ariaLabel: tr('set.toolview'),
             onChange: (next) => { toolviewEnabledWrite(next); setOn(next) } })),
         cfg && freshStored !== undefined && h(GlobalConfigRow, {
-          section: 'display', field: 'selfcheck_fresh_sec',
+          section: 'display', field: 'selfcheck_fresh',
           title: tr('set.freshTitle'), hint: tr('set.freshHint'),
-          defaultVal: cfg.defaults?.selfcheck_fresh_sec,
+          defaultVal: cfg.defaults?.selfcheck_fresh,
           withUnit: true,
           stored: freshStored,
           onSaved: (v) => setFreshStored(v),
@@ -2248,7 +2268,7 @@ window.__ModuleLoader__.load({
         : String(v).startsWith('ok') ? 'ok' : v === 'failed' ? 'bad' : v === 'skipped' ? 'skip' : 'bad')
       const title = `${facts.last_selfcheck_run_id ?? ''} · ${fmtLocalTime(finished)}`
       if (!Number.isFinite(finishedMs) || nowMs - finishedMs > freshSec * 1000) {
-        return { state: 'stale', text: tr('selfchk.stale', { sec: String(freshSec) }), title }
+        return { state: 'stale', text: tr('selfchk.stale', { val: fmtDurationSec(freshSec) }), title }
       }
       const which = column === 'scheduler' && facts.last_selfcheck_remote === 'skipped'
         ? 'last_selfcheck_local'
@@ -2341,9 +2361,9 @@ window.__ModuleLoader__.load({
         const finished = String(facts?.last_selfcheck_finished_at ?? '')
         const icon = restored.state === 'stale' ? '⏱' : restored.state === 'bad' ? '✗' : '✅'
         const cls = restored.state === 'stale' ? 'hams-warn' : restored.state === 'bad' ? 'hams-bad' : 'hams-dim'
-        const freshSec = String(Number(facts?.fresh_sec) > 0 ? Number(facts.fresh_sec) : 1800)
+        const freshSec = Number(facts?.fresh_sec) > 0 ? Number(facts.fresh_sec) : 1800
         const text = restored.state === 'stale'
-          ? tr('selfchk.stale', { sec: freshSec })
+          ? tr('selfchk.stale', { val: fmtDurationSec(freshSec) })
           : tr('selfchk.lastRun', { time: fmtLocalTime(finished) }) + ' · ' + restored.text
         return h('div', { className: cls, title: restored.title }, icon + ' ' + txt(text))
       }

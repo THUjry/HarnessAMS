@@ -33,7 +33,7 @@ import { apply, toolDefinitions } from '../src/index.js'
 import { makeTool } from '../src/tool.js'
 import { defaultSettings, readSettings, readConfig, validateSettings, writeSettings, configPath, healFromGlobalMemory, initProjectStorage, declarePlotlyUrl, defaultSimScriptsDir, chooseScriptsRoot, isUsableScriptsRoot, packagedScriptsCandidates, resolveScriptsSourceInfo, SCHEDULE_FORMS, scheduleForm, scheduleFormOf } from '../src/core/settings.js'
 import { startSelfcheck, stopSelfcheck, getSelfcheck, buildSelfcheckPrompt, buildSelfcheckAnalyzePrompt, analyzeSelfcheck, GOLDEN_DIR, autoPinToolchain, healProjectScriptsAt, setSelfcheckTimingForTest, verifyRun, genSelfcheckRc } from '../src/core/selfcheck.js'
-import { getNodePins, getLocalFacts, readGlobalStore, setFreshSec, updateNodePins, updateLocalFacts } from '../src/core/globalstore.js'
+import { getNodePins, getLocalFacts, readGlobalStore, setFreshDuration, updateNodePins, updateLocalFacts } from '../src/core/globalstore.js'
 import { reconcileSettings, overlaySettingsAt } from '../src/core/reconcile.js'
 import { agentsMdPath, syncAgentsMd } from '../src/core/agentsmd.js'
 import { writeSessionConfig } from '../src/core/project.js'
@@ -1130,12 +1130,12 @@ test('globalstore + heal: node memory, remembered clears stick, heal prefills on
   process.env.HARNESSAMS_GLOBAL_STORE = path.join(tmp, 'global.json')
   try {
     // display defaults, corrupt file = defaults (fail-open), set round-trips
-    assert.equal((await readGlobalStore()).display.selfcheck_fresh_sec, 1800)
+    assert.equal((await readGlobalStore()).display.selfcheck_fresh, 1800)
     await fsp.writeFile(process.env.HARNESSAMS_GLOBAL_STORE, '{junk', 'utf8')
-    assert.equal((await readGlobalStore()).display.selfcheck_fresh_sec, 1800)
-    assert.ok((await setFreshSec(3600)).ok)
-    assert.equal((await readGlobalStore()).display.selfcheck_fresh_sec, 3600)
-    assert.match(String((await setFreshSec(0)).error), /1\.\.86400/)
+    assert.equal((await readGlobalStore()).display.selfcheck_fresh, 1800)
+    assert.ok((await setFreshDuration('1h')).ok)
+    assert.equal((await readGlobalStore()).display.selfcheck_fresh, 3600)
+    assert.match(String((await setFreshDuration('0s')).error), /1\.\.86400/)
 
     // node memory: write, a pin write states the full pair, both-null removes
     await updateNodePins('nodeX', { remote_python: PIN_PY, remote_spectre_cmd: PIN_SPECTRE })
@@ -1523,15 +1523,15 @@ test('routes: project-init + global-config + project facts', async () => {
       method: 'PUT', url: '/harnessams/api/global-config', headers: {},
       async *[Symbol.asyncIterator]() { yield Buffer.from(JSON.stringify(body)) },
     })
-    const put = await putCfg({ selfcheck_fresh_sec: 2700 })
+    const put = await putCfg({ selfcheck_fresh: '45min' })
     assert.equal(put.code, 200)
-    assert.equal(put.body.selfcheck_fresh_sec, 2700)
-    assert.equal((await putCfg({ selfcheck_fresh_sec: 0 })).code, 400)
+    assert.equal(put.body.selfcheck_fresh, '45min')
+    assert.equal((await putCfg({ selfcheck_fresh: '0s' })).code, 400)
 
     // the info route carries the display section; the project route carries
     // the AGENTS.md facts (template block: never-run nulls + the window)
     const info = await driveRoute(routes, getReq('/harnessams/api/info'))
-    assert.equal(info.body.display.selfcheck_fresh_sec, 2700)
+    assert.equal(info.body.display.selfcheck_fresh, 2700)
     const proj = await driveRoute(routes, getReq('/harnessams/api/project?sessionId=s1'))
     assert.ok(proj.body.selfcheck_facts, 'the facts ride the project route')
     assert.equal(proj.body.selfcheck_facts.fresh_sec, 2700)

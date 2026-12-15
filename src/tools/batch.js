@@ -114,7 +114,7 @@ function runDirOf(ctx, exec, args) {
   return resolveDir(anchored ?? args.run_dir)
 }
 
-// Runtime timing (all values sourced from ~/.dsh/harnessams.json timing.*_sec,
+// Runtime timing (all values sourced from ~/.dsh/harnessams.json timing.*,
 // converted to ms at the boundary; the defaults mirror globalstore.js). The
 // re-poll gap shared by batch_poll's wait_sec loop and the background watcher
 // (§4.1). watchCapMs is the background watcher's window: it retires with the
@@ -140,18 +140,18 @@ export function setBatchTimingForTest(t = {}) {
 // test overrode stay untouched, so the seams hold across refreshes.
 function applyTimingConfig(cfg) {
   const mapping = {
-    waitGapMs: cfg.poll_gap_sec * 1000,
-    bridgeGapMs: cfg.bridge_gap_sec * 1000,
-    watchCapMs: cfg.watch_cap_sec * 1000,
-    turnBudgetMs: cfg.poll_turn_budget_sec * 1000,
-    tickBudgetMs: cfg.tick_budget_sec * 1000,
-    waitSecCapSec: cfg.wait_sec_cap_sec,
+    waitGapMs: cfg.poll_gap * 1000,
+    bridgeGapMs: cfg.bridge_gap * 1000,
+    watchCapMs: cfg.watch_cap * 1000,
+    turnBudgetMs: cfg.poll_turn_budget * 1000,
+    tickBudgetMs: cfg.tick_budget * 1000,
+    waitSecCapSec: cfg.wait_sec_cap,
   }
   for (const [k, v] of Object.entries(mapping)) {
     if (!testTimingOverrides.has(k) && Number.isFinite(v) && v > 0) timing[k] = v
   }
-  timing.watchCapSec = cfg.watch_cap_sec
-  timing.turnBudgetSec = cfg.poll_turn_budget_sec
+  timing.watchCapSec = cfg.watch_cap
+  timing.turnBudgetSec = cfg.poll_turn_budget
 }
 
 export function loadBatchTimingSync() {

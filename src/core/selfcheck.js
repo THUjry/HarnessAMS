@@ -152,7 +152,7 @@ const GATE_INTERVAL_SEC = 2
 const GATE_CHANNEL_FAILURES = 3
 // The two wait intervals, live (ms): the production cadence, replaceable so
 // the test suite never sits through it (setSelfcheckTimingForTest). pollMs
-// comes from the global timing section's poll_gap_sec (shared with batch_poll);
+// comes from the global timing section's poll_gap (shared with batch_poll);
 // the budgets and the 3-strike gate count stay fixed.
 const timing = { pollMs: 5_000, gateMs: GATE_INTERVAL_SEC * 1000 }
 const selfcheckTestOverrides = new Set()
@@ -161,7 +161,7 @@ export function setSelfcheckTimingForTest({ pollMs, gateMs } = {}) {
   if (Number.isFinite(gateMs) && gateMs > 0) { timing.gateMs = gateMs; selfcheckTestOverrides.add('gateMs') }
 }
 function applySelfcheckTiming(cfg) {
-  if (!selfcheckTestOverrides.has('pollMs')) timing.pollMs = cfg.poll_gap_sec * 1000
+  if (!selfcheckTestOverrides.has('pollMs')) timing.pollMs = cfg.poll_gap * 1000
 }
 export function loadSelfcheckTimingSync() {
   applySelfcheckTiming(readTimingConfigSync())

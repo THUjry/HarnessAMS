@@ -115,8 +115,8 @@ export async function progressRemotePayload(ctx, runDir, callId) {
   }
   const cfg = await readProgressRemoteConfig()
   const hit = remoteCache.get(key)
-  if (hit && Date.now() - hit.ts < cfg.cache_ttl_sec * 1000) return hit.promise
-  const promise = pollRemoteJob(ctx, dir, job, cfg.poll_timeout_sec * 1000)
+  if (hit && Date.now() - hit.ts < cfg.cache_ttl * 1000) return hit.promise
+  const promise = pollRemoteJob(ctx, dir, job, cfg.poll_timeout * 1000)
   remoteCache.set(key, { ts: Date.now(), promise })
   if (remoteCache.size > cfg.cache_max) {
     // Insertion-order prune: drop the oldest entry (first Map key).

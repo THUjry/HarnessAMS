@@ -363,7 +363,7 @@ test('client half: config row titles and hints stay within 80 half-width chars',
     assert.ok(width(text) <= 80, `${key} exceeds 80 half-width chars (${width(text)}): ${text}`)
   }
   for (const key of ['set.freshTitle', 'set.freshHint', 'set.limitsTitle', 'set.pollingTitle',
-    'set.defaultSec', 'set.unit_s', 'set.unit_min', 'set.unit_h',
+    'set.defaultVal', 'set.unit_s', 'set.unit_min', 'set.unit_h',
     'gc.toolTimeout', 'gc.toolTimeoutHint', 'gc.watchCap', 'gc.watchCapHint',
     'gc.pollTurnBudget', 'gc.pollTurnBudgetHint', 'gc.waitSecCap', 'gc.waitSecCapHint',
     'gc.cacheMax', 'gc.cacheMaxHint', 'gc.pollGap', 'gc.pollGapHint',

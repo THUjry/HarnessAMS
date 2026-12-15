@@ -59,7 +59,7 @@ import { initProjectStorage, healFromGlobalMemory, readSettings, declarePlotlyUr
 import { reconcileSettings } from './core/reconcile.js'
 import { parseFacts } from './core/agentsmd.js'
 import {
-  getFreshSec, setFreshSec, setTimingConfig, setProgressRemoteConfig, readStoredConfig,
+  getFreshSec, setFreshDuration, setTimingConfig, setProgressRemoteConfig, readStoredConfig,
   DEFAULT_FRESH_SEC, DEFAULT_TIMING, DEFAULT_PROGRESS_REMOTE,
 } from './core/globalstore.js'
 import { defaultCheckParams } from './core/checkparams.js'
@@ -566,18 +566,19 @@ async function handle(req, res, ctx, dashOrigin = null) {
     }
     if (req.method === 'PUT' && route === '/api/global-config') {
       // The plugin-global config (~/.dsh/harnessams.json): the self-check
-      // freshness window (seconds) plus the timing / progress_remote sections.
-      // Body { selfcheck_fresh_sec?: number|null, timing?: {key: number|null},
-      // progress_remote?: {key: number|null} } — null clears a field back to
-      // its default (the key disappears from the file).
+      // freshness window plus the timing / progress_remote sections.
+      // Body { selfcheck_fresh?: "30min"|null, timing?: {key: "<n><unit>"|null},
+      // progress_remote?: {key: "<n><unit>"|null} } — duration values are
+      // strings like "30s" / "5min" / "1h" (cache_max is an integer); null
+      // clears a field back to its default (the key disappears from the file).
       let body
       try { body = await readBodyJson(req) } catch (e) { json(e.status ?? 400, { error: `bad JSON body: ${e.message}` }); return }
       if (!body || typeof body !== 'object' || Array.isArray(body)) { json(400, { error: 'body must be an object' }); return }
       const out = { ok: true }
-      if ('selfcheck_fresh_sec' in body) {
-        const r = await setFreshSec(body.selfcheck_fresh_sec)
+      if ('selfcheck_fresh' in body) {
+        const r = await setFreshDuration(body.selfcheck_fresh)
         if (r.error) { json(400, { error: r.error }); return }
-        out.selfcheck_fresh_sec = r.value
+        out.selfcheck_fresh = r.value
       }
       if ('timing' in body) {
         const r = await setTimingConfig(body.timing)
@@ -601,9 +602,9 @@ async function handle(req, res, ctx, dashOrigin = null) {
     json(200, {
       ok: true, plugin: 'dsh-harnessams',
       config: 'per-project <workspace>/.harnessams/workspace_config.json (the family harnessams.json is retired)',
-      display: { selfcheck_fresh_sec: await getFreshSec() },
+      display: { selfcheck_fresh: await getFreshSec() },
       global_config: {
-        defaults: { selfcheck_fresh_sec: DEFAULT_FRESH_SEC, timing: DEFAULT_TIMING, progress_remote: DEFAULT_PROGRESS_REMOTE },
+        defaults: { selfcheck_fresh: DEFAULT_FRESH_SEC, timing: DEFAULT_TIMING, progress_remote: DEFAULT_PROGRESS_REMOTE },
         stored: await readStoredConfig(),
       },
       tiers: {
