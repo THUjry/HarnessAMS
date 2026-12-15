@@ -4,7 +4,7 @@ This file lists every business-level constant in the HarnessAMS plugin, where it
 
 ## 1. Plugin-global store: `~/.dsh/harnessams.json`
 
-Location resolution: `HARNESSAMS_GLOBAL_STORE` (absolute path, used by tests) -> `(DSH_HOME || ~/.dsh)/harnessams.json`. Missing or malformed entries fail open to the built-in defaults; writes are atomic read-modify-write and keep all sections. Edit the file by hand or with the `display` write face; no UI exposes the timing sections.
+Location resolution: `HARNESSAMS_GLOBAL_STORE` (absolute path, used by tests) -> `(DSH_HOME || ~/.dsh)/harnessams.json`. Missing or malformed entries fail open to the built-in defaults; writes are atomic read-modify-write and keep all sections. The timing / progress_remote / display rows live on the HarnessAMS console page (left sidebar entry "HarnessAMS", under Execution limits, Polling parameters and Display settings); a row starts empty when the JSON has no key, saving writes the field in seconds (the input accepts s / min / h; changing the unit rewrites the stored seconds for the entered number), clearing the input removes the key. Hand-editing the file works too.
 
 | Section / key | Default | Purpose | How to configure |
 |---|---|---|---|
@@ -18,7 +18,7 @@ Location resolution: `HARNESSAMS_GLOBAL_STORE` (absolute path, used by tests) ->
 | `progress_remote.cache_ttl_sec` | `4` | Single-flight cache window for `/api/progress-remote` | Hand-edit; re-read per request |
 | `progress_remote.cache_max` | `64` | Max entries in the remote-progress cache | Same |
 | `progress_remote.poll_timeout_sec` | `10` | Timeout of the remote progress poll exec | Same |
-| `display.selfcheck_fresh_min` | `30` | Self-check verdict freshness window (minutes, 1..1440) | Console display setting (`PUT /harnessams/api/global-config`) or hand-edit |
+| `display.selfcheck_fresh_sec` | `1800` | Self-check verdict freshness window (seconds, 1..86400) | Console page config row (`PUT /harnessams/api/global-config`) or hand-edit |
 | `nodes.<machine_id>` | `{}` | Remembered toolchain pins (`remote_python`, `remote_spectre_cmd`, `remote_python_numpy`) measured by a green self-check | Written by self-check finalize / `harnessams_selfcheck` pin writes; hand-read only |
 | `local` | `null` | This host's measured python facts | Written by self-check finalize |
 

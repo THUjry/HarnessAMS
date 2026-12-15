@@ -58,7 +58,10 @@ import { remoteMachinesStatus, fetchMachines, checkableMachines } from './server
 import { initProjectStorage, healFromGlobalMemory, readSettings, declarePlotlyUrl } from './core/settings.js'
 import { reconcileSettings } from './core/reconcile.js'
 import { parseFacts } from './core/agentsmd.js'
-import { getFreshMin, setFreshMin } from './core/globalstore.js'
+import {
+  getFreshSec, setFreshSec, setTimingConfig, setProgressRemoteConfig, readStoredConfig,
+  DEFAULT_FRESH_SEC, DEFAULT_TIMING, DEFAULT_PROGRESS_REMOTE,
+} from './core/globalstore.js'
 import { defaultCheckParams } from './core/checkparams.js'
 import { registerSafetyGate } from './core/safetyrules.js'
 import { remoteBrowse, remoteMkdir } from './server/remotebrowse.js'
@@ -562,14 +565,32 @@ async function handle(req, res, ctx, dashOrigin = null) {
       return
     }
     if (req.method === 'PUT' && route === '/api/global-config') {
-      // The plugin-global display config (§2.3: ~/.dsh/harnessams.json) —
-      // today the self-check freshness window the console's display settings
-      // own. Body { selfcheck_fresh_min } (minutes, 1..1440).
+      // The plugin-global config (~/.dsh/harnessams.json): the self-check
+      // freshness window (seconds) plus the timing / progress_remote sections.
+      // Body { selfcheck_fresh_sec?: number|null, timing?: {key: number|null},
+      // progress_remote?: {key: number|null} } — null clears a field back to
+      // its default (the key disappears from the file).
       let body
       try { body = await readBodyJson(req) } catch (e) { json(e.status ?? 400, { error: `bad JSON body: ${e.message}` }); return }
-      const r = await setFreshMin(body?.selfcheck_fresh_min)
-      if (r.error) { json(400, { error: r.error }); return }
-      json(200, { ok: true, selfcheck_fresh_min: r.value })
+      if (!body || typeof body !== 'object' || Array.isArray(body)) { json(400, { error: 'body must be an object' }); return }
+      const out = { ok: true }
+      if ('selfcheck_fresh_sec' in body) {
+        const r = await setFreshSec(body.selfcheck_fresh_sec)
+        if (r.error) { json(400, { error: r.error }); return }
+        out.selfcheck_fresh_sec = r.value
+      }
+      if ('timing' in body) {
+        const r = await setTimingConfig(body.timing)
+        if (r.error) { json(400, { error: r.error }); return }
+        out.timing = r.timing
+      }
+      if ('progress_remote' in body) {
+        const r = await setProgressRemoteConfig(body.progress_remote)
+        if (r.error) { json(400, { error: r.error }); return }
+        out.progress_remote = r.progress_remote
+      }
+      if (Object.keys(out).length === 1) { json(400, { error: 'no global-config field in body' }); return }
+      json(200, out)
       return
     }
       json(405, { error: 'GET only (PUT /api/session-config, PUT /api/global-config, POST /api/tool, POST /api/automation/run, POST /api/automation/update, POST /api/automation/analyze, POST /api/automation/delete, POST /api/project-init, POST /api/open-local, POST /api/remote-browse/mkdir, POST /api/pick-file)' })
@@ -580,7 +601,11 @@ async function handle(req, res, ctx, dashOrigin = null) {
     json(200, {
       ok: true, plugin: 'dsh-harnessams',
       config: 'per-project <workspace>/.harnessams/workspace_config.json (the family harnessams.json is retired)',
-      display: { selfcheck_fresh_min: await getFreshMin() },
+      display: { selfcheck_fresh_sec: await getFreshSec() },
+      global_config: {
+        defaults: { selfcheck_fresh_sec: DEFAULT_FRESH_SEC, timing: DEFAULT_TIMING, progress_remote: DEFAULT_PROGRESS_REMOTE },
+        stored: await readStoredConfig(),
+      },
       tiers: {
         console: 'sidebar entry "HarnessAMS" (client half)',
         project: ctx.workspaceRegistry ? 'workspaceRegistry mapped' : 'workspaceRegistry unavailable (tier 2 degraded)',
@@ -730,7 +755,7 @@ async function handle(req, res, ctx, dashOrigin = null) {
     // "latest run" surface, the block is the per-project record.
     if (mapped.project?.path) {
       const facts = await parseFacts(mapped.project.path)
-      if (facts) mapped.selfcheck_facts = { ...facts, fresh_min: await getFreshMin() }
+      if (facts) mapped.selfcheck_facts = { ...facts, fresh_sec: await getFreshSec() }
     }
     json(200, { ok: true, ...mapped })
     return

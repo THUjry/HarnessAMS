@@ -10,11 +10,11 @@
 //             the local_python_numpy tri-state): measured by a self-check's
 //             finalize-side probe, remembered here, prefilling fresh projects
 //             on the same machine. Null until the first measurement.
-//   display — the UI globals; today one: selfcheck_fresh_min, the freshness
-//             window the settings-table status cells restore by (a verdict
-//             within the window shows its check mark, past it the table says
-//             "not self-checked for > N min"; the console's display settings
-//             own the write face).
+//   display — the UI globals; today one: selfcheck_fresh_sec, the freshness
+//             window (seconds) the settings-table status cells restore by (a
+//             verdict within the window shows its check mark, past it the
+//             table says "not self-checked for > N s"; the console page owns
+//             the write face).
 //   timing  — the runtime cadence and tool timeouts, ALL IN SECONDS:
 //             poll_gap_sec / bridge_gap_sec / tick_budget_sec / watch_cap_sec /
 //             poll_turn_budget_sec / wait_sec_cap_sec / tool_timeout_sec.
@@ -33,7 +33,9 @@ import path from 'node:path'
 import { atomicWrite, withFileLock } from '../lib/io.js'
 import { dshHome } from '../lib/paths.js'
 
-const DEFAULT_FRESH_MIN = 30
+export const DEFAULT_FRESH_SEC = 1800
+const FRESH_SEC_MIN = 1
+const FRESH_SEC_MAX = 86400
 
 // Runtime timing defaults (seconds). Every positive finite number accepted;
 // an invalid/absent key falls back to its own default without rejecting the
@@ -73,7 +75,7 @@ function emptyStore() {
   return {
     nodes: {},
     local: null,
-    display: { selfcheck_fresh_min: DEFAULT_FRESH_MIN },
+    display: { selfcheck_fresh_sec: DEFAULT_FRESH_SEC },
     timing: { ...DEFAULT_TIMING },
     progress_remote: { ...DEFAULT_PROGRESS_REMOTE },
   }
@@ -83,6 +85,27 @@ async function writeStore(store) {
   const p = storePath()
   await fsp.mkdir(path.dirname(p), { recursive: true })
   await atomicWrite(p, JSON.stringify(store, null, 2) + '\n')
+}
+
+// The explicitly stored object (no merged defaults) — writers patch only the
+// field they own so unset timing / progress_remote keys never leak into the
+// file and hand-added keys stay put.
+async function readRawObject() {
+  try {
+    const raw = JSON.parse(await fsp.readFile(storePath(), 'utf8'))
+    return raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}
+  } catch {
+    return {}
+  }
+}
+
+async function patchRaw(mutator) {
+  return withFileLock(storePath(), async () => {
+    const raw = await readRawObject()
+    const out = mutator(raw)
+    await writeStore(raw)
+    return out
+  })
 }
 
 function readPositive(raw, defaults, integer = false) {
@@ -107,8 +130,8 @@ export async function readGlobalStore() {
   const store = emptyStore()
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return store
   if (raw.display && typeof raw.display === 'object' && !Array.isArray(raw.display)) {
-    const m = Number(raw.display.selfcheck_fresh_min)
-    if (Number.isFinite(m) && m >= 1 && m <= 1440) store.display.selfcheck_fresh_min = Math.round(m)
+    const s = Number(raw.display.selfcheck_fresh_sec)
+    if (Number.isFinite(s) && s >= FRESH_SEC_MIN && s <= FRESH_SEC_MAX) store.display.selfcheck_fresh_sec = Math.round(s)
   }
   store.timing = readPositive(raw.timing, DEFAULT_TIMING)
   store.progress_remote = readPositive(raw.progress_remote, DEFAULT_PROGRESS_REMOTE, true)
@@ -192,23 +215,26 @@ export async function updateNodePins(nodeKey, { remote_python, remote_spectre_cm
   const spectre = remote_spectre_cmd ?? null
   // read-modify-write under a per-file lock: the atomic write alone still let
   // two concurrent updaters overwrite each other's node entry
-  return withFileLock(storePath(), async () => {
-    const store = await readGlobalStore()
+  return patchRaw((raw) => {
+    const nodes = raw.nodes && typeof raw.nodes === 'object' && !Array.isArray(raw.nodes) ? raw.nodes : null
     if (!python && !spectre) {
-      if (store.nodes[nodeKey]) {
-        delete store.nodes[nodeKey]
-        await writeStore(store)
+      if (nodes?.[nodeKey]) {
+        delete nodes[nodeKey]
+        if (Object.keys(nodes).length) raw.nodes = nodes
+        else delete raw.nodes
       }
       return { ok: true, removed: true }
     }
-    const prev = store.nodes[nodeKey]
-    store.nodes[nodeKey] = {
-      remote_python: python,
-      remote_spectre_cmd: spectre,
-      remote_python_numpy: numpyState(remote_python_numpy) ?? prev?.remote_python_numpy ?? null,
-      updatedAt: new Date().toISOString(),
+    const prev = nodes?.[nodeKey]
+    raw.nodes = {
+      ...(nodes ?? {}),
+      [nodeKey]: {
+        remote_python: python,
+        remote_spectre_cmd: spectre,
+        remote_python_numpy: numpyState(remote_python_numpy) ?? prev?.remote_python_numpy ?? null,
+        updatedAt: new Date().toISOString(),
+      },
     }
-    await writeStore(store)
     return { ok: true }
   })
 }
@@ -230,27 +256,104 @@ export async function updateLocalFacts({ local_python_version, local_python_path
     local_python_numpy: numpyState(local_python_numpy),
     updatedAt: new Date().toISOString(),
   }
-  return withFileLock(storePath(), async () => {
-    const store = await readGlobalStore()
-    store.local = facts.local_python_version || facts.local_python_path || facts.local_python_numpy ? facts : null
-    await writeStore(store)
+  return patchRaw((raw) => {
+    if (facts.local_python_version || facts.local_python_path || facts.local_python_numpy) raw.local = facts
+    else delete raw.local
     return { ok: true }
   })
 }
 
-export async function getFreshMin() {
-  return (await readGlobalStore()).display.selfcheck_fresh_min
+export async function getFreshSec() {
+  return (await readGlobalStore()).display.selfcheck_fresh_sec
 }
 
-export async function setFreshMin(minutes) {
-  const m = Number(minutes)
-  if (!Number.isFinite(m) || m < 1 || m > 1440) {
-    return { error: 'selfcheck_fresh_min must be a number of minutes within 1..1440' }
+// selfcheck_fresh_sec (seconds, 1..86400). null clears the explicit field so
+// the default applies again (the file stays without the key).
+export async function setFreshSec(seconds) {
+  if (seconds === null || seconds === undefined) {
+    return patchRaw((raw) => {
+      if (raw.display && typeof raw.display === 'object' && !Array.isArray(raw.display)) {
+        delete raw.display.selfcheck_fresh_sec
+        delete raw.display.selfcheck_fresh_min
+        if (!Object.keys(raw.display).length) delete raw.display
+      }
+      return { ok: true, value: DEFAULT_FRESH_SEC, stored: false }
+    })
   }
-  return withFileLock(storePath(), async () => {
-    const store = await readGlobalStore()
-    store.display.selfcheck_fresh_min = Math.round(m)
-    await writeStore(store)
-    return { ok: true, value: store.display.selfcheck_fresh_min }
+  const s = Number(seconds)
+  if (!Number.isFinite(s) || s < FRESH_SEC_MIN || s > FRESH_SEC_MAX) {
+    return { error: `selfcheck_fresh_sec must be a number of seconds within ${FRESH_SEC_MIN}..${FRESH_SEC_MAX}` }
+  }
+  const value = Math.round(s)
+  return patchRaw((raw) => {
+    const display = raw.display && typeof raw.display === 'object' && !Array.isArray(raw.display) ? raw.display : {}
+    delete display.selfcheck_fresh_min
+    display.selfcheck_fresh_sec = value
+    raw.display = display
+    return { ok: true, value, stored: true }
   })
+}
+
+// Patch explicit timing / progress_remote entries. null deletes a key (the
+// default takes over); values are validated against the section's default
+// table. Only touched keys are written — untouched keys stay absent.
+async function patchSectionEntries(section, defaults, entries, integerKeys = []) {
+  if (!entries || typeof entries !== 'object' || Array.isArray(entries)) {
+    return { error: `${section} must be an object of key -> value` }
+  }
+  const keys = Object.keys(entries)
+  if (!keys.length) return { error: `${section} patch is empty` }
+  const clean = {}
+  for (const key of keys) {
+    if (!Object.prototype.hasOwnProperty.call(defaults, key)) {
+      return { error: `unknown ${section} key: ${key}` }
+    }
+    const val = entries[key]
+    if (val === null || val === undefined) { clean[key] = null; continue }
+    const n = Number(val)
+    if (!Number.isFinite(n) || n <= 0) return { error: `${section}.${key} must be a positive number` }
+    if (integerKeys.includes(key) && !Number.isInteger(n)) {
+      return { error: `${section}.${key} must be a positive integer` }
+    }
+    clean[key] = n
+  }
+  return patchRaw((raw) => {
+    const cur = raw[section] && typeof raw[section] === 'object' && !Array.isArray(raw[section]) ? { ...raw[section] } : {}
+    for (const [key, val] of Object.entries(clean)) {
+      if (val === null) delete cur[key]
+      else cur[key] = val
+    }
+    if (Object.keys(cur).length) raw[section] = cur
+    else delete raw[section]
+    return { ok: true, [section]: cur }
+  })
+}
+
+export async function setTimingConfig(entries) {
+  return patchSectionEntries('timing', DEFAULT_TIMING, entries)
+}
+
+export async function setProgressRemoteConfig(entries) {
+  return patchSectionEntries('progress_remote', DEFAULT_PROGRESS_REMOTE, entries, ['cache_max'])
+}
+
+// The explicitly stored config (no defaults) for the console form: absent
+// values come back null / absent keys so rows render empty until the user sets them.
+export async function readStoredConfig() {
+  const raw = await readRawObject()
+  const out = { selfcheck_fresh_sec: null, timing: {}, progress_remote: {} }
+  const d = raw.display && typeof raw.display === 'object' && !Array.isArray(raw.display) ? raw.display.selfcheck_fresh_sec : undefined
+  if (Number.isFinite(Number(d)) && Number(d) >= FRESH_SEC_MIN && Number(d) <= FRESH_SEC_MAX) out.selfcheck_fresh_sec = Math.round(Number(d))
+  for (const [section, defaults, integerKeys] of [['timing', DEFAULT_TIMING, []], ['progress_remote', DEFAULT_PROGRESS_REMOTE, ['cache_max']]]) {
+    const src = raw[section]
+    if (!src || typeof src !== 'object' || Array.isArray(src)) continue
+    for (const key of Object.keys(defaults)) {
+      if (!(key in src)) continue
+      const n = Number(src[key])
+      if (!Number.isFinite(n) || n <= 0) continue
+      if (integerKeys.includes(key) && !Number.isInteger(n)) continue
+      out[section][key] = n
+    }
+  }
+  return out
 }

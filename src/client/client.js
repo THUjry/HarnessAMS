@@ -289,7 +289,7 @@ window.__ModuleLoader__.load({
         'selfchk.scopeLocal': '本地链路',
         'selfchk.scopeRemote': '远程链路（{machine}）',
         'selfchk.noneYet': '尚未运行自检。',
-        'selfchk.stale': '超过{min}分钟未自检',
+        'selfchk.stale': '超过{sec}秒未自检',
         'selfchk.lastRun': '上次自检 {time}',
         'selfchk.skipped': '跳过',
         'selfchk.summaryOk': '自检通过',
@@ -311,9 +311,37 @@ window.__ModuleLoader__.load({
         'set.title': '显示设置',
         'set.toolview': '会话内仿真进度卡片',
         'set.toolviewHint': '关闭后这些工具调用回退为原始 JSON 显示。浏览器本地偏好，对本机所有会话生效。',
-        'set.freshTitle': '自检新鲜窗口（分钟）',
-        'set.freshHint': '刷新后窗口内的上次自检结果仍显示对勾，超出窗口显示超时提示。插件全局设置（本页可改）。',
-        'set.freshErr': '需为 1..1440 的分钟数',
+        'set.freshTitle': '自检新鲜窗口',
+        'set.freshHint': '刷新后窗口内的上次自检结果仍显示对勾，超出窗口显示超时提示。',
+        'set.limitsTitle': '执行限制',
+        'set.pollingTitle': '轮询参数',
+        'set.defaultSec': '缺省值 {v} 秒',
+        'set.defaultCount': '缺省值 {v}',
+        'set.invalidSec': '需为正数',
+        'set.invalidInt': '需为正整数',
+        'set.unit_s': '秒',
+        'set.unit_min': '分钟',
+        'set.unit_h': '小时',
+        'gc.toolTimeout': '工具超时',
+        'gc.toolTimeoutHint': 'SmartAnaSim 的 Python 工具共用超时（探针、runPython、post_check、snp）。',
+        'gc.watchCap': '后台观察窗口',
+        'gc.watchCapHint': '后台监听器观察批任务的最长时间，到点后停止观察但任务继续运行。',
+        'gc.pollTurnBudget': '前台轮询回合预算',
+        'gc.pollTurnBudgetHint': 'batch_poll 阻塞等待（wait_sec>0）时长上限，可用 force_wait 绕过。',
+        'gc.waitSecCap': 'wait_sec 上限',
+        'gc.waitSecCapHint': '单次 batch_poll 的 wait_sec 最大取值。',
+        'gc.cacheMax': '远端进度缓存条数上限',
+        'gc.cacheMaxHint': '远端进度接口最多缓存多少条批任务进度记录。',
+        'gc.pollGap': '轮询间隔',
+        'gc.pollGapHint': 'batch_poll 重轮询间隔、后台 watcher 节拍与自检轮询间隔。',
+        'gc.bridgeGap': '桥接轮询间隔',
+        'gc.bridgeGapHint': '后台提交仍处于 submitting 时 batch_poll 的轮询间隔（本地 job 文件读取）。',
+        'gc.tickBudget': '单次轮询预算',
+        'gc.tickBudgetHint': '一次远端 poll/check 执行预算，以及等待 watcher 首帧的时间。',
+        'gc.cacheTtl': '进度缓存 TTL',
+        'gc.cacheTtlHint': '/api/progress-remote 单飞缓存的存活时长。',
+        'gc.pollTimeout': '进度轮询超时',
+        'gc.pollTimeoutHint': '远端进度轮询 exec 的超时。',
         'card.title.batch_poll': '批量进度',
         'card.preparing': '等待参数…',
         'card.waitProgress': '等待首个进度文件（启动后约 10 秒出现）…',
@@ -582,7 +610,7 @@ window.__ModuleLoader__.load({
         'selfchk.scopeLocal': 'Local pipeline',
         'selfchk.scopeRemote': 'Remote pipeline ({machine})',
         'selfchk.noneYet': 'No self-check yet.',
-        'selfchk.stale': 'not self-checked for > {min} min',
+        'selfchk.stale': 'not self-checked for > {sec} s',
         'selfchk.lastRun': 'last self-check {time}',
         'selfchk.skipped': 'skipped',
         'selfchk.summaryOk': 'self-check passed',
@@ -607,12 +635,38 @@ window.__ModuleLoader__.load({
           + 'Toggle it off in the console page display settings (on by default).',
         'set.title': 'Display settings',
         'set.toolview': 'Simulation progress cards in conversations',
-        'set.toolviewHint': 'When off, these tool calls fall back to the raw JSON view. Browser-local preference, '
-          + 'applies to every session on this machine.',
-        'set.freshTitle': 'Self-check freshness window (minutes)',
-        'set.freshHint': 'after a reload, a last verdict within the window keeps its check mark; past the window the '
-          + 'table flags the timeout. Plugin-global (edited here).',
-        'set.freshErr': 'must be 1..1440 minutes',
+        'set.toolviewHint': 'When off, these tool calls show raw JSON instead. Browser-local preference.',
+        'set.freshTitle': 'Self-check freshness window',
+        'set.freshHint': 'Verdicts within the window keep their check mark; older ones show a timeout.',
+        'set.limitsTitle': 'Execution limits',
+        'set.pollingTitle': 'Polling parameters',
+        'set.defaultSec': 'default {v} s',
+        'set.defaultCount': 'default {v}',
+        'set.invalidSec': 'must be a positive number',
+        'set.invalidInt': 'must be a positive integer',
+        'set.unit_s': 's',
+        'set.unit_min': 'min',
+        'set.unit_h': 'h',
+        'gc.toolTimeout': 'Tool timeout',
+        'gc.toolTimeoutHint': 'Shared timeout for SmartAnaSim Python tools (probe, scripts, post_check, snp).',
+        'gc.watchCap': 'Background watch window',
+        'gc.watchCapHint': 'How long a background watcher observes a batch; the job keeps running.',
+        'gc.pollTurnBudget': 'Foreground poll turn budget',
+        'gc.pollTurnBudgetHint': 'Turn-age cap for a blocking batch_poll (wait_sec > 0); force_wait bypasses it.',
+        'gc.waitSecCap': 'wait_sec cap',
+        'gc.waitSecCapHint': 'Upper bound for a single batch_poll wait_sec.',
+        'gc.cacheMax': 'Remote progress cache size',
+        'gc.cacheMaxHint': 'How many batch progress records the remote progress endpoint caches.',
+        'gc.pollGap': 'Poll interval',
+        'gc.pollGapHint': 'Re-poll gap for batch_poll, the background watcher, and the self-check poll.',
+        'gc.bridgeGap': 'Bridge poll interval',
+        'gc.bridgeGapHint': 'batch_poll tick while a background submit is still submitting (local reads).',
+        'gc.tickBudget': 'Poll exec budget',
+        'gc.tickBudgetHint': 'Budget for one remote poll/check exec and for waiting on a watcher first frame.',
+        'gc.cacheTtl': 'Progress cache TTL',
+        'gc.cacheTtlHint': 'Single-flight cache window for /api/progress-remote.',
+        'gc.pollTimeout': 'Progress poll timeout',
+        'gc.pollTimeoutHint': 'Timeout of the remote progress poll exec.',
         'card.title.batch_poll': 'Batch progress',
         'card.preparing': 'Waiting for arguments…',
         'card.waitProgress': 'Waiting for the first progress file (appears ~10 s after start)…',
@@ -932,6 +986,7 @@ window.__ModuleLoader__.load({
 .hams-setrow:last-child { border-bottom: none; }
 .hams-setrow-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
 .hams-setrow-title { font-size: calc(14px + var(--dsh-content-font-delta, 0px)); font-weight: 400; line-height: 1.45; }
+.hams-setrow-default { margin-left: 10px; }
 .hams-setrow-ctl { flex: none; display: inline-flex; align-items: center; gap: 8px; }
 /* switch: fixed 36x20 control metric (the spec's fixed-size exemption covers
    controls like the SVG icons — only font sizes are formula-bound).
@@ -956,6 +1011,10 @@ window.__ModuleLoader__.load({
   border-color: var(--dsw-alias-border-l4, color-mix(in srgb, currentColor 25%, transparent));
   background: var(--dsw-alias-bg-layer-3, color-mix(in srgb, currentColor 4%, transparent)); }
 .hams-setrow .hams-input:focus { border-color: var(--dsw-alias-state-business-primary, light-dark(rgb(65, 118, 230), rgb(122, 170, 255))); outline: none; }
+.hams-setrow .hams-select { width: auto; height: 34px; padding: 0 8px; border-radius: 12px; border-width: .5px;
+  border-color: var(--dsw-alias-border-l4, color-mix(in srgb, currentColor 25%, transparent));
+  background: var(--dsw-alias-bg-layer-3, color-mix(in srgb, currentColor 4%, transparent)); }
+.hams-setrow .hams-select:focus { border-color: var(--dsw-alias-state-business-primary, light-dark(rgb(65, 118, 230), rgb(122, 170, 255))); outline: none; }
 /* the automation list's auto-analysis checkbox: a native square tick (not the
    console's pill switch), tinted with the same brand-primary the switch ON
    state uses so both controls read as one family */
@@ -1018,6 +1077,8 @@ window.__ModuleLoader__.load({
               : tr('common.loading'))),
         h(Boundary, null, h(CoreConfigSection, null)),
         h(Boundary, null, h(DisplaySettingsSection, null)),
+        h(Boundary, null, h(GlobalConfigSection, { group: GLOBAL_GROUPS[0] })),
+        h(Boundary, null, h(GlobalConfigSection, { group: GLOBAL_GROUPS[1] })),
         // Digital assets hidden for now (user ruling 2026-11-28): the section
         // stays implemented for a comeback, but the open-asset column is gone
         // from its table. The machines section is fully removed — dsh-ssh's
@@ -1524,32 +1585,156 @@ window.__ModuleLoader__.load({
     // window (§2.3: server-truth in ~/.dsh/harnessams.json through PUT
     // /api/global-config — it decides when a restored verdict still shows its
     // check mark vs "not checked for > N min").
+    // Plugin-global config rows on the console page (timing / progress_remote
+    // in ~/.dsh/harnessams.json via PUT /api/global-config, plus the self-check
+    // freshness window). A row starts empty when the JSON has no field; the
+    // stored unit is always seconds while the input accepts s / min / h.
+    const GLOBAL_UNITS = [['s', 1, 'set.unit_s'], ['min', 60, 'set.unit_min'], ['h', 3600, 'set.unit_h']]
+    const GLOBAL_GROUPS = [
+      {
+        id: 'limits',
+        titleKey: 'set.limitsTitle',
+        rows: [
+          { section: 'timing', key: 'tool_timeout_sec', unit: true, titleKey: 'gc.toolTimeout', hintKey: 'gc.toolTimeoutHint' },
+          { section: 'timing', key: 'watch_cap_sec', unit: true, titleKey: 'gc.watchCap', hintKey: 'gc.watchCapHint' },
+          { section: 'timing', key: 'poll_turn_budget_sec', unit: true, titleKey: 'gc.pollTurnBudget', hintKey: 'gc.pollTurnBudgetHint' },
+          { section: 'timing', key: 'wait_sec_cap_sec', unit: true, titleKey: 'gc.waitSecCap', hintKey: 'gc.waitSecCapHint' },
+          { section: 'progress_remote', key: 'cache_max', unit: false, titleKey: 'gc.cacheMax', hintKey: 'gc.cacheMaxHint' },
+        ],
+      },
+      {
+        id: 'polling',
+        titleKey: 'set.pollingTitle',
+        rows: [
+          { section: 'timing', key: 'poll_gap_sec', unit: true, titleKey: 'gc.pollGap', hintKey: 'gc.pollGapHint' },
+          { section: 'timing', key: 'bridge_gap_sec', unit: true, titleKey: 'gc.bridgeGap', hintKey: 'gc.bridgeGapHint' },
+          { section: 'timing', key: 'tick_budget_sec', unit: true, titleKey: 'gc.tickBudget', hintKey: 'gc.tickBudgetHint' },
+          { section: 'progress_remote', key: 'cache_ttl_sec', unit: true, titleKey: 'gc.cacheTtl', hintKey: 'gc.cacheTtlHint' },
+          { section: 'progress_remote', key: 'poll_timeout_sec', unit: true, titleKey: 'gc.pollTimeout', hintKey: 'gc.pollTimeoutHint' },
+        ],
+      },
+    ]
+
+    function useGlobalConfigInfo() {
+      const [cfg, setCfg] = useState(null)
+      useEffect(() => {
+        let alive = true
+        fetchJson(API + '/info')
+          .then((r) => { if (alive && r?.global_config) setCfg(r.global_config) })
+          .catch(() => { /* rows stay hidden — no values to edit */ })
+        return () => { alive = false }
+      }, [])
+      return cfg
+    }
+
+    // One config row: title + description + default on the left, an input
+    // (empty until set) and a unit select on the right. Saves in seconds; a
+    // cleared input removes the field from the JSON (default takes over).
+    function GlobalConfigRow({ section, field, title, hint, defaultVal, withUnit, stored, onSaved }) {
+      const [text, setText] = useState(stored != null ? String(stored) : '')
+      const [unit, setUnit] = useState('s')
+      const [err, setErr] = useState(null)
+      const [saving, setSaving] = useState(false)
+      const factor = (u) => GLOBAL_UNITS.find((x) => x[0] === u)?.[1] ?? 1
+      const put = async (body) => {
+        await fetchJson(API + '/global-config', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        })
+      }
+      const commit = async () => {
+        const raw = text.trim()
+        if (raw === '') {
+          if (stored == null) return
+          setErr(null); setSaving(true)
+          try {
+            await put(section === 'display' ? { [field]: null } : { [section]: { [field]: null } })
+            setText(''); setUnit('s'); onSaved(null)
+          } catch (e) { setErr(String(e.message ?? e)) } finally { setSaving(false) }
+          return
+        }
+        const n = Number(raw)
+        const bad = !Number.isFinite(n) || n <= 0 || (!withUnit && !Number.isInteger(n))
+        if (bad) { setErr(tr(withUnit ? 'set.invalidSec' : 'set.invalidInt')); return }
+        const seconds = withUnit ? Number((n * factor(unit)).toFixed(3)) : n
+        setErr(null); setSaving(true)
+        try {
+          await put(section === 'display' ? { [field]: seconds } : { [section]: { [field]: seconds } })
+          onSaved(seconds)
+        } catch (e) { setErr(String(e.message ?? e)) } finally { setSaving(false) }
+      }
+      // Changing the unit keeps the typed number and the selected unit, and
+      // rewrites the JSON value (seconds) for that duration.
+      const changeUnit = (next) => {
+        if (next === unit) return
+        setUnit(next)
+        const t = text.trim()
+        if (t === '') return
+        const n = Number(t)
+        const bad = !Number.isFinite(n) || n <= 0 || (!withUnit && !Number.isInteger(n))
+        if (bad) return
+        const seconds = withUnit ? Number((n * factor(next)).toFixed(3)) : n
+        setErr(null); setSaving(true)
+        put(section === 'display' ? { [field]: seconds } : { [section]: { [field]: seconds } })
+          .then(() => onSaved(seconds))
+          .catch((e) => setErr(String(e.message ?? e)))
+          .finally(() => setSaving(false))
+      }
+      const defaultLabel = withUnit ? tr('set.defaultSec', { v: defaultVal }) : tr('set.defaultCount', { v: defaultVal })
+      return h('div', { className: 'hams-setrow' },
+        h('div', { className: 'hams-setrow-main' },
+          h('div', { className: 'hams-setrow-title' }, title,
+            h('span', { className: 'hams-dim hams-setrow-default' }, defaultLabel)),
+          h('div', { className: 'hams-dim' }, txt(hint)),
+          err && h('div', { className: 'hams-err' }, txt(err))),
+        h('div', { className: 'hams-setrow-ctl' },
+          h('input', { className: 'hams-input', type: 'text', inputMode: 'decimal', value: text, disabled: saving,
+            'aria-label': title,
+            onChange: (e) => setText(e.target.value),
+            onBlur: () => { void commit() },
+            onKeyDown: (e) => { if (e.key === 'Enter') e.currentTarget.blur() } }),
+          withUnit && h('select', { className: 'hams-select', value: unit, disabled: saving, 'aria-label': title,
+            onChange: (e) => changeUnit(e.target.value) },
+            GLOBAL_UNITS.map(([u, , labelKey]) => h('option', { key: u, value: u }, tr(labelKey))))))
+    }
+
+    function GlobalConfigSection({ group }) {
+      const cfg = useGlobalConfigInfo()
+      const [stored, setStored] = useState(null)
+      useEffect(() => { if (cfg?.stored) setStored(cfg.stored) }, [cfg])
+      if (!cfg || !stored) return null
+      const setOne = (section, key, v) => setStored((prev) => {
+        const next = { ...prev, [section]: { ...prev[section] } }
+        if (v == null) delete next[section][key]
+        else next[section][key] = v
+        return next
+      })
+      return h('section', { className: 'hams-setsec' },
+        h('h2', { className: 'hams-setsec-title' }, tr(group.titleKey)),
+        group.rows.map((r) => h(GlobalConfigRow, {
+          key: r.section + '.' + r.key,
+          section: r.section, field: r.key,
+          title: tr(r.titleKey), hint: tr(r.hintKey),
+          defaultVal: cfg.defaults?.[r.section]?.[r.key],
+          withUnit: r.unit,
+          stored: stored?.[r.section]?.[r.key] ?? null,
+          onSaved: (v) => setOne(r.section, r.key, v),
+        })))
+    }
+
     function DisplaySettingsSection() {
       const [on, setOn] = useState(toolviewEnabledRead)
-      const [freshMin, setFreshMin] = useState(null)
-      const [freshErr, setFreshErr] = useState(null)
+      const cfg = useGlobalConfigInfo()
+      const [freshStored, setFreshStored] = useState(undefined)
       useEffect(() => {
         const sync = () => setOn(toolviewEnabledRead())
         window.addEventListener(TOOLVIEW_EVENT, sync)
         return () => window.removeEventListener(TOOLVIEW_EVENT, sync)
       }, [])
       useEffect(() => {
-        fetchJson(API + '/info')
-          .then((r) => { if (r?.display?.selfcheck_fresh_min != null) setFreshMin(Number(r.display.selfcheck_fresh_min)) })
-          .catch(() => { /* the input stays hidden — no value to edit */ })
-      }, [])
-      const commitFresh = (v) => {
-        const m = Number(v)
-        if (!Number.isFinite(m) || m < 1 || m > 1440) { setFreshErr(tr('set.freshErr')); return }
-        setFreshErr(null)
-        fetchJson(API + '/global-config', {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ selfcheck_fresh_min: Math.round(m) }),
-        })
-          .then(() => setFreshMin(Math.round(m)))
-          .catch((e) => setFreshErr(String(e.message ?? e)))
-      }
+        if (cfg?.stored) setFreshStored(cfg.stored.selfcheck_fresh_sec ?? null)
+      }, [cfg])
       return h('section', { className: 'hams-setsec' },
         h('h2', { className: 'hams-setsec-title' }, tr('set.title')),
         h('div', { className: 'hams-setrow' },
@@ -1558,14 +1743,14 @@ window.__ModuleLoader__.load({
             h('div', { className: 'hams-dim' }, tr('set.toolviewHint'))),
           h(SetSwitch, { checked: on, ariaLabel: tr('set.toolview'),
             onChange: (next) => { toolviewEnabledWrite(next); setOn(next) } })),
-        freshMin != null && h('div', { className: 'hams-setrow' },
-          h('div', { className: 'hams-setrow-main' },
-            h('div', { className: 'hams-setrow-title' }, tr('set.freshTitle')),
-            h('div', { className: 'hams-dim' }, tr('set.freshHint'))),
-          h('input', { className: 'hams-input', type: 'number', min: 1, max: 1440, value: freshMin,
-            onChange: (e) => setFreshMin(e.target.value === '' ? null : Number(e.target.value)),
-            onBlur: (e) => { if (e.target.value !== '') commitFresh(e.target.value) } })),
-        freshErr && h('div', { className: 'hams-err' }, txt(freshErr)))
+        cfg && freshStored !== undefined && h(GlobalConfigRow, {
+          section: 'display', field: 'selfcheck_fresh_sec',
+          title: tr('set.freshTitle'), hint: tr('set.freshHint'),
+          defaultVal: cfg.defaults?.selfcheck_fresh_sec,
+          withUnit: true,
+          stored: freshStored,
+          onSaved: (v) => setFreshStored(v),
+        }))
     }
 
     // Digital assets (tier 1): which .js packages the plugin vendors (with their
@@ -2058,12 +2243,12 @@ window.__ModuleLoader__.load({
       if (!facts || facts.last_selfcheck_overall == null) return null
       const finished = facts.last_selfcheck_finished_at
       const finishedMs = finished ? Date.parse(finished) : NaN
-      const freshMin = Number(facts.fresh_min) > 0 ? Number(facts.fresh_min) : 30
+      const freshSec = Number(facts.fresh_sec) > 0 ? Number(facts.fresh_sec) : 1800
       const verdictOf = (v) => (v == null ? null
         : String(v).startsWith('ok') ? 'ok' : v === 'failed' ? 'bad' : v === 'skipped' ? 'skip' : 'bad')
       const title = `${facts.last_selfcheck_run_id ?? ''} · ${fmtLocalTime(finished)}`
-      if (!Number.isFinite(finishedMs) || nowMs - finishedMs > freshMin * 60_000) {
-        return { state: 'stale', text: tr('selfchk.stale', { min: String(freshMin) }), title }
+      if (!Number.isFinite(finishedMs) || nowMs - finishedMs > freshSec * 1000) {
+        return { state: 'stale', text: tr('selfchk.stale', { sec: String(freshSec) }), title }
       }
       const which = column === 'scheduler' && facts.last_selfcheck_remote === 'skipped'
         ? 'last_selfcheck_local'
@@ -2156,9 +2341,9 @@ window.__ModuleLoader__.load({
         const finished = String(facts?.last_selfcheck_finished_at ?? '')
         const icon = restored.state === 'stale' ? '⏱' : restored.state === 'bad' ? '✗' : '✅'
         const cls = restored.state === 'stale' ? 'hams-warn' : restored.state === 'bad' ? 'hams-bad' : 'hams-dim'
-        const freshMin = String(Number(facts?.fresh_min) > 0 ? Number(facts.fresh_min) : 30)
+        const freshSec = String(Number(facts?.fresh_sec) > 0 ? Number(facts.fresh_sec) : 1800)
         const text = restored.state === 'stale'
-          ? tr('selfchk.stale', { min: freshMin })
+          ? tr('selfchk.stale', { sec: freshSec })
           : tr('selfchk.lastRun', { time: fmtLocalTime(finished) }) + ' · ' + restored.text
         return h('div', { className: cls, title: restored.title }, icon + ' ' + txt(text))
       }

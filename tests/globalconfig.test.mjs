@@ -8,7 +8,8 @@ import path from 'node:path'
 import { testsWorkspace } from './helpers.mjs'
 import {
   readGlobalStore, readTimingConfig, readTimingConfigSync, readProgressRemoteConfig,
-  readProgressRemoteConfigSync, setFreshMin, DEFAULT_TIMING, DEFAULT_PROGRESS_REMOTE,
+  readProgressRemoteConfigSync, setFreshSec, setTimingConfig, setProgressRemoteConfig,
+  readStoredConfig, DEFAULT_FRESH_SEC, DEFAULT_TIMING, DEFAULT_PROGRESS_REMOTE,
 } from '../src/core/globalstore.js'
 import { loadBatchTimingSync } from '../src/tools/batch.js'
 import { toolDefinitions } from '../src/index.js'
@@ -49,19 +50,49 @@ test('global config: per-key overrides win, invalid keys fall back to their own 
 
 test('global config: a read-modify-write keeps the timing sections', async () => {
   writeStore({
-    display: { selfcheck_fresh_min: 30 },
+    display: { selfcheck_fresh_sec: 1800 },
     timing: { poll_gap_sec: 2, watch_cap_sec: 300 },
     progress_remote: { cache_ttl_sec: 9 },
   })
-  const r = await setFreshMin(45)
+  const r = await setFreshSec(2700)
   assert.ok(r.ok, r.error)
   const raw = JSON.parse(fs.readFileSync(storeFile, 'utf8'))
-  assert.equal(raw.display.selfcheck_fresh_min, 45)
+  assert.equal(raw.display.selfcheck_fresh_sec, 2700)
   assert.equal(raw.timing.poll_gap_sec, 2)
   assert.equal(raw.timing.watch_cap_sec, 300)
   assert.equal(raw.progress_remote.cache_ttl_sec, 9)
   const store = await readGlobalStore()
   assert.equal(store.timing.watch_cap_sec, 300)
+})
+
+test('global config: setting one key writes only that key, null clears it', async () => {
+  writeStore({})
+  assert.deepEqual(await readStoredConfig(), { selfcheck_fresh_sec: null, timing: {}, progress_remote: {} })
+  assert.ok((await setTimingConfig({ poll_gap_sec: 12 })).ok)
+  let raw = JSON.parse(fs.readFileSync(storeFile, 'utf8'))
+  assert.deepEqual(raw.timing, { poll_gap_sec: 12 })
+  assert.equal(raw.progress_remote, undefined)
+  assert.equal(raw.display, undefined)
+  assert.ok((await setProgressRemoteConfig({ cache_max: 128, poll_timeout_sec: 15 })).ok)
+  raw = JSON.parse(fs.readFileSync(storeFile, 'utf8'))
+  assert.deepEqual(raw.timing, { poll_gap_sec: 12 })
+  assert.deepEqual(raw.progress_remote, { cache_max: 128, poll_timeout_sec: 15 })
+  assert.ok((await setFreshSec(1800)).ok)
+  raw = JSON.parse(fs.readFileSync(storeFile, 'utf8'))
+  assert.deepEqual(raw.display, { selfcheck_fresh_sec: 1800 })
+  assert.deepEqual(await readStoredConfig(), {
+    selfcheck_fresh_sec: 1800, timing: { poll_gap_sec: 12 },
+    progress_remote: { cache_max: 128, poll_timeout_sec: 15 },
+  })
+  assert.ok((await setTimingConfig({ poll_gap_sec: null })).ok)
+  assert.ok((await setFreshSec(null)).ok)
+  raw = JSON.parse(fs.readFileSync(storeFile, 'utf8'))
+  assert.equal(raw.timing, undefined)
+  assert.equal(raw.display, undefined)
+  assert.equal((await readGlobalStore()).display.selfcheck_fresh_sec, DEFAULT_FRESH_SEC)
+  assert.equal((await setTimingConfig({ nope: 1 })).error.includes('unknown timing key'), true)
+  assert.ok((await setProgressRemoteConfig({ cache_max: 1.5 })).error)
+  assert.ok((await setTimingConfig({ poll_gap_sec: 0 })).error)
 })
 
 test('global config: the batch tool descriptions follow the timing section', () => {

@@ -346,3 +346,29 @@ test('client half: zh/en dictionaries keep identical key sets', async () => {
     assert.ok(zh.includes(probe), `zh dictionary must carry ${probe}`)
   }
 })
+
+test('client half: config row titles and hints stay within 80 half-width chars', async () => {
+  const src = await readFile(new URL('../src/client/client.js', import.meta.url), 'utf8')
+  const width = (s) => [...s].reduce((n, c) => n + (c.codePointAt(0) > 0x2e7f ? 2 : 1), 0)
+  const isConfigKey = (k) => k.startsWith('gc.') || k === 'set.limitsTitle' || k === 'set.pollingTitle'
+    || k.startsWith('set.fresh') || k.startsWith('set.toolview') || k.startsWith('set.default')
+    || k.startsWith('set.invalid') || k.startsWith('set.unit_')
+  const re = /^\s+'((?:gc\.|set\.)[A-Za-z0-9_.-]+)':\s*'([^'\n]*)'/gm
+  const seen = new Map()
+  let m
+  while ((m = re.exec(src))) {
+    const [, key, text] = m
+    if (!isConfigKey(key)) continue
+    seen.set(key, (seen.get(key) ?? 0) + 1)
+    assert.ok(width(text) <= 80, `${key} exceeds 80 half-width chars (${width(text)}): ${text}`)
+  }
+  for (const key of ['set.freshTitle', 'set.freshHint', 'set.limitsTitle', 'set.pollingTitle',
+    'set.defaultSec', 'set.unit_s', 'set.unit_min', 'set.unit_h',
+    'gc.toolTimeout', 'gc.toolTimeoutHint', 'gc.watchCap', 'gc.watchCapHint',
+    'gc.pollTurnBudget', 'gc.pollTurnBudgetHint', 'gc.waitSecCap', 'gc.waitSecCapHint',
+    'gc.cacheMax', 'gc.cacheMaxHint', 'gc.pollGap', 'gc.pollGapHint',
+    'gc.bridgeGap', 'gc.bridgeGapHint', 'gc.tickBudget', 'gc.tickBudgetHint',
+    'gc.cacheTtl', 'gc.cacheTtlHint', 'gc.pollTimeout', 'gc.pollTimeoutHint']) {
+    assert.equal(seen.get(key), 2, `${key} must have zh and en copies`)
+  }
+})

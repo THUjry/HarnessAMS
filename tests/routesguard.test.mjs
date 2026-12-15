@@ -30,7 +30,7 @@ test('routes: every write route rejects cross-site and opaque-origin requests', 
     ['PUT', '/harnessams/api/session-config?sessionId=s1', { sessionId: 's1', state: {} }],
     ['POST', '/harnessams/api/tool', { sessionId: 's1', action: 'status' }],
     ['POST', '/harnessams/api/project-init', { sessionId: 's1' }],
-    ['PUT', '/harnessams/api/global-config', { selfcheck_fresh_min: 30 }],
+    ['PUT', '/harnessams/api/global-config', { selfcheck_fresh_sec: 1800 }],
   ]
   for (const [method, url, payload] of writes) {
     const cross = await callRoute(handler, req(method, url, { 'sec-fetch-site': 'cross-site' }, payload))
