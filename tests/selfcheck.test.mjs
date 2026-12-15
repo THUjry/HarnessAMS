@@ -609,7 +609,7 @@ test('settings: defaults, validation, persistence, workspace section', async () 
   const facts = validateSettings({ ...factsBase, local_python_version: '3.14.0', local_python_path: 'C:\\Python314\\python.exe' })
   assert.ok(!facts.error, facts.error)
   assert.equal(facts.settings.local_python_path, 'C:\\Python314\\python.exe', 'Windows paths are legal for the local facts')
-  assert.match(validateSettings({ ...factsBase, local_python_version: 'x'.repeat(401) }).error, /local_python_version too long/)
+  assert.match(validateSettings({ ...factsBase, local_python_version: 'x'.repeat(1001) }).error, /local_python_version too long/)
   assert.match(validateSettings({ ...factsBase, local_python_path: 'a\nb' }).error, /control characters/)
   // plotly fields: NOT default-materialized — the
   // report chain runs off the package route; the project-copy declaration
@@ -650,7 +650,7 @@ test('settings: defaults, validation, persistence, workspace section', async () 
   assert.match(validateSettings({ ...defaultSettings(), remote_python: '/opt/$(whoami)/python3' }).error, /must name the executable file/)
   assert.match(validateSettings({ ...defaultSettings(), remote_python: '/opt/tools/bin/' }).error, /must name the executable file/)
   assert.match(validateSettings({ ...defaultSettings(), remote_spectre_cmd: '/a/../b/spectre' }).error, /remote_spectre_cmd must not contain/)
-  assert.match(validateSettings({ ...defaultSettings(), remote_python: '/' + 'a'.repeat(400) }).error, /too long/)
+  assert.match(validateSettings({ ...defaultSettings(), remote_python: '/' + 'a'.repeat(1001) }).error, /too long/)
   assert.match(validateSettings({ ...defaultSettings(), remote_python: 42 }).error, /absolute path to the executable, or null/)
   // a payload that omits every pin key (the established partial usage) is legal
   const partial = validateSettings({ cluster_env: 'out-of-cluster', machine_id: 'node1', remote_root: '/home/op/sim',
@@ -842,7 +842,7 @@ test('gen: the in-process assembler emits the 3x3 tb byte for byte (grid matches
     '  "output_format": "psfascii",',
     '  "netlist_template": "template.scs",',
     '  "timeout_per_point": 120,',
-    '  "max_parallel": 4',
+    '  "max_parallel": 16',
     '}',
     '',
   ].join('\n')

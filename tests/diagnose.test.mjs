@@ -8,13 +8,13 @@ import { sanitizeFailed, createDiagnosisSession } from '../src/core/diagnose.js'
 test('diagnose: sanitizeFailed caps entries and text, drops unknown fields', () => {
   const big = 'x'.repeat(5000)
   const out = sanitizeFailed([
-    { item: 'LSF jobs', cmd: 'bjobs', detail: big, result: 'r', rowsRaw: Array.from({ length: 40 }, (_, i) => 'line' + i), rows: [['a', 'b']], secret: 'nope', extraFn: () => {} },
-    ...Array.from({ length: 12 }, (_, i) => ({ item: 'e' + i, detail: big })),
+    { item: 'LSF jobs', cmd: 'bjobs', detail: big, result: 'r', rowsRaw: Array.from({ length: 120 }, (_, i) => 'line' + i), rows: [['a', 'b']], secret: 'nope', extraFn: () => {} },
+    ...Array.from({ length: 25 }, (_, i) => ({ item: 'e' + i, detail: big })),
     'not-an-object',
   ])
-  assert.equal(out.length, 8)
-  assert.equal(out[0].detail.length, 1500 + '… (5000 chars total)'.length)
-  assert.equal(out[0].rowsRaw.length, 20)
+  assert.equal(out.length, 20)
+  assert.equal(out[0].detail.length, 4000 + '… (5000 chars total)'.length)
+  assert.equal(out[0].rowsRaw.length, 100)
   assert.equal(out[0].rows[0].join(','), 'a,b')
   assert.equal(out[0].secret, undefined)
   assert.equal(out[1].item, 'e0')

@@ -470,14 +470,14 @@ test('runner: local-mode bad lines and unknown tools report per line, the rest s
   } finally { await rmrf(dir) }
 })
 
-test('store: oversize command files (>50 lines) warn through add, run and the list route', async () => {
+test('store: oversize command files (>200 lines) warn through add, run and the list route', async () => {
   const dir = await makeProject()
   try {
-    const big = Array.from({ length: 51 }, (_, i) => `echo line ${i + 1}`).join('\n')
+    const big = Array.from({ length: 201 }, (_, i) => `echo line ${i + 1}`).join('\n')
     const r = await addAutomation(dir, { sessionId: 's', name: 'big', commands: [{ file: 'big.txt', content: big }] })
     assert.equal(r.ok, true)
     assert.equal(r.warnings.length, 1)
-    assert.match(r.warnings[0], /big\.txt is 51 lines/)
+    assert.match(r.warnings[0], /big\.txt is 201 lines/)
     assert.match(r.warnings[0], /uploading heavy content/)
     // the warning points at the bundled skill that documents the workflow
     assert.match(r.warnings[0], /see the automation skill/)
@@ -485,11 +485,11 @@ test('store: oversize command files (>50 lines) warn through add, run and the li
     const { ctx } = makeSshCtx(okExec)
     const run = await runAutomation(ctx, { project: { path: dir }, key: automations[0].key })
     assert.equal(run.status, 'done')
-    assert.equal(run.results[0].lines, 51)
+    assert.equal(run.results[0].lines, 201)
     assert.equal(run.results[0].oversize, true)
-    // a 50-line file does not warn (the boundary is exclusive)
-    const fifty = Array.from({ length: 50 }, (_, i) => `echo ${i}`).join('\n')
-    const ok = await addAutomation(dir, { sessionId: 's', name: 'ok50', commands: [{ file: 'fifty.txt', content: fifty }] })
+    // a 200-line file does not warn (the boundary is exclusive)
+    const fifty = Array.from({ length: 200 }, (_, i) => `echo ${i}`).join('\n')
+    const ok = await addAutomation(dir, { sessionId: 's', name: 'ok200', commands: [{ file: 'fifty.txt', content: fifty }] })
     assert.equal(ok.warnings, undefined)
     // the list route enriches each file reference with its line metadata
     ctx.workspaceRegistry = { list: () => [{ id: 'w1', path: dir, title: 'w', sessionIds: ['session-o'] }] }
@@ -497,9 +497,9 @@ test('store: oversize command files (>50 lines) warn through add, run and the li
     const got = await callGet(handler, 'http://127.0.0.1/harnessams/api/automation?sessionId=session-o')
     assert.equal(got.code, 200)
     const bigEntry = got.body.automations.find((a) => a.name === 'big')
-    assert.deepEqual(bigEntry.files, [{ file: 'big.txt', lines: 51, oversize: true }])
-    const okEntry = got.body.automations.find((a) => a.name === 'ok50')
-    assert.deepEqual(okEntry.files, [{ file: 'fifty.txt', lines: 50, oversize: false }])
+    assert.deepEqual(bigEntry.files, [{ file: 'big.txt', lines: 201, oversize: true }])
+    const okEntry = got.body.automations.find((a) => a.name === 'ok200')
+    assert.deepEqual(okEntry.files, [{ file: 'fifty.txt', lines: 200, oversize: false }])
   } finally { await rmrf(dir) }
 })
 
@@ -764,10 +764,10 @@ test('local_exec: a direct model call, a raw ssh command and a PDK command are r
 test('local_exec: stdout and stderr are capped at the output limit', async () => {
   const dir = await makeProject()
   try {
-    const { ctx } = makeShellCtx({ stdout: { text: 'x'.repeat(30_000) }, stderr: { text: '' }, exitCode: 0 })
+    const { ctx } = makeShellCtx({ stdout: { text: 'x'.repeat(150_000) }, stderr: { text: '' }, exitCode: 0 })
     const t = localExecTool(ctx)
     const r = await t.execute({ command: 'bigout', project: dir }, { callId: 'hams-sim-t' })
-    assert.ok(r.stdout.length > 20_000 && r.stdout.length < 30_000, 'capped near the limit')
+    assert.ok(r.stdout.length > 100_000 && r.stdout.length < 150_000, 'capped near the limit')
     assert.match(r.stdout, /truncated /, 'the truncation marker')
   } finally { await rmrf(dir) }
 })
@@ -1132,23 +1132,23 @@ test('buildAutomationPrompt: three phases, output caps, answer language', () => 
   const debug = buildAutomationPrompt({
     phase: 'debug', name: 't', key: 'k', mode: 'remote', machine: 'node1', files: ['a.txt'],
     run: { status: 'failed', started_at: '2026-11-29T00:00:00Z', finished_at: '2026-11-29T00:01:00Z',
-      results: [{ file: 'a.txt', ok: false, exitCode: 1, stderr: 'x'.repeat(2000) }] },
+      results: [{ file: 'a.txt', ok: false, exitCode: 1, stderr: 'x'.repeat(5000) }] },
     lang: 'en',
   })
   assert.match(debug, /reported failures/)
   assert.match(debug, /machine "node1"/)
   assert.match(debug, /120 s/)
-  assert.match(debug, /2009 chars total/, 'the "[stderr] " prefix plus a 2000-char field caps at the prompt limit')
+  assert.match(debug, /5009 chars total/, 'the "[stderr] " prefix plus a 5000-char field caps at the prompt limit')
   assert.match(debug, /Answer in English\./)
   const summary = buildAutomationPrompt({
     phase: 'summary', name: 't', key: 'k', mode: 'local', machine: null, files: ['a.txt'],
     run: { status: 'aborted', started_at: '2026-11-29T00:00:00Z', finished_at: '2026-11-29T00:00:30Z',
-      results: Array.from({ length: 15 }, (_, i) => ({ file: 'f' + i + '.txt', ok: i % 2 === 0 })) },
+      results: Array.from({ length: 40 }, (_, i) => ({ file: 'f' + i + '.txt', ok: i % 2 === 0 })) },
     lang: 'zh',
   })
   assert.match(summary, /has finished/)
   assert.match(summary, /status: aborted/)
-  assert.match(summary, /\+ 3 more commands not shown/, '15 results cap at 12 entries')
+  assert.match(summary, /\+ 8 more commands not shown/, '40 results cap at 32 entries')
   assert.match(summary, /Answer in Chinese\./)
   const progress = buildAutomationPrompt({
     phase: 'progress', name: 't', key: 'k', mode: 'local', machine: null, files: ['a.txt', 'b.txt', 'c.txt'],

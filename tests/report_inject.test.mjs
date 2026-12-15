@@ -104,19 +104,19 @@ test('inject: registerReportIntoSession appends, selects, dedupes by path, prese
     // off the fixture file
     assert.equal(store3.version, undefined)
 
-    // 32-report cap on one session
+    // 100-report cap on one session
     const sidFull = 'session-ffff1111-2222-3332-4444-555555555555'
     await writeFile(path.join(storeDir, 'sessions.json'), JSON.stringify({
       version: 2,
       sessions: {
         [sidFull]: {
           display: 'overview', dashboard_selected: null,
-          reports: Array.from({ length: 32 }, (_, i) => ({ id: 'r-' + i, name: 'r' + i, path: path.join(ws, 'r' + i + '.html'), added_at: 'x' })),
+          reports: Array.from({ length: 100 }, (_, i) => ({ id: 'r-' + i, name: 'r' + i, path: path.join(ws, 'r' + i + '.html'), added_at: 'x' })),
         },
       },
     }), 'utf8')
     const cap = await registerReportIntoSession(storeDir, sidFull, path.join(ws, 'new.html'))
-    assert.match(cap.error, /32 reports \(max\)/)
+    assert.match(cap.error, /100 reports \(max\)/)
   } finally {
     await rm(ws, { recursive: true, force: true })
   }

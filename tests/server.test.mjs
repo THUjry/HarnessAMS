@@ -16,6 +16,7 @@ import {
   resultText, resultValue, attributeSshError,
 } from '../src/channel/remote.js'
 import { runLocalChecks, localEnvFacts } from '../src/core/checks.js'
+process.env.HARNESSAMS_GLOBAL_STORE = path.join(testsWorkspace(), `hams-globalstore-server-${process.pid}.json`)
 
 test('project: sessionProject maps over the workspace registry', async () => {
   const registry = {
@@ -504,16 +505,16 @@ test('session-config: single-session merge-write never clobbers siblings; prune 
     await writeSessionConfig(dir, B, null)
     const r2 = await readSessionConfigs(dir)
     assert.ok(!r2.sessions[B] && r2.sessions[A])
-    // pruning: oldest entries drop beyond 200 (insertion order = recency)
-    for (let i = 0; i < 205; i++) {
+    // pruning: oldest entries drop beyond 1000 (insertion order = recency)
+    for (let i = 0; i < 1005; i++) {
       const err = await writeSessionConfig(dir, `session-${String(i).padStart(8, '0')}-2222-3332-4444-555555555555`,
         { display: 'overview', reports: [], dashboard_selected: null })
       assert.ok(!err.error, err.error)
     }
     const r3 = await readSessionConfigs(dir)
-    assert.equal(Object.keys(r3.sessions).length, 200)
+    assert.equal(Object.keys(r3.sessions).length, 1000)
     assert.ok(!r3.sessions[A]) // oldest dropped
-    assert.ok(r3.sessions['session-00000204-2222-3332-4444-555555555555'])
+    assert.ok(r3.sessions['session-00001004-2222-3332-4444-555555555555'])
     // corrupt file degrades to empty, never throws — with a visible warning
     await writeFile(path.join(dir, '.harnessams', 'sessions.json'), '{not json', 'utf8')
     const rc = await readSessionConfigs(dir)

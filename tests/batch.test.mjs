@@ -34,6 +34,7 @@ import {
 } from '../src/core/bgsubmit.js'
 import { testsWorkspace } from './helpers.mjs'
 
+process.env.HARNESSAMS_GLOBAL_STORE = path.join(testsWorkspace(), `hams-globalstore-batch-${process.pid}.json`)
 const OLD_SIM_SCRIPTS = process.env.HARNESSAMS_SIM_SCRIPTS_DIR
 
 // The wait_sec loops run on real seconds and 5 s / 1 s gaps; this file shrinks
@@ -2719,10 +2720,10 @@ test('background watcher: the 20-minute window ends as completed — the job run
     const outcome = await jobs.settle(watch.id)
     // not a failure, and not a verdict on the batch: the window simply ended
     assert.equal(outcome.status, 'completed')
-    assert.match(outcome.detail, /^watch window over after 20 min: Running: 1\/2 at \S+ — the job keeps running$/)
+    assert.match(outcome.detail, /^watch window over after 1200 s: Running: 1\/2 at \S+ — the job keeps running$/)
     const payload = JSON.parse(record.output)
     assert.equal(payload.state, 'running')
-    assert.match(payload.hint, /20-minute watch window is over and the job keeps running/)
+    assert.match(payload.hint, /1200-second watch window is over and the job keeps running/)
     assert.match(payload.hint, /batch_poll \{run_dir, wait_sec\} or stop it as you judge \(ssh_exec: bkill 777\)/)
     // a batch still running leaves nothing cached: the next poll reads it itself
     assert.equal(getBatchWatch(run), null)

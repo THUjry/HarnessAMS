@@ -41,11 +41,11 @@ test('pollframes: a later tick overwrites the same call id', () => {
 test('pollframes: the cap prunes the oldest entries in insertion order', () => {
   resetPollFramesForTest()
   try {
-    for (let i = 0; i < 69; i++) setPollFrame('c' + i, 'D:/proj/run' + i, { state: 'running' })
+    for (let i = 0; i < 261; i++) setPollFrame('c' + i, 'D:/proj/run' + i, { state: 'running' })
     assert.equal(getPollFrame('c0'), null, 'the first inserted entry is pruned first')
     assert.equal(getPollFrame('c4'), null)
     assert.ok(getPollFrame('c5'), 'entries within the cap survive')
-    assert.ok(getPollFrame('c68'))
+    assert.ok(getPollFrame('c260'))
   } finally {
     resetPollFramesForTest()
   }

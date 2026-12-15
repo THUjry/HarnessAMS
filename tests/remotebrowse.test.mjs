@@ -108,10 +108,10 @@ test('remotebrowse: lists one level through the exec funnel, defaulting to the g
   await assert.rejects(() => remoteBrowse(badHome, 'node1', null, null), /cannot determine the home directory/)
 })
 
-test('remotebrowse: caps the listing at 200 entries with a truncated flag', async () => {
-  const ctx = makeCtx(() => execOk(Array.from({ length: 205 }, (_, i) => `d${String(i).padStart(3, '0')}\t1730000000\n`).join('')))
+test('remotebrowse: caps the listing at 1000 entries with a truncated flag', async () => {
+  const ctx = makeCtx(() => execOk(Array.from({ length: 1005 }, (_, i) => `d${String(i).padStart(3, '0')}\t1730000000\n`).join('')))
   const r = await remoteBrowse(ctx, 'node1', '/r', '/r')
-  assert.equal(r.entries.length, 200)
+  assert.equal(r.entries.length, 1000)
   assert.equal(r.entries[0].name, 'd000')
   assert.equal(r.truncated, true)
 })
