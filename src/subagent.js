@@ -29,9 +29,10 @@
 // with the same shape). A missing (non-live) ancestor breaks the walk:
 // effectiveSessionId falls back to the raw id (anchoring then fails with the
 // usual not-accounted error and lookups fail open) while state inheritance
-// returns false. Cycle-safe via a visited set; depth capped at MAX_WALK.
+// returns false. Cycle-safe via a visited set; depth capped at limits.max_walk.
+import limits from './limits.js'
 
-const MAX_WALK = 32
+const MAX_WALK = limits.max_walk
 
 function agentHeader(agent) {
   const h = agent?.session?.header
