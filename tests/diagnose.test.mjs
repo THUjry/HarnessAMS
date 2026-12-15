@@ -35,6 +35,7 @@ test('diagnose: createDiagnosisSession drives create→prompt→rename and degra
   assert.deepEqual(calls[0], ['create', { workspaceId: 'ws-1' }])
   assert.equal(calls[1][0], 'prompt')
   assert.equal(calls[1][1].sessionId, 'sess-new')
+  assert.equal(calls[1][1].mode, 'queue')
   assert.match(calls[1][1].requestId, /^hams-diag-/)
   assert.deepEqual(calls[1][1].content, [{ type: 'text', text: 'P' }])
   // the public prompt(request, signal) requires a live cancellation signal

@@ -96,7 +96,7 @@ The harness's own vocabulary:
 
 ### Requirements
 
-- **Local machine**: Python 3; Node.js and Git; pnpm and DSH (the host is pinned to `0.2.3-alpha.3`).
+- **Local machine**: Python 3; Node.js and Git; pnpm and DSH (the host is pinned to `0.3.0-rc.2`).
 - **Cluster side**: reachable over SSH; Spectre and its license; Python 3.
 - **Running DSH inside the cluster** needs glibc >= 2.28: old CentOS 7 will not do, CentOS 8 / RHEL 8 or newer is the minimum; upgrading glibc alone is also an option if the OS stays.
 
@@ -118,7 +118,7 @@ winget install --id Git.Git -e -s winget --accept-package-agreements --accept-so
 ```powershell
 Set-ExecutionPolicy -Scope CurrentUser -ExecutionPolicy RemoteSigned   # only needed when script execution is blocked by policy
 npm i -g pnpm
-npm i -g @deepseek-ai/dsh@0.2.3-alpha.3
+npm i -g @deepseek-ai/dsh@0.3.0-rc.2
 ```
 
 **Step 3 · Start DSH and add the plugins on the plugins page**: open one more terminal:
@@ -130,7 +130,7 @@ dsh --profile web
 Once DSH is up (skip the login), click "Add plugin" in the top-right corner of the plugins page and enter these three, one after another:
 
 ```
-@linxin666/dsh-ssh@0.4.22
+@linxin666/dsh-ssh@0.4.26
 https://github.com/THUjry/dsh-harnessams-SmartAnaSim
 https://github.com/THUjry/HarnessAMS#path:src
 ```

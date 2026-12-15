@@ -76,9 +76,11 @@ export async function createDiagnosisSession(ctx, { workspaceId, title, prompt }
     // The controller's public prompt(request, signal) REQUIRES the cancellation
     // signal as the second argument (it calls signal.throwIfAborted() before
     // admission — verified 0.2.1-rc.2); admission itself is quick, so a bounded
-    // timeout signal is enough.
+    // timeout signal is enough. Since 0.3.0-rc.2 the request also requires
+    // mode ('queue' | 'steer'); a diagnosis prompt queues behind any active turn.
     await sc.prompt({
       sessionId,
+      mode: 'queue',
       requestId: 'hams-diag-' + randomUUID(),
       content: [{ type: 'text', text: prompt }],
     }, AbortSignal.timeout(15000))
@@ -109,6 +111,7 @@ export async function injectDiagnosisPrompt(ctx, { sessionId, prompt }) {
   try {
     await sc.prompt({
       sessionId,
+      mode: 'queue',
       requestId: 'hams-diag-' + randomUUID(),
       content: [{ type: 'text', text: prompt }],
     }, AbortSignal.timeout(15000))
