@@ -11,7 +11,7 @@
 // Run: bare `node --test` from the repo root.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, constants as fsConstants } from 'node:fs'
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises'
 import path from 'node:path'
 import { EventEmitter } from 'node:events'
@@ -20,6 +20,8 @@ import { writeSessionConfig, readSessionConfigs } from '../src/core/project.js'
 import { mimeFor, resolveReportFile } from '../src/server/dashboard.js'
 import { resolveOpenableFile, openWithDefaultApp } from '../src/channel/openlocal.js'
 import { pickFile, browseDir } from '../src/channel/picker.js'
+import { resolvePowershell } from '../src/channel/windows/powershell.js'
+import { resolveBash } from '../src/channel/linux/bash.js'
 import { registerRoutes, callGet, fakeRes, clientSrc, settleRoute, assertDictKeys, testsWorkspace } from './helpers.mjs'
 
 const SID = 'session-dash1111-2222-3332-4444-555555555555'
@@ -458,7 +460,7 @@ test('picker: pickFile maps the spike contract — picked / canceled / error, va
   assert.equal(picked.path, 'D:\\Reports\\Pi14dB_report.html')
   // powershell 5.1 STA + the shipped dialog script beside picker.js
   const s = spawns[0]
-  assert.equal(s.cmd, 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe')
+  assert.equal(s.cmd, resolvePowershell())
   assert.equal(s.args[0], '-NoProfile')
   assert.ok(s.args.includes('-STA'), 'the forms dialog requires -STA on powershell.exe')
   assert.ok(String(s.args[5]).endsWith('picker.ps1'), 'the dialog script ships with the package')
@@ -483,6 +485,52 @@ test('picker: pickFile maps the spike contract — picked / canceled / error, va
   const mac = await pickFile({}, { platform: 'darwin' })
   assert.equal(mac.code, 503)
   assert.match(mac.error, /unsupported on darwin/)
+})
+
+test('windows/powershell: resolves SystemRoot, falls back to windir, skips blank or relative roots', () => {
+  const root = path.parse(process.cwd()).root
+  const expected = path.join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+  const statSync = (p) => ({ isFile: () => p === expected })
+  assert.equal(resolvePowershell({ SystemRoot: root }, { statSync }), expected)
+  assert.equal(resolvePowershell({ windir: root }, { statSync }), expected)
+
+  const probed = []
+  const r = resolvePowershell(
+    { SystemRoot: 'Windows', windir: '   ' },
+    { statSync: (p) => { probed.push(p); return { isFile: () => true } } })
+  assert.equal(r, 'powershell.exe')
+  assert.deepEqual(probed, [])
+
+  const alt = path.join(root, 'alt-root')
+  const altExpected = path.join(alt, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+  assert.equal(
+    resolvePowershell({ SystemRoot: root, windir: alt }, { statSync: (p) => ({ isFile: () => p === altExpected }) }),
+    altExpected)
+})
+
+test('linux/bash: probes standard paths, $SHELL bash, PATH dirs, then bare bash', () => {
+  const existing = new Set(['/usr/bin/bash'])
+  const statSync = (p) => ({ isFile: () => existing.has(p) })
+  const accessSync = (p, mode) => {
+    if (!existing.has(p) || mode !== fsConstants.X_OK) throw new Error('not executable')
+  }
+  assert.equal(resolveBash({}, { statSync, accessSync }), '/usr/bin/bash')
+
+  existing.add('/bin/bash')
+  assert.equal(resolveBash({}, { statSync, accessSync }), '/bin/bash')
+
+  existing.clear()
+  existing.add('/opt/rh/bash')
+  assert.equal(resolveBash({ SHELL: '/usr/bin/zsh' }, { statSync, accessSync }), 'bash')
+  assert.equal(resolveBash({ SHELL: '/opt/rh/bash' }, { statSync, accessSync }), '/opt/rh/bash')
+
+  existing.clear()
+  existing.add('/opt/tools/bash')
+  assert.equal(
+    resolveBash({ PATH: '/usr/local/bin:/opt/tools' }, { statSync, accessSync }),
+    '/opt/tools/bash')
+
+  assert.equal(resolveBash({}, { statSync, accessSync: () => { throw new Error('denied') } }), 'bash')
 })
 
 test('picker: a hung dialog is killed tree-wide at the deadline', async () => {

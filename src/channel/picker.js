@@ -20,6 +20,7 @@ import { spawn } from 'node:child_process'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { resolvePowershell } from './windows/powershell.js'
 
 const PICK_TIMEOUT_MS = 600_000
 
@@ -27,8 +28,8 @@ const PICK_TIMEOUT_MS = 600_000
 // Our own native file dialog
 // ---------------------------------------------------------------------------
 
-const PS_EXE = 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe'
-const PICKER_PS1 = path.join(import.meta.dirname ?? path.dirname(fileURLToPath(import.meta.url)), 'picker.ps1')
+const PS_EXE = resolvePowershell()
+const PICKER_PS1 = path.join(import.meta.dirname ?? path.dirname(fileURLToPath(import.meta.url)), 'windows', 'picker.ps1')
 const DEFAULT_FILE_TITLE = 'Pick an HTML report'
 
 // Kill the whole process tree (the modal dialog goes with the process) —
