@@ -63,11 +63,12 @@ import { execFileAsync, atomicWrite } from '../lib/io.js'
 import { PKG_ROOT } from '../lib/paths.js'
 import { healFromGlobalMemory, readSettings, configuredScriptsSource, configPath, defaultSimScriptsDir, resolveScriptsSourceInfo, validateSettings, writeSettings, PIN_KEYS, normalizePin, NUMPY_STATES, scheduleForm } from './settings.js'
 import { reconcileSettings } from './reconcile.js'
-import { updateNodePins, updateLocalFacts } from './globalstore.js'
+import { updateNodePins, updateLocalFacts, readTimingConfig, readTimingConfigSync } from './globalstore.js'
 import { localEnvFacts } from './checks.js'
 import { ensureProjectScripts, isProjectLocalScriptsRoot } from './scriptStage.js'
 import { parseFacts, syncAgentsMd } from './agentsmd.js'
 import { sanitizeFailed, createDiagnosisSession, injectDiagnosisPrompt } from './diagnose.js'
+import limits from '../limits.js'
 
 export const SELFCHECK_ASSETS = path.join(PKG_ROOT, 'selfcheck')
 export const GOLDEN_DIR = path.join(SELFCHECK_ASSETS, 'golden')
@@ -109,7 +110,7 @@ const RC_SWEEP_CONFIG = JSON.stringify({
   output_format: 'psfascii',
   netlist_template: 'template.scs',
   timeout_per_point: 120,
-  max_parallel: 4,
+  max_parallel: 16,
 }, null, 2) + '\n'
 
 // Writes <out>/{lpf,hpf}/{template.scs,sweep_config.json}: UTF-8, LF, no BOM.
@@ -140,23 +141,33 @@ export function parserScriptPath(anchor) {
 
 export const TOPOS = ['lpf', 'hpf']
 export const TOLERANCE = 0.01
-const TOTAL_BUDGET_MS = 30 * 60_000
-const POLL_INTERVAL_MS = 5_000
-const POLL_BUDGET_MS = 10 * 60_000
+const TOTAL_BUDGET_SEC = 30 * 60
+const POLL_BUDGET_SEC = 10 * 60
 // The 2 s worker-start gate (2026-11-26 ruling): after a detached ssh submit
 // (§6.2) the worker only writes sweep_progress.json once it is actually
 // sweeping, and full batch_poll rounds through that window are heavyweight
 // and progress-blind — the gate probes the file's existence directly every
 // 2 s instead, then hands over to the poll loop.
-const GATE_INTERVAL_MS = 2_000
+const GATE_INTERVAL_SEC = 2
 const GATE_CHANNEL_FAILURES = 3
-// The two wait intervals above, live: the production cadence, replaceable so
-// the test suite never sits through it (setSelfcheckTimingForTest). The
-// budgets and the 3-strike gate count stay fixed.
-const timing = { pollMs: POLL_INTERVAL_MS, gateMs: GATE_INTERVAL_MS }
+// The two wait intervals, live (ms): the production cadence, replaceable so
+// the test suite never sits through it (setSelfcheckTimingForTest). pollMs
+// comes from the global timing section's poll_gap_sec (shared with batch_poll);
+// the budgets and the 3-strike gate count stay fixed.
+const timing = { pollMs: 5_000, gateMs: GATE_INTERVAL_SEC * 1000 }
+const selfcheckTestOverrides = new Set()
 export function setSelfcheckTimingForTest({ pollMs, gateMs } = {}) {
-  if (Number.isFinite(pollMs) && pollMs > 0) timing.pollMs = pollMs
-  if (Number.isFinite(gateMs) && gateMs > 0) timing.gateMs = gateMs
+  if (Number.isFinite(pollMs) && pollMs > 0) { timing.pollMs = pollMs; selfcheckTestOverrides.add('pollMs') }
+  if (Number.isFinite(gateMs) && gateMs > 0) { timing.gateMs = gateMs; selfcheckTestOverrides.add('gateMs') }
+}
+function applySelfcheckTiming(cfg) {
+  if (!selfcheckTestOverrides.has('pollMs')) timing.pollMs = cfg.poll_gap_sec * 1000
+}
+export function loadSelfcheckTimingSync() {
+  applySelfcheckTiming(readTimingConfigSync())
+}
+export async function refreshSelfcheckTiming() {
+  applySelfcheckTiming(await readTimingConfig())
 }
 
 // In-memory run registry (id -> run). Bounded; the authoritative record is the
@@ -167,7 +178,7 @@ export function setSelfcheckTimingForTest({ pollMs, gateMs } = {}) {
 // keeps its evidence for the diagnosis sessions, and the NEXT run's start
 // cleans historical evidence — selfcheck_run.json always survives.
 const store = new Map()
-const MAX_RUNS = 8
+const MAX_RUNS = limits.max_runs
 const runningBySession = new Map() // sessionId -> runId while running
 const RUN_RECORD = 'selfcheck_run.json'
 
@@ -406,7 +417,7 @@ async function diagnoseSteps(run, steps, trigger) {
 // the failed run itself delivers (inject or fresh session); 'progress' and
 // 'summary' are compact siblings. English body + answer-language line, like
 // every diagnosis prompt (server strings stay English).
-const MAX_ANALYZE_STEPS = 24
+const MAX_ANALYZE_STEPS = limits.max_analyze_steps
 
 export function buildSelfcheckAnalyzePrompt({ run, phase, remoteRoot, projectTitle, lang }) {
   if (phase === 'debug') {
@@ -606,7 +617,7 @@ export async function startSelfcheck(ctx, { sessionId, project, lang }) {
     diagnoses: [],
     _priv: {
       ctx, sessionId, settings, project, lang, machine, alias, remoteBase, inCluster,
-      localWorkspaceId, deadline: Date.now() + TOTAL_BUDGET_MS, current: null,
+      localWorkspaceId, deadline: Date.now() + TOTAL_BUDGET_SEC * 1000, current: null,
       diagnosed: new Set(),
       // stop face (action=stop): the flag trips every gate; aborting the
       // controller cancels in-flight tool calls threaded with its signal
@@ -1076,7 +1087,7 @@ function skipRestForUnprepared(run, mode, sim, reason) {
 // poll itself errors; the step row shows live counts (persisted for the
 // sidebar's refresh) and a user stop lands within one poll interval.
 async function pollBatchToTerminal(run, ctx, { runDir, machineId, label, stepRef }) {
-  const budget = Date.now() + POLL_BUDGET_MS
+  const budget = Date.now() + POLL_BUDGET_SEC * 1000
   let state = null
   let last = null
   while (Date.now() < budget) {
@@ -1281,7 +1292,7 @@ async function waitForWorkerProgress(run, step, topo, staging) {
   const progressFile = `${dir}/sweep_progress.json`
   const doneFile = `${dir}/.hams_ssh_done`
   const ch = alias && !inCluster ? runChannel(run) : null
-  const deadline = Date.now() + POLL_BUDGET_MS
+  const deadline = Date.now() + POLL_BUDGET_SEC * 1000
   let channelFailures = 0
   for (;;) {
     checkCancelled(run) // user stop lands within one gate interval (2 s)
@@ -1307,7 +1318,7 @@ async function waitForWorkerProgress(run, step, topo, staging) {
     }
     await new Promise((res) => setTimeout(res, timing.gateMs))
   }
-  return { ok: false, detail: `${topo}: the worker never wrote a progress marker under ${dir} within ${Math.round(POLL_BUDGET_MS / 60_000)} min — inspect the run dir directly (tail ssh_worker.log / errlog.txt; the gate watches sweep_progress.json and .hams_ssh_done)` }
+  return { ok: false, detail: `${topo}: the worker never wrote a progress marker under ${dir} within ${Math.round(POLL_BUDGET_SEC / 60)} min — inspect the run dir directly (tail ssh_worker.log / errlog.txt; the gate watches sweep_progress.json and .hams_ssh_done)` }
 }
 
 // The remote chains' exec/transfer channel — the shared channel matrix

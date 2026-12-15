@@ -71,13 +71,13 @@ import { seedProjectPlotly } from './core/report_render.js'
 import { progressPayload, progressSummaryPayload, progressFence } from './server/progress.js'
 import { progressRemotePayload } from './server/progressRemote.js'
 import { registerTools } from './tool.js'
-import { batchTools } from './tools/batch.js'
+import { batchTools, loadBatchTimingSync } from './tools/batch.js'
 import { genReportTools } from './tools/gen_report.js'
 import { selfcheckTools, runSelfcheckAction } from './tools/selfcheck.js'
 import { safeTrashTool } from './tools/trash.js'
 import { automationTools } from './tools/automation.js'
 import { readAutomations, runAutomation, updateAutomation, analyzeAutomation, deleteAutomation, ensureDefaultAutomation, commandFileMeta, readRunStatus, readRunMemory } from './core/automation.js'
-import { analyzeSelfcheck } from './core/selfcheck.js'
+import { analyzeSelfcheck, loadSelfcheckTimingSync } from './core/selfcheck.js'
 import { registerSkills } from './skills.js'
 
 export const name = 'dsh-harnessams'
@@ -124,6 +124,10 @@ export function toolDefinitions(ctx = {}) {
 // config_automation + run_automation + local_exec (the automation trio).
 
 export function apply(ctx) {
+  // Seed the runtime cadence from ~/.dsh/harnessams.json before the tool
+  // descriptions render (the wait/window values embed there).
+  loadBatchTimingSync()
+  loadSelfcheckTimingSync()
   // The report viewer's own listener (server/dashorigin.js): bound to the web
   // server's address, started on first use by /api/dash-base, closed with the
   // plugin. Nothing listens until a dashboard asks for it.

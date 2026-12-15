@@ -29,15 +29,13 @@ import { readJob, pollCommand, parsePollOutput } from '../core/batch.js'
 import { resolveRemoteDir } from '../lib/remotepath.js'
 import { resolveMachine, buildChannel } from '../channel/remote.js'
 import { isLiveSubmit } from '../core/bgsubmit.js'
+import { readProgressRemoteConfig } from '../core/globalstore.js'
 
-const CACHE_TTL_MS = 4_000
-const CACHE_MAX = 64
-const POLL_TIMEOUT_MS = 10_000
 const remoteCache = new Map() // resolved runDir -> { ts, promise }
 
 // One remote poll, uncached. Never rejects — every failure becomes the
 // unreachable shape the client renders as "keep last frame + note".
-async function pollRemoteJob(ctx, runDir, job) {
+async function pollRemoteJob(ctx, runDir, job, timeoutMs) {
   try {
     // lsf asks bjobs; the detached launches (ssh, out-of-cluster local) read
     // the progress files alone
@@ -56,7 +54,7 @@ async function pollRemoteJob(ctx, runDir, job) {
     const channel = buildChannel(ctx, { alias, inCluster: job.cluster_env === 'in-cluster' })
     const exec = channel.exec
     const remoteDir = resolveRemoteDir(remoteRoot, job.remote_dir)
-    const r = await exec(pollCommand({ remoteDir, jobId, scheduler }), { timeoutMs: POLL_TIMEOUT_MS })
+    const r = await exec(pollCommand({ remoteDir, jobId, scheduler }), { timeoutMs })
     if (!r.ok) {
       return { remote: true, unreachable: true, run_dir: runDir,
         error: String(r.stderr || r.stdout || r.text || 'remote poll failed').slice(0, 400) }
@@ -115,11 +113,12 @@ export async function progressRemotePayload(ctx, runDir, callId) {
       return { remote: true, run_dir: dir, ...live.frame }
     }
   }
+  const cfg = await readProgressRemoteConfig()
   const hit = remoteCache.get(key)
-  if (hit && Date.now() - hit.ts < CACHE_TTL_MS) return hit.promise
-  const promise = pollRemoteJob(ctx, dir, job)
+  if (hit && Date.now() - hit.ts < cfg.cache_ttl_sec * 1000) return hit.promise
+  const promise = pollRemoteJob(ctx, dir, job, cfg.poll_timeout_sec * 1000)
   remoteCache.set(key, { ts: Date.now(), promise })
-  if (remoteCache.size > CACHE_MAX) {
+  if (remoteCache.size > cfg.cache_max) {
     // Insertion-order prune: drop the oldest entry (first Map key).
     remoteCache.delete(remoteCache.keys().next().value)
   }

@@ -73,7 +73,7 @@ function countPointMetas(dir) {
 // One run directory, normalized for the card / the local poll branch. Source
 // ladder: sweep_progress.json (live counters, may lack `simulator` in
 // pre-2026-10 files) -> .worker_started (worker announced total_points, first
-// progress tick still ~30 s out) -> .batch_job.json (a batch was submitted for
+// progress tick still ~10 s out) -> .batch_job.json (a batch was submitted for
 // this run dir — the immediate 0/N first frame while everything still lives
 // elsewhere, §4.1) -> sweep_config.json (assembled but never run) -> nothing
 // readable.

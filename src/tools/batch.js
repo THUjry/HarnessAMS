@@ -97,6 +97,8 @@ import {
 } from '../core/batch.js'
 import { markScriptsSynced, scriptsSyncKey, scriptsSynced, scriptsTreeFingerprint } from '../core/scriptSync.js'
 import { clearBatchWatch, getBatchWatch, registerBatchWatch, supersedeBatchWatch } from '../core/batchwatch.js'
+import { readTimingConfig, readTimingConfigSync } from '../core/globalstore.js'
+import limits from '../limits.js'
 
 // The fixed light-result set a terminal poll pulls straight down (2026-11-23:
 // poll absorbed fetch — no includes, no archive; raw psf/sp data stays remote
@@ -112,11 +114,53 @@ function runDirOf(ctx, exec, args) {
   return resolveDir(anchored ?? args.run_dir)
 }
 
-// The re-poll gap shared by batch_poll's wait_sec loop and the background
-// watcher (§4.1). 5 s keeps the session card's data as fresh as its own
-// polling cadence — the card reads this call's published frames
-// (core/pollframes.js), so the tick gap IS the card's freshness.
-const WAIT_GAP_MS = 5_000
+// Runtime timing (all values sourced from ~/.dsh/harnessams.json timing.*_sec,
+// converted to ms at the boundary; the defaults mirror globalstore.js). The
+// re-poll gap shared by batch_poll's wait_sec loop and the background watcher
+// (§4.1). watchCapMs is the background watcher's window: it retires with the
+// latest counts when it ends, and the job itself runs on.
+const TIMING_DEFAULTS = {
+  waitGapMs: 5_000, bridgeGapMs: 1_000, secMs: 1000,
+  watchCapMs: 1_200_000, turnBudgetMs: 1_200_000, tickBudgetMs: 30_000,
+  waitSecCapSec: 600,
+}
+const timing = { ...TIMING_DEFAULTS, watchCapSec: 1200, turnBudgetSec: 1200 }
+const testTimingOverrides = new Set()
+
+export function setBatchTimingForTest(t = {}) {
+  for (const k of Object.keys(TIMING_DEFAULTS)) {
+    if (Number.isFinite(t[k]) && t[k] > 0) {
+      timing[k] = t[k]
+      testTimingOverrides.add(k)
+    }
+  }
+}
+
+// Apply the timing section from the global store (seconds -> ms). Values a
+// test overrode stay untouched, so the seams hold across refreshes.
+function applyTimingConfig(cfg) {
+  const mapping = {
+    waitGapMs: cfg.poll_gap_sec * 1000,
+    bridgeGapMs: cfg.bridge_gap_sec * 1000,
+    watchCapMs: cfg.watch_cap_sec * 1000,
+    turnBudgetMs: cfg.poll_turn_budget_sec * 1000,
+    tickBudgetMs: cfg.tick_budget_sec * 1000,
+    waitSecCapSec: cfg.wait_sec_cap_sec,
+  }
+  for (const [k, v] of Object.entries(mapping)) {
+    if (!testTimingOverrides.has(k) && Number.isFinite(v) && v > 0) timing[k] = v
+  }
+  timing.watchCapSec = cfg.watch_cap_sec
+  timing.turnBudgetSec = cfg.poll_turn_budget_sec
+}
+
+export function loadBatchTimingSync() {
+  applyTimingConfig(readTimingConfigSync())
+}
+
+export async function refreshBatchTiming() {
+  applyTimingConfig(await readTimingConfig())
+}
 
 // Abortable gap for the wait loops (§3.7): sleeps up to `ms`, but wakes the
 // moment `signal` aborts so the tool call settles at once when the session
@@ -133,7 +177,7 @@ function sleepAbortable(ms, signal) {
 }
 
 // The wait_sec loop shared by the local and remote poll branches (§4.1):
-// re-tick every WAIT_GAP_MS until a terminal state or the deadline, the LAST
+// re-tick every poll gap until a terminal state or the deadline, the LAST
 // frame winning; a §3.7 abort wakes the gaps at once (polling is read-only —
 // nothing to clean up). `waitSec` 0 keeps the single-snapshot contract.
 // `gapMs` overrides the cadence for ticks that cost no remote call.
@@ -151,37 +195,13 @@ async function pollUntilTerminal({ waitSec, signal, isTerminal, tick, gapMs = ti
   return frame
 }
 
-// batch_poll's bridge over a background submit still in its provisional
-// `submitting` state: the tick is a local job-file read (zero ssh), so it
-// runs tighter than the remote WAIT_GAP_MS.
-const BRIDGE_GAP_MS = 1_000
-
-// Wait-loop timing, live: the two re-poll gaps and the length of one wait_sec
-// second — the production cadence, replaceable so the test suite never sits
-// through real seconds (setBatchTimingForTest). The wait_sec cap stays.
-// watchCapMs is the background watcher's window: it retires with the latest
-// counts when it ends, and the job itself runs on.
-const WATCH_CAP_MIN = 20
-// A blocking poll may not START once its turn is this old: a turn spent
-// waiting is a wasted turn, and the watcher's notice reopens the work later
-// (the batch_poll note).
-const POLL_TURN_BUDGET_MIN = 20
 // A watcher gives up on a batch it could not read this many checks running.
-const WATCH_MAX_FAILED_CHECKS = 3
-// One remote check's own budget (the poll exec timeout): the longest a
-// snapshot poll waits for a watcher's first frame.
-const TICK_BUDGET_MS = 30_000
+const WATCH_MAX_FAILED_CHECKS = limits.watch_max_failed_checks
 
-const timing = {
-  waitGapMs: WAIT_GAP_MS, bridgeGapMs: BRIDGE_GAP_MS, secMs: 1000,
-  watchCapMs: WATCH_CAP_MIN * 60_000, turnBudgetMs: POLL_TURN_BUDGET_MIN * 60_000,
-  tickBudgetMs: TICK_BUDGET_MS,
-}
-export function setBatchTimingForTest(t = {}) {
-  for (const k of ['waitGapMs', 'bridgeGapMs', 'secMs', 'watchCapMs', 'turnBudgetMs', 'tickBudgetMs']) {
-    if (Number.isFinite(t[k]) && t[k] > 0) timing[k] = t[k]
-  }
-}
+// The configured watch window in whole seconds (the notice text and the tool
+// descriptions carry it; the timer uses timing.watchCapMs).
+const watchCapSec = () => timing.watchCapSec
+
 
 // Turn starts, by session id: `batchTools` subscribes to the host's
 // session/event stream once (the dsh-tool-jobs precedent) and notes every
@@ -203,7 +223,7 @@ export function resetBatchTurnBudgetForTest() { turnStarts.clear() }
 // "Max points per scan" field, defaulting to 100. Fail-open — a missing
 // session entry or an unreadable store never blocks a submit. `projectPath`
 // is the session-resolved project root (§2.1: no walk-up from run_dir).
-const DEFAULT_MAX_POINTS_PER_SCAN = 100
+const DEFAULT_MAX_POINTS_PER_SCAN = limits.default_max_points_per_scan
 
 async function maxPointsPerScan(projectPath, sessionId) {
   try {
@@ -739,13 +759,13 @@ async function runBatchWatch({
         : `ssh_exec: kill the worker, its pid is in ${job.remote_dir}/.worker_started`
       watch.result = {
         ...await target.settle(frame),
-        hint: `the ${WATCH_CAP_MIN}-minute watch window is over and the job keeps running — `
+        hint: `the ${watchCapSec()}-second watch window is over and the job keeps running — `
           + `keep waiting with batch_poll {run_dir, wait_sec} or stop it as you judge (${stop})`,
       }
       handle.append(`${JSON.stringify(watch.result, null, 2)}\n`)
       return {
         status: 'completed',
-        detail: `watch window over after ${WATCH_CAP_MIN} min: ${watch.result.verdict} — the job keeps running`,
+        detail: `watch window over after ${watchCapSec()} s: ${watch.result.verdict} — the job keeps running`,
       }
     }
     await sleepAbortable(Math.min(timing.waitGapMs, left), signal)
@@ -1226,7 +1246,7 @@ function startBackgroundSubmit({
     run_dir: runDir,
     warnings,
     hint: 'staging and the launch run as a background job; its notice names the watcher that then '
-      + `reports the batch verdict (${WATCH_CAP_MIN} min window; a first failure is reported as soon as it `
+      + `reports the batch verdict (${watchCapSec()} s window; a first failure is reported as soon as it `
       + 'appears, then the final verdict) — keep working and wait for it; '
       + 'batch_poll {run_dir, wait_sec} only to wait in the foreground',
   }
@@ -1303,7 +1323,7 @@ async function runBackgroundSubmit({
     for (const w of noticeWarnings(launch.warnings, watch)) handle.append(`warning: ${w}\n`)
     handle.append(watch
       ? `watching ${launch.jobId}: background job ${watch.id} reports the verdict when the batch settles `
-        + `(${WATCH_CAP_MIN} min window; a first failure is reported at once)\n`
+        + `(${watchCapSec()} s window; a first failure is reported at once)\n`
       : 'no background watcher (the job registry refused it) — monitor with batch_poll\n')
     return { status: 'completed', detail: `${scheduler} job ${launch.jobId} ${launch.state}` }
   } catch (e) {
@@ -1356,7 +1376,7 @@ export function batchTools(ctx) {
       name: 'batch_submit',
       description: 'Submit a batch: stages the run dir + scripts, starts the worker, verifies startup, '
         + 'writes .batch_job.json, returns non-terminal. A background watcher reports the verdict '
-        + '(20 min window; a first failed point is reported at once, then the final '
+        + `(${watchCapSec()} s window; a first failed point is reported at once, then the final `
         + 'verdict): wait for its notice; batch_poll is the foreground wait. '
         + 'Scheduler semantics: the batch-sweep skill. '
         + 'Replay-safe (flock + markers; overwrite waives). Grid shaping: ONE sweep '
@@ -1389,6 +1409,7 @@ export function batchTools(ctx) {
         project: { type: 'string', description: 'Workspace override (default: this session)' },
       },
       async execute(args, exec) {
+        await refreshBatchTiming()
         const runDir = runDirOf(ctx, exec, args)
         // §3.7: the turn's abort signal (set by the host before the body
         // runs; fires when the session stop is pressed). It rides EVERY
@@ -1495,7 +1516,7 @@ export function batchTools(ctx) {
             : null
           if (watch) {
             local.hint = `background job ${watch.id} watches this batch and reports the verdict when it `
-              + `settles (${WATCH_CAP_MIN} min window; a first failure is reported at once) — wait for its notice; `
+              + `settles (${watchCapSec()} s window; a first failure is reported at once) — wait for its notice; `
               + 'batch_poll only to wait in the foreground'
           }
           return local
@@ -1595,9 +1616,9 @@ export function batchTools(ctx) {
       name: 'batch_poll',
       description: 'Wait for a batch in the FOREGROUND: call it only when nothing else is left to do — every '
         + 'submit already runs a background watcher that reports the verdict when the batch settles '
-        + '(20 min window; a batch with a failed point reports that first failure at once, then the final '
+        + `(${watchCapSec()} s window; a batch with a failed point reports that first failure at once, then the final `
         + 'verdict), so do other work and wait for that notice instead of polling. A blocking call '
-        + '(wait_sec > 0) is budgeted to the current turn: once the turn is 20 minutes old it fails and '
+        + `(wait_sec > 0) is budgeted to the current turn: once the turn is ${timing.turnBudgetSec} s old it fails and `
         + 'tells you to end the turn — the watcher notice resumes the work; force_wait: true blocks '
         + 'anyway, and wait_sec: 0 (snapshot) is always allowed. Returns one '
         + 'verdict line (all success, or n/N success with the first non-success point and the errlog path) '
@@ -1614,11 +1635,12 @@ export function batchTools(ctx) {
         remote_dir: { type: 'string', description: 'Remote dir override' },
         job_id: { type: 'string', description: 'Job id override' },
         scheduler: { type: 'string', enum: ['lsf', 'ssh', 'local'], description: 'lsf (default) = bjobs; ssh / out-of-cluster local = progress files; in-cluster local = run dir files' },
-        wait_sec: { type: 'integer', description: 'Blocking wait seconds, re-poll ~5 s apart (cap 600); 0 = snapshot' },
-        force_wait: { type: 'boolean', description: 'Block even past the turn\'s 20-minute poll budget (default: a blocking call fails once the turn is older)' },
+        wait_sec: { type: 'integer', description: `Blocking wait seconds, re-poll ~${Math.round(timing.waitGapMs / 1000)} s apart (cap ${timing.waitSecCapSec}); 0 = snapshot` },
+        force_wait: { type: 'boolean', description: `Block even past the turn's ${timing.turnBudgetSec} s poll budget (default: a blocking call fails once the turn is older)` },
         project: { type: 'string', description: 'Workspace override (default: calling session)' },
       },
       async execute(args, exec) {
+        await refreshBatchTiming()
         const runDir = runDirOf(ctx, exec, args)
         // §3.7: the turn's abort signal — rides every channel call and wakes
         // the wait_sec gaps, so the session stop settles a blocking poll at
@@ -1640,7 +1662,7 @@ export function batchTools(ctx) {
         // call is the window where the session card live-updates: the card
         // polls this call's published frames (core/pollframes.js) at its 5 s
         // client cadence, so the tick gap IS the card's freshness.
-        let waitSec = Math.max(0, Math.min(Number(args.wait_sec) || 0, 600))
+        let waitSec = Math.max(0, Math.min(Number(args.wait_sec) || 0, timing.waitSecCapSec))
         // Foreground budget (the POLL_TURN_BUDGET_MIN note): a blocking call
         // may not START once the current turn is older than the budget — the
         // turn should wrap up and the watcher's notice opens a fresh one.
@@ -1650,9 +1672,10 @@ export function batchTools(ctx) {
         if (waitSec > 0 && args.force_wait !== true) {
           const turnStart = sid !== null ? turnStarts.get(sid) : undefined
           if (turnStart !== undefined && Date.now() - turnStart > timing.turnBudgetMs) {
-            const minutes = Math.floor((Date.now() - turnStart) / 60_000)
-            throw new Error(`foreground poll budget exceeded: this turn started ${minutes} min ago `
-              + `(budget ${POLL_TURN_BUDGET_MIN} min) — write the next step into your plan and end the turn; `
+            const ageSec = Math.floor((Date.now() - turnStart) / 1000)
+            const budgetSec = timing.turnBudgetSec
+            throw new Error(`foreground poll budget exceeded: this turn started ${ageSec} s ago `
+              + `(budget ${budgetSec} s) — write the next step into your plan and end the turn; `
               + 'the background watcher\'s notice resumes the work. Pass wait_sec: 0 for a snapshot, '
               + 'or force_wait: true to block anyway')
           }

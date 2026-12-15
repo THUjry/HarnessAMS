@@ -1,5 +1,5 @@
 // Plugin-global store (§2.3, 2026-11-25): machine-scope facts that outlive any
-// one project. Three tenants:
+// one project. Five tenants:
 //   nodes   — the cluster toolchain pins a node MEASURED for any project (a
 //             green self-check pins them, see selfcheck.js finalize); the next
 //             fresh project on the same node prefills from here, so its
@@ -15,17 +15,46 @@
 //             within the window shows its check mark, past it the table says
 //             "not self-checked for > N min"; the console's display settings
 //             own the write face).
+//   timing  — the runtime cadence and tool timeouts, ALL IN SECONDS:
+//             poll_gap_sec / bridge_gap_sec / tick_budget_sec / watch_cap_sec /
+//             poll_turn_budget_sec / wait_sec_cap_sec / tool_timeout_sec.
+//             Every consumer reads its defaults from here; a hand-edit of the
+//             file changes the cadence without restarting the host.
+//   progress_remote — the remote progress endpoint knobs: cache_ttl_sec,
+//             cache_max, poll_timeout_sec.
 // Location: HARNESSAMS_GLOBAL_STORE (tests point it at a tmp file) ->
 // (DSH_HOME || ~/.dsh)/harnessams.json — the dsh-ssh.json neighborhood, NOT the
 // family workspace (that one is cleanable at any time). Every read is
 // fail-open (missing/corrupt = defaults); writes are read-modify-write,
 // atomic, idempotent, and small.
+import fs from 'node:fs'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
 import { atomicWrite, withFileLock } from '../lib/io.js'
 import { dshHome } from '../lib/paths.js'
 
 const DEFAULT_FRESH_MIN = 30
+
+// Runtime timing defaults (seconds). Every positive finite number accepted;
+// an invalid/absent key falls back to its own default without rejecting the
+// rest of the section.
+export const DEFAULT_TIMING = {
+  poll_gap_sec: 5,
+  bridge_gap_sec: 1,
+  tick_budget_sec: 30,
+  watch_cap_sec: 1200,
+  poll_turn_budget_sec: 1200,
+  wait_sec_cap_sec: 600,
+  tool_timeout_sec: 30,
+}
+const TIMING_KEYS = Object.keys(DEFAULT_TIMING)
+
+export const DEFAULT_PROGRESS_REMOTE = {
+  cache_ttl_sec: 4,
+  cache_max: 64,
+  poll_timeout_sec: 10,
+}
+const PROGRESS_REMOTE_KEYS = Object.keys(DEFAULT_PROGRESS_REMOTE)
 
 // The numpy tri-state both python-fact fields use (2026-11-25 ruling): "yes"
 // the interpreter imports numpy natively, "fallback" it does not but the staged
@@ -41,13 +70,31 @@ function storePath() {
 }
 
 function emptyStore() {
-  return { nodes: {}, local: null, display: { selfcheck_fresh_min: DEFAULT_FRESH_MIN } }
+  return {
+    nodes: {},
+    local: null,
+    display: { selfcheck_fresh_min: DEFAULT_FRESH_MIN },
+    timing: { ...DEFAULT_TIMING },
+    progress_remote: { ...DEFAULT_PROGRESS_REMOTE },
+  }
 }
 
 async function writeStore(store) {
   const p = storePath()
   await fsp.mkdir(path.dirname(p), { recursive: true })
   await atomicWrite(p, JSON.stringify(store, null, 2) + '\n')
+}
+
+function readPositive(raw, defaults, integer = false) {
+  const out = { ...defaults }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out
+  for (const key of Object.keys(defaults)) {
+    const v = Number(raw[key])
+    if (!Number.isFinite(v) || v <= 0) continue
+    if (integer && !Number.isInteger(v)) continue
+    out[key] = v
+  }
+  return out
 }
 
 export async function readGlobalStore() {
@@ -63,6 +110,8 @@ export async function readGlobalStore() {
     const m = Number(raw.display.selfcheck_fresh_min)
     if (Number.isFinite(m) && m >= 1 && m <= 1440) store.display.selfcheck_fresh_min = Math.round(m)
   }
+  store.timing = readPositive(raw.timing, DEFAULT_TIMING)
+  store.progress_remote = readPositive(raw.progress_remote, DEFAULT_PROGRESS_REMOTE, true)
   if (raw.nodes && typeof raw.nodes === 'object' && !Array.isArray(raw.nodes)) {
     for (const [k, v] of Object.entries(raw.nodes)) {
       if (!k || typeof k !== 'string' || !v || typeof v !== 'object') continue
@@ -87,6 +136,32 @@ export async function readGlobalStore() {
     if (facts.local_python_version || facts.local_python_path || facts.local_python_numpy) store.local = facts
   }
   return store
+}
+
+// Runtime timing section (seconds), fail-open defaults for every key.
+export async function readTimingConfig() {
+  return (await readGlobalStore()).timing
+}
+
+// Synchronous variants for plugin start (tool descriptions embed the window
+// values at registration); same fail-open defaults.
+function readRawSync() {
+  try { return JSON.parse(fs.readFileSync(storePath(), 'utf8')) } catch { return null }
+}
+
+export function readTimingConfigSync() {
+  const raw = readRawSync()
+  return readPositive(raw?.timing, DEFAULT_TIMING)
+}
+
+export function readProgressRemoteConfigSync() {
+  const raw = readRawSync()
+  return readPositive(raw?.progress_remote, DEFAULT_PROGRESS_REMOTE, true)
+}
+
+// Remote-progress endpoint knobs, fail-open defaults for every key.
+export async function readProgressRemoteConfig() {
+  return (await readGlobalStore()).progress_remote
 }
 
 // The remembered pins for one node key (the dsh-ssh machine_id, or an

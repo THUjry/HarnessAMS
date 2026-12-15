@@ -26,7 +26,7 @@ import { reconcileSettings } from '../core/reconcile.js'
 import { localEnvFacts, runLocalChecks } from '../core/checks.js'
 import { syncAgentsMd } from '../core/agentsmd.js'
 import { updateNodePins } from '../core/globalstore.js'
-import { startSelfcheck, getSelfcheck, stopSelfcheck } from '../core/selfcheck.js'
+import { startSelfcheck, getSelfcheck, stopSelfcheck, refreshSelfcheckTiming } from '../core/selfcheck.js'
 
 // Shared action runner: the tool def (agent-facing, resolves session/project
 // itself) and the /api/tool route (button-facing, project already resolved from
@@ -35,6 +35,7 @@ import { startSelfcheck, getSelfcheck, stopSelfcheck } from '../core/selfcheck.j
 // (the UI route) gets them as a blocked save. Returns { ok, ... } or
 // { error, code? }.
 export async function runSelfcheckAction(ctx, { sessionId, project, action, settings, runId, lang, source }) {
+  await refreshSelfcheckTiming()
   const warnings = []
   const withWarnings = (r) => (warnings.length && r && typeof r === 'object'
     ? { ...r, warnings: [...(r.warnings ?? []), ...warnings] }
