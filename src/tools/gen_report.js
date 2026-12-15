@@ -26,6 +26,7 @@ import { auxChartSpecs, chartSpecs, curveMids, genReportFromSpec, isMarkerSymbol
 import { exportFigs } from '../core/figs_export.js'
 import { anchorToolPath, resolveProjectTool } from '../core/project.js'
 import { effectiveSessionId } from '../subagent.js'
+import limits from '../limits.js'
 
 // --- report registration target: the calling session's HarnessAMS dashboard.
 // Since the task retirement (2026-11-19, §2.2) each DSH session carries its
@@ -40,8 +41,8 @@ import { effectiveSessionId } from '../subagent.js'
 // session entry through writeSessionConfig (atomic, defensive).
 
 const SESSIONS_DIR = '.harnessams'
-const MAX_REPORTS = 32 // same cap as the sidebar's writer (server/project.js)
-const MAX_NAME = 80 // same cap as the store's writer (server/project.js)
+const MAX_REPORTS = limits.max_reports
+const MAX_NAME = limits.max_name
 
 // The shared caller anchor: resolves the calling session's identity and the
 // CONFIG root (§2.1 — the session's project, or an explicit project argument;

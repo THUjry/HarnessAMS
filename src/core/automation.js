@@ -57,28 +57,29 @@ import { readSettingsAt, ensureTrashDir } from './settings.js'
 import { ensureAgentsMdTemplate } from './agentsmd.js'
 import { execRemote, callTool } from '../channel/remote.js'
 import { createDiagnosisSession } from './diagnose.js'
+import limits from '../limits.js'
 
 const STORE_DIR = '.harnessams'
 const AUTOMATION_FILE = 'automation.json'
 const COMMAND_DIR_NAME = 'automation'
 
-const MAX_NAME = 80
-const MAX_DESC = 2000
-const MAX_COMMANDS = 64
-const MAX_CONTENT = 100_000
+const MAX_NAME = limits.max_name
+const MAX_DESC = limits.max_desc
+const MAX_COMMANDS = limits.max_commands
+const MAX_CONTENT = limits.max_content
 // per-command remote budget: execRemote turns it into `timeout -s KILL <N>s
 // sh -c <command>` remotely, so exit 137 = the deadline, not a failure
 const COMMAND_TIMEOUT_MS = 120_000
 // stdout/stderr kept per result (the payload rides tool results and the
 // sidebar's run dialog — megabyte dumps help nobody)
-const MAX_OUTPUT = 20_000
+const MAX_OUTPUT = limits.max_output
 // analysis-prompt caps (buildAutomationPrompt): entries and per-field text —
 // the same size discipline diagnose.js applies to the self-check prompt
-const MAX_PROMPT_ENTRIES = 12
-const MAX_PROMPT_TEXT = 1500
+const MAX_PROMPT_ENTRIES = limits.max_prompt_entries
+const MAX_PROMPT_TEXT = limits.max_prompt_text
 // A command file over this many lines warns: its content rides every run, so
 // heavy material belongs on the server and the file just references it.
-const OVERSIZE_LINES = 50
+const OVERSIZE_LINES = limits.oversize_lines
 // The bundled skill that documents the upload-heavy-content-to-the-server
 // workflow (src/skills/automation). A name landing here appends
 // "see the <name> skill" to the oversize warning.
@@ -87,7 +88,7 @@ const HEAVY_COMMAND_SKILL = 'automation'
 // One command .txt name: a single printable-ASCII segment ending in .txt.
 // The library is FLAT under .harnessams/automation/ — no subdirectories, no
 // traversal: the name is both the reference key and the file name.
-const COMMAND_FILE_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}\.txt$/
+const COMMAND_FILE_RE = new RegExp(`^[A-Za-z0-9][A-Za-z0-9._-]{0,${MAX_NAME - 1}}\\.txt$`)
 
 // Automation key: creating session id (SESSION_ID_RE shape) + 12-digit stamp
 // + optional numeric collision suffix.
@@ -497,7 +498,7 @@ export async function deleteAutomation(workspacePath, { key }) {
 const RUN_MEMORY = new Map()
 // A terminal entry carries the whole result payload, so the table needs a
 // ceiling: without one every task ever run in the process stayed resident.
-const RUN_MEMORY_MAX = 100
+const RUN_MEMORY_MAX = limits.run_memory_max
 
 function runMemoryKey(workspacePath, key) {
   // the same project spelled with another casing or separator variant is the

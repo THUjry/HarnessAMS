@@ -23,6 +23,7 @@
     "tool.js",
     "skills.js",
     "subagent.js",
+    "limits.js",
     "skills/",
     "icon.png",
     "cordis.patch.yml",

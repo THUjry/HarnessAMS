@@ -13,14 +13,15 @@
 // Deliberately PRIVATE: no ctx service key and no model tool is registered for
 // this — other plugins cannot route through it (by design).
 import { randomUUID } from 'node:crypto'
+import limits from '../limits.js'
 
 // Prompt-size guards: a check run can carry wide tables, but the diagnosis
 // agent only needs the failure signals — cap entries and text so the prompt
 // stays a few KB even for a 30-row bjobs listing.
-const MAX_FAILED_ENTRIES = 8
-const MAX_TEXT_CHARS = 1500
-const MAX_RAW_LINES = 20
-const MAX_RAW_LINE_CHARS = 300
+const MAX_FAILED_ENTRIES = limits.max_failed_entries
+const MAX_TEXT_CHARS = limits.max_text_chars
+const MAX_RAW_LINES = limits.max_raw_lines
+const MAX_RAW_LINE_CHARS = limits.max_raw_line_chars
 
 const cap = (s, n) => {
   const t = String(s ?? '')

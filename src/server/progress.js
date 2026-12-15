@@ -1,7 +1,7 @@
 // Read-only progress surface behind the session tool cards (client.js SimToolCard,
 // the tool.call.toolview slot): one run directory's sweep_progress.json
 // (/api/progress) and the cross-batch project summary (/api/progress-summary).
-// Pure file reads — the sweep worker rewrites sweep_progress.json every ~30 s
+// Pure file reads — the sweep worker rewrites sweep_progress.json every ~10 s
 // and drops one NN/point_meta.json per finished point; nothing here starts or
 // stops a simulation. Paths are fenced (progressFence below): the card passes
 // its sessionId (added to the toolview owner via
@@ -16,12 +16,13 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { sessionProject } from '../core/project.js'
 import { readRunProgress, projectRootOf } from '../core/progress_files.js'
+import limits from '../limits.js'
 
 // The single-run ladder readers live in ../core/progress_files.js — the
 // single implementation, shared with the batch tools' local poll branch and
 // the remote poll card (consumers import it there directly).
 
-const MAX_BATCHES = 64
+const MAX_BATCHES = limits.max_batches
 
 function statDir(p) {
   return fs.statSync(p, { throwIfNoEntry: false })

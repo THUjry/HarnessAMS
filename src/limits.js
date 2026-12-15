@@ -1,0 +1,32 @@
+// The single source of capacity limits. Every limit is a positive integer.
+// Kept as one plain JS module (no JSON import / loader layer): the values
+// ship with the package and change in this file only.
+export default {
+  max_name: 400,
+  max_reports: 100,
+  max_session_entries: 1000,
+  max_report_path: 1000,
+  max_desc: 10000,
+  max_commands: 256,
+  max_content: 1000000,
+  max_output: 100000,
+  max_prompt_entries: 32,
+  max_prompt_text: 4000,
+  oversize_lines: 200,
+  run_memory_max: 500,
+  max_batches: 256,
+  store_max: 256,
+  max_entries: 1000,
+  max_failed_entries: 20,
+  max_text_chars: 4000,
+  max_raw_lines: 100,
+  max_raw_line_chars: 1000,
+  max_analyze_steps: 64,
+  max_runs: 32,
+  max_points_preview: 500,
+  max_walk: 128,
+  max_string_chars: 1000,
+  watch_max_failed_checks: 3,
+  bg_submit_concurrency: 3,
+  default_max_points_per_scan: 100,
+}

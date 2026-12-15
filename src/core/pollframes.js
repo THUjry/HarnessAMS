@@ -13,7 +13,9 @@
 // (the core/progress_files.js precedent).
 // (covered by tests/pollframes.test.mjs — the store contract; the write and
 // read sides by tests/batch.test.mjs and tests/progress.test.mjs)
-const STORE_MAX = 64
+import limits from '../limits.js'
+
+const STORE_MAX = limits.store_max
 const frames = new Map() // callId -> { ts, runDir, frame }
 
 export function setPollFrame(callId, runDir, frame) {

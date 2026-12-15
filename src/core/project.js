@@ -19,6 +19,7 @@ import { ensureAgentsMdTemplate } from './agentsmd.js'
 import { ensureTrashDir } from './settings.js'
 import { validateCheckParams } from './checkparams.js'
 import { atomicWrite } from '../lib/io.js'
+import limits from '../limits.js'
 
 // Resolve the workspace (project) a session belongs to. The registry's sessionIds
 // projection is canonical-cwd based; the return value mirrors the DSH workspace record,
@@ -45,10 +46,10 @@ export function sessionProject(registry, sessionId) {
 
 const STORE_DIR = '.harnessams'
 const SESSIONS_FILE = 'sessions.json'
-const MAX_SESSION_ENTRIES = 200
-const MAX_NAME = 80
-const MAX_REPORTS = 32
-const MAX_REPORT_PATH = 400
+const MAX_SESSION_ENTRIES = limits.max_session_entries
+const MAX_NAME = limits.max_name
+const MAX_REPORTS = limits.max_reports
+const MAX_REPORT_PATH = limits.max_report_path
 export const SESSION_ID_RE = /^[\w-]{1,128}$/
 
 // Tool-facing project resolution (§2.1 shared helper, extracted from the

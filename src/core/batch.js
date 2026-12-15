@@ -31,6 +31,7 @@ import { listPyTree, listAssets } from './scriptStage.js'
 import { shq } from '../channel/remote.js'
 import { normalizeRemoteRoot, sanitizeRel } from '../lib/remotepath.js'
 import { atomicWriteSync } from '../lib/io.js'
+import limits from '../limits.js'
 
 // Worker scripts root (see the header comment). `projectRoot` is the
 // session-resolved project root (§2.1: no ancestor walk-up from a run
@@ -469,10 +470,10 @@ export function parsePollOutput(text, { total } = {}) {
 
 // Per-point digest carried on every poll frame (2026-11-23: poll is the only
 // retrieval face — the model needs each point's params/status without pulling
-// the per-point meta files). Bounded to the worker's own 100-point cap.
+// the per-point meta files). Bounded by limits.max_points_preview.
 function trimPoints(points) {
   if (!Array.isArray(points)) return null
-  return points.slice(0, 100).map((p) => (p && typeof p === 'object') ? {
+  return points.slice(0, limits.max_points_preview).map((p) => (p && typeof p === 'object') ? {
     index: p.index ?? null,
     point_name: p.point_name ?? null,
     status: p.status ?? null,

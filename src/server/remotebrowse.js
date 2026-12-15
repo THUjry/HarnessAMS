@@ -22,8 +22,9 @@
 // root before the saved one, closing the window where the loading header
 // showed the staged root while the server listed $HOME.
 import { execRemote, shq, resolveMachine, lookupMachine } from '../channel/remote.js'
+import limits from '../limits.js'
 
-const MAX_ENTRIES = 200
+const MAX_ENTRIES = limits.max_entries
 
 // POSIX dirname over a normalized absolute remote path ("/" has no parent).
 export function remoteParent(dir) {

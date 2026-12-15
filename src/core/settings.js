@@ -31,6 +31,7 @@ import { ensureAgentsMdTemplate } from './agentsmd.js'
 import { getNodePins, getLocalFacts } from './globalstore.js'
 import { PKG_ROOT } from '../lib/paths.js'
 import { atomicWrite, parseJsonBom } from '../lib/io.js'
+import limits from '../limits.js'
 
 const STORE_DIR = '.harnessams'
 const CONFIG_FILE = 'workspace_config.json'
@@ -59,7 +60,7 @@ export const NUMPY_STATES = ENUMS.local_python_numpy
 export const PY_FACT_KEYS = ['local_python_version', 'local_python_path', ...NUMPY_KEYS]
 
 // Stricter shared helper for the loose string facts (also used by the
-// AGENTS.md reconcile): non-empty trimmed string, <=400 chars, no control
+// AGENTS.md reconcile): non-empty trimmed string, <=limits.max_string_chars, no control
 // characters; null/'' → null.
 function normalizeLooseFact(value, key) {
   if (value == null || value === '') return { value: null, error: null }
@@ -67,7 +68,7 @@ function normalizeLooseFact(value, key) {
     return { value: null, error: `${key} must be a non-empty string or null` }
   }
   const norm = value.trim()
-  if (norm.length > 400) return { value: null, error: `${key} too long (max 400 chars)` }
+  if (norm.length > limits.max_string_chars) return { value: null, error: `${key} too long (max ${limits.max_string_chars} chars)` }
   if (/[\u0000-\u001F]/.test(norm)) return { value: null, error: `${key} must not contain control characters (it renders into the AGENTS.md yaml)` }
   return { value: norm, error: null }
 }
@@ -420,7 +421,7 @@ export function normalizePin(value, key) {
       + `${JSON.stringify(norm)}: a bare name resolves through whatever PATH the shell startup chain left behind — `
       + 'omit it (null keeps the default) or run the cluster-setup skill to harvest and verify the real path' }
   }
-  if (norm.length > 400) return { value: null, error: `${key} too long (max 400 chars)` }
+  if (norm.length > limits.max_string_chars) return { value: null, error: `${key} too long (max ${limits.max_string_chars} chars)` }
   if (norm.split('/').includes('..')) return { value: null, error: `${key} must not contain ".."` }
   if (norm.endsWith('/') || !/^\/[A-Za-z0-9._+@/-]+$/.test(norm)) {
     return { value: null, error: `${key} must name the executable file — absolute, ASCII, no spaces or shell characters `
@@ -452,7 +453,7 @@ export function validateSettingValue(key, value) {
     }
     const norm = value.trim().replace(/\\/g, '/')
     if (!norm.startsWith('/')) return { value: null, error: 'remote_root must be an absolute remote path (starts with "/")' }
-    if (norm.length > 400) return { value: null, error: 'remote_root too long (max 400 chars)' }
+    if (norm.length > limits.max_string_chars) return { value: null, error: `remote_root too long (max ${limits.max_string_chars} chars)` }
     if (norm.split('/').includes('..')) return { value: null, error: 'remote_root must not contain ".."' }
     return { value: norm.replace(/\/+$/, '') || '/', error: null }
   }
@@ -461,7 +462,7 @@ export function validateSettingValue(key, value) {
       return { value: null, error: 'selfcheck_remote_dir is required (a path relative to remote_root, or absolute)' }
     }
     const norm = value.trim().replace(/\\/g, '/')
-    if (norm.length > 400) return { value: null, error: 'selfcheck_remote_dir too long (max 400 chars)' }
+    if (norm.length > limits.max_string_chars) return { value: null, error: `selfcheck_remote_dir too long (max ${limits.max_string_chars} chars)` }
     if (norm.split('/').includes('..')) return { value: null, error: 'selfcheck_remote_dir must not contain ".."' }
     return { value: norm, error: null }
   }
