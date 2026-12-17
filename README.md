@@ -130,7 +130,7 @@ dsh --profile web
 Once DSH is up (skip the login), click "Add plugin" in the top-right corner of the plugins page and enter these three, one after another:
 
 ```
-@linxin666/dsh-ssh@0.4.26
+@linxin666/dsh-ssh@0.4.28
 https://github.com/THUjry/dsh-harnessams-SmartAnaSim
 https://github.com/THUjry/HarnessAMS#path:src
 ```

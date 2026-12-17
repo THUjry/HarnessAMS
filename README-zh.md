@@ -130,7 +130,7 @@ dsh --profile web
 DSH 启动后（跳过登录），点插件页右上角的「添加插件」，依次输入下面三条：
 
 ```
-@linxin666/dsh-ssh@0.4.26
+@linxin666/dsh-ssh@0.4.28
 https://github.com/THUjry/dsh-harnessams-SmartAnaSim
 https://github.com/THUjry/HarnessAMS#path:src
 ```

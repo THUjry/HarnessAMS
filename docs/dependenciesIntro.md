@@ -9,7 +9,7 @@ Install steps are not here; see the [README's Install section](../README.md#inst
 | Component | Role | How it is brought in | How HarnessAMS consumes it |
 |---|---|---|---|
 | DSH (`@deepseek-ai/dsh`) | Host: agent runtime, model adaptation, tool and skill registration, Web UI, sessions, approval and sandbox | Global install (README Step 2), version `0.3.0-rc.3` | The registration seams `ctx.tools` / `ctx.skills` / `ctx.webServer` / `ctx.approval` / `ctx.shell`; `engines.dsh` exact-pins the same version |
-| `@linxin666/dsh-ssh` | Remote channel: host registry, credentials, connection pool (jump chains included), the four ssh tools | Installed into the same profile (README Step 3), version `0.4.26` | Consumed only through the DSH tool shell — `ssh_list` / `ssh_exec` / `ssh_upload` / `ssh_download`; **not a package dependency**, and if it is not installed at runtime there simply is no remote capability |
+| `@linxin666/dsh-ssh` | Remote channel: host registry, credentials, connection pool (jump chains included), the four ssh tools | Installed into the same profile (README Step 3), version `0.4.28` | Consumed only through the DSH tool shell — `ssh_list` / `ssh_exec` / `ssh_upload` / `ssh_download`; **not a package dependency**, and if it is not installed at runtime there simply is no remote capability |
 | HarnessAMS-SmartAnaSim | The simulation tool set: netlist pre-check, S-parameters, the Virtuoso round trip, post-run diagnostics, plus the sweep worker and the parsing scripts | Same profile (Step 3) or on its own | The tools register themselves (this repo does not proxy them); the sweep worker is distributed from its package directory; see [that repo's README](https://github.com/THUjry/dsh-harnessams-SmartAnaSim) |
 
 The three are separable: SmartAnaSim alone gives you the pure tool set; without dsh-ssh, local sweeps and reports still work and only the remote-scheduler tool surface is lost.
@@ -70,7 +70,7 @@ Three things easily misjudged at deployment:
 
 ### 2.6 Version pins and upgrades
 
-- The host version is pinned exactly at `0.3.0-rc.3`, and both first-party plugins pin the same version in `engines.dsh`; `@linxin666/dsh-ssh` is pinned at `0.4.26` (peer range `@deepseek-ai/dsh >=0.3.0-rc.1`, React 19 — **a peer mismatch makes it unloadable**).
+- The host version is pinned exactly at `0.3.0-rc.3`, and both first-party plugins pin the same version in `engines.dsh`; `@linxin666/dsh-ssh` is pinned at `0.4.28` (peer range `@deepseek-ai/dsh >=0.3.0-rc.3`, React 19 — **a peer mismatch makes it unloadable**).
 - Before upgrading, read the upstream release notes and then run the minimal regression: dev-mount plus UI injection, the sandbox, the write → pre-check → simulate → collect chain, and report generation.
 - Plugin update hints exist only on the web sidebar's **Plugins** page (one check on open, a batch check on manual refresh); there is no startup check or notification. A Git source (branch/tag) counts as non-updatable — switch the commit instead. The command `dsh plugin --profile web update <package>` forwards to pnpm verbatim.
 
@@ -220,7 +220,7 @@ The tool surface, the five pre-check families, the S-parameter chain, the Virtuo
 | Component | Pinned version | Symptom on mismatch |
 |---|---|---|
 | DSH host | `0.3.0-rc.3` | plugin row DISABLED (decided at startup, not an install error) |
-| dsh-ssh | `0.4.26` | peer mismatch → unloadable; the remote tool surface is absent |
+| dsh-ssh | `0.4.28` | peer mismatch → unloadable; the remote tool surface is absent |
 | Node.js | >= 24.22.3 or >= 26.13.1 | the host floor |
 | Python | 3.x (bring your own) | the sweep worker, the parsers and the self-check scripts cannot run |
 
@@ -229,5 +229,5 @@ The compatibility matrix and verified combinations are in `docs/compatibility.md
 ## 6. References
 
 - DSH upstream: repo `deepseek-ai/deepseek-harness`, docs site <https://deepseek-harness.github.io/deepseek-harness/>; architecture, Cordis, approval and sandbox are in `docs/architecture.md`, `docs/cordis-primer.md`, `docs/subsystems/approval.md` and `docs/subsystems/sandbox.md` respectively.
-- dsh-ssh: the packaged README of `@linxin666/dsh-ssh` 0.4.26 and its `lib/index.js` (the implementation basis for the connection chain, the pool and the defaults).
+- dsh-ssh: the packaged README of `@linxin666/dsh-ssh` 0.4.28 and its `lib/index.js` (the implementation basis for the connection chain, the pool and the defaults).
 - This repo: the README (install, tool surface, security), `docs/compatibility.md` (version matrix), `docs/decisions.md` (decisions and trade-offs) and `PUBLISH.md` (release runbook).
