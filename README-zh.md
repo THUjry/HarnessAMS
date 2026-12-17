@@ -96,7 +96,7 @@ Harness 自身的词汇：
 
 ### 环境要求
 
-- **本机**：Python 3；Node.js 与 Git；pnpm 与 DSH（宿主钉 `0.3.0-rc.2`）。
+- **本机**：Python 3；Node.js 与 Git；pnpm 与 DSH（宿主钉 `0.3.0-rc.3`）。
 - **集群侧**：可 SSH 连接；有 Spectre 及其 license；有 Python 3。
 - **集群内运行 DSH** 需要 glibc ≥ 2.28：老的 CentOS 7 不行，至少要 CentOS 8 / RHEL 8 及以上；不升级系统时单独升级 glibc 也是选项。
 
@@ -118,7 +118,7 @@ winget install --id Git.Git -e -s winget --accept-package-agreements --accept-so
 ```powershell
 Set-ExecutionPolicy -Scope CurrentUser -ExecutionPolicy RemoteSigned   # 脚本执行被策略拦住时才需要
 npm i -g pnpm
-npm i -g @deepseek-ai/dsh@0.3.0-rc.2
+npm i -g @deepseek-ai/dsh@0.3.0-rc.3
 ```
 
 **Step 3 · 启动 DSH，在插件页添加插件**：再开一个终端：
