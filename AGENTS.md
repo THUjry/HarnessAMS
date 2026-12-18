@@ -5,7 +5,7 @@
 ## What this repo owns
 
 - Package `dsh-harnessams` / row id `harnessams-top`; the aggregate bundle `dsh-harnessams-suite` is a pure patch package whose patch explicitly restates every member row (npm dependencies alone do not apply config layers).
-- `engines.dsh` locks the verified DSH version (currently `0.3.0-rc.3`); an exact pin that does not cover the running host gets the plugin row DISABLED at startup, dev-mount rows included. An upgrade requires re-running the minimal regression before updating `docs/compatibility.md`.
+- `engines.dsh` locks the verified DSH version (currently `0.3.0-rc.4`); an exact pin that does not cover the running host gets the plugin row DISABLED at startup, dev-mount rows included. An upgrade requires re-running the minimal regression before updating `docs/compatibility.md`.
 - Suite division (§1): this repo owns the managed scan methodology - the batch channel, the report and ops tools, the project self-check and the automation trio. SmartAnaSim is a pure standalone tool set and references no other plugin's tools anywhere in its surface; each package carries the skill for its own surface. The sweep worker scripts ship with SmartAnaSim: a fresh project's scripts root is the package install location recorded in the workspace config, and a config-explicit project-local root heals lazily at self-check start (§3.6). The self-check assembles its RC testbench in-process, so a project `script/` folder is not a convention.
 - What this repo does not do: no mirroring of other plugins' sources, no hosting of other plugins' patches, no overriding other plugins' config defaults in its own patch.
 
