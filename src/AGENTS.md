@@ -26,6 +26,7 @@ Imports point inward: `lib` <- `channel` / `core` <- `server` / `tools` <- `inde
 | `tool.js` | compiles the author-facing parameter DSL into the object-rooted JSON Schema the registry projects to the model; `required` may only be `true` (omit it for optional) |
 | `skills.js` | registers every `skills/<name>/SKILL.md` into the host `ctx.skills` catalog (name + description only, bodies load on demand through the host `skill` tool) |
 | `subagent.js` | subagent identity and per-session state policy; byte-identical mirror of the SmartAnaSim copy, which is the source of truth |
+| `limits.js` | the single JS capacity-limit table (no loader; change this file only) |
 
 ## `lib/`
 
@@ -42,7 +43,9 @@ Imports point inward: `lib` <- `channel` / `core` <- `server` / `tools` <- `inde
 | `localchannel.js` | in-cluster local channel: `bsub` / `bjobs` on this host, transfers are local copies, command execution goes through the official `ctx.shell` seam |
 | `remote.js` | the only dsh-ssh shell: the `callTool` batch-contract funnel plus `execRemote` (remote `timeout -s KILL` wrapper, exit 137 = deadline, suspected-MaxSessions hint, outer AbortSignal sized for the replays) |
 | `py.js` | host python channel: reads the SmartAnaSim service (`dshSmartAnaSim`) through `ctx.get` and trusts the answer; this package resolves no interpreter of its own |
-| `picker.js` + `picker.ps1` | the add-report picking surface: the plugin's own native file dialog (win32 spawns the PowerShell script), a manual absolute path, and the self-made directory listing as fallback |
+| `picker.js` + `windows/picker.ps1` | the add-report picking surface: the plugin's own native file dialog (win32 spawns the PowerShell script), a manual absolute path, and the self-made directory listing as fallback |
+| `linux/bash.js` | Linux bash executable resolution for the Linux interaction layer |
+| `windows/powershell.js` | Windows PowerShell 5.1 executable resolution for the dialog child |
 | `openlocal.js` | opens a report with the OS default application: a view action, never an execution surface (extension whitelist, existing regular file, quoting-safe characters, same-origin guard) |
 
 ## `core/`
@@ -69,7 +72,7 @@ Imports point inward: `lib` <- `channel` / `core` <- `server` / `tools` <- `inde
 | `report_render.js` | report HTML and data-JS templates plus the Node-side chart-spec builder |
 | `figs_export.js` | headless per-chart PNG export (jsdom + the bundled plotly + resvg) over the same chart specs |
 | `safetyrules.js` | the always-on pre-execute gate |
-| `globalstore.js` | plugin-global store (`~/.dsh/harnessams.json`): node toolchain pins, local facts, display settings |
+| `globalstore.js` | plugin-global store (`~/.dsh/harnessams.json`): node toolchain pins, local facts, display settings, and the `timing` / `progress_remote` configuration sections (duration strings, fail-open) |
 | `forkdetect.js` | fork detection from the child log's end-seed marker, without chasing the branch point |
 
 ## `server/`
@@ -151,4 +154,5 @@ The one function-to-test map of this package: each area maps to the test files t
 | Automation - `tools/automation.js`, `core/automation.js`: the task store, the shared command library, the sequential runner, `config_automation` / `run_automation` / `local_exec`, the in-memory run status | `tests/automation.test.mjs` |
 | `core/safetyrules.js`: the pre-execute red lines (ssh token, PDK string, `dsh-ssh.json`) | `tests/safetyrules.test.mjs` |
 | `client/noUI.js`: the bilingual copy dictionary, key usage parity, no escaped CJK code point in server modules | `tests/noui.test.mjs` |
+| `core/globalstore.js` and `limits.js`: global timing / progress_remote config sections, duration parsing, console row patch routes, capacity limits table | `tests/globalconfig.test.mjs` |
 | `client/client.js`, `assets/`: the first-run guide, the console sections, bilingual copy, vendored packages | `tests/guide.test.mjs` |
