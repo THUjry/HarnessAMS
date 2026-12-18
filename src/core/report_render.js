@@ -128,7 +128,6 @@ export function chartSpecs(rd) {
         x: p.x, y: (p.y && p.y[sk.name]) ? p.y[sk.name] : [],
         mode: 'lines', name: p.label,
         line: { width: 2, color: hslColor(pi, curves.points.length) },
-        marker: { size: 7, opacity: 0.3, color: hslColor(pi, curves.points.length), line: { width: 0 } },
         legendgroup: String(p.index), cliponaxis: false, connectgaps: false,
         hovertemplate: `${p.label}<br>${curves.x_signal}: %{x:.4g}<br>${disp}: %{y:.4g}<extra></extra>`,
       })))
@@ -318,9 +317,8 @@ function auxCurveSpec(c, ci) {
   })
   const traces = markerTraces.concat(series.map((s, si) => ({
     x: s.x, y: s.y,
-    mode: 'lines+markers', name: (typeof s.label === 'string' && s.label) || `series ${si}`,
+    mode: 'lines', name: (typeof s.label === 'string' && s.label) || `series ${si}`,
     line: { width: 2, color: hslColor(si, series.length), ...(s.dash ? { dash: s.dash } : {}) },
-    marker: { size: 7, opacity: 0.3, color: hslColor(si, series.length), line: { width: 0 } },
     hovertemplate: `${(typeof s.label === 'string' && s.label) || `series ${si}`}` +
       `<br>${xLabel}: %{x:.4g}<br>${yLabel}: %{y:.4g}<extra></extra>`,
   })))

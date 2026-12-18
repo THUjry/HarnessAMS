@@ -26,7 +26,7 @@ Conventions:
   - Worst match = max(S11,S22) at every frequency (symmetric chains only).
 
 Chart styling: Plotly 3.x, title font 20 / tick 16, height 480, margins
-t48/b60/l76/r40, lines+markers, cross-highlight via the graph-div events API.
+t48/b60/l76/r40, lines, cross-highlight via the graph-div events API.
 
 Usage:
   python gen_cascade_report.py <cascade_dir> [--out DIR] [--cells-base DIR]
@@ -643,7 +643,6 @@ function buildCharts() {
     const traces = RD.traces.map(t => ({
       x: F, y: t[METRIC_KEY[ci]], type: 'scatter', mode: 'lines', name: t.ctrl,
       line: { color: ctrlColor[t.ctrl], width: 2 },
-      marker: { size: 7, color: ctrlColor[t.ctrl], opacity: 0.3, line: { width: 0 } },
       cliponaxis: false,
       hovertemplate: `${t.ctrl}<br>%{x:.1f} GHz<br>${Y_LABELS[ci]}: %{y:.4f}<extra></extra>`,
     }));
@@ -651,7 +650,7 @@ function buildCharts() {
   }
   Plotly.newPlot('chart3', [{
     x: F, y: RD.ref_s21_db, type: 'scatter', mode: 'lines', name: '__REF__ (ref)',
-    line: { color: '#333', width: 3 }, marker: { size: 7, color: '#333', opacity: 0.3, line: { width: 0 } },
+    line: { color: '#333', width: 3 },
     hovertemplate: '__REF__<br>%{x:.1f} GHz<br>S21: %{y:.4f} dB<extra></extra>',
   }], baseLayout(TITLES[3], Y_LABELS[3], 480));
 
@@ -683,11 +682,11 @@ function buildCharts() {
   // Section 2b: RMS error vs frequency, dual axis (att error left, phase error right)
   Plotly.newPlot('chart-rms', [
     { x: F, y: RD.rms_att_db, type: 'scatter', mode: 'lines', name: 'RMS Δatt error',
-      line: { color: '#1f77b4', width: 2 }, marker: { size: 6, color: '#1f77b4', opacity: 0.5 },
+      line: { color: '#1f77b4', width: 2 },
       cliponaxis: false,
       hovertemplate: 'RMS att err<br>%{x:.1f} GHz<br>%{y:.4f} dB<extra></extra>' },
     { x: F, y: RD.rms_phase_deg, type: 'scatter', mode: 'lines', name: 'RMS Δphase error',
-      line: { color: '#d62728', width: 2, dash: 'dash' }, marker: { size: 6, color: '#d62728', opacity: 0.5 },
+      line: { color: '#d62728', width: 2, dash: 'dash' },
       cliponaxis: false, yaxis: 'y2',
       hovertemplate: 'RMS phase err<br>%{x:.1f} GHz<br>%{y:.3f} °<extra></extra>' },
   ], {

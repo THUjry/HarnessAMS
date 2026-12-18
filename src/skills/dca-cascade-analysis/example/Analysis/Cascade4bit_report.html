@@ -172,17 +172,16 @@ function buildLegend() {
 function buildCharts() {
   for (let ci = 0; ci < 3; ci++) {
     const traces = RD.traces.map(t => ({
-      x: F, y: t[METRIC_KEY[ci]], type: 'scatter', mode: 'lines+markers', name: t.ctrl,
+      x: F, y: t[METRIC_KEY[ci]], type: 'scatter', mode: 'lines', name: t.ctrl,
       line: { color: ctrlColor[t.ctrl], width: 2 },
-      marker: { size: 7, color: ctrlColor[t.ctrl], opacity: 0.3, line: { width: 0 } },
       cliponaxis: false,
       hovertemplate: `${t.ctrl}<br>%{x:.1f} GHz<br>${Y_LABELS[ci]}: %{y:.4f}<extra></extra>`,
     }));
     Plotly.newPlot(METRIC_CH[ci], traces, baseLayout(TITLES[ci], Y_LABELS[ci], 480));
   }
   Plotly.newPlot('chart3', [{
-    x: F, y: RD.ref_s21_db, type: 'scatter', mode: 'lines+markers', name: '0000 (ref)',
-    line: { color: '#333', width: 3 }, marker: { size: 7, color: '#333', opacity: 0.3, line: { width: 0 } },
+    x: F, y: RD.ref_s21_db, type: 'scatter', mode: 'lines', name: '0000 (ref)',
+    line: { color: '#333', width: 3 },
     hovertemplate: '0000<br>%{x:.1f} GHz<br>S21: %{y:.4f} dB<extra></extra>',
   }], baseLayout(TITLES[3], Y_LABELS[3], 480));
 
@@ -213,12 +212,12 @@ function buildCharts() {
 
   // Section 2b: RMS error vs frequency, dual axis (att error left, phase error right)
   Plotly.newPlot('chart-rms', [
-    { x: F, y: RD.rms_att_db, type: 'scatter', mode: 'lines+markers', name: 'RMS Δatt error',
-      line: { color: '#1f77b4', width: 2 }, marker: { size: 6, color: '#1f77b4', opacity: 0.5 },
+    { x: F, y: RD.rms_att_db, type: 'scatter', mode: 'lines', name: 'RMS Δatt error',
+      line: { color: '#1f77b4', width: 2 },
       cliponaxis: false,
       hovertemplate: 'RMS att err<br>%{x:.1f} GHz<br>%{y:.4f} dB<extra></extra>' },
-    { x: F, y: RD.rms_phase_deg, type: 'scatter', mode: 'lines+markers', name: 'RMS Δphase error',
-      line: { color: '#d62728', width: 2, dash: 'dash' }, marker: { size: 6, color: '#d62728', opacity: 0.5 },
+    { x: F, y: RD.rms_phase_deg, type: 'scatter', mode: 'lines', name: 'RMS Δphase error',
+      line: { color: '#d62728', width: 2, dash: 'dash' },
       cliponaxis: false, yaxis: 'y2',
       hovertemplate: 'RMS phase err<br>%{x:.1f} GHz<br>%{y:.3f} °<extra></extra>' },
   ], {
