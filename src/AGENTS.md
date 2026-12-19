@@ -16,7 +16,7 @@
 | `client/` | the browser half plus the non-UI copy dictionary |
 | root | entry, tool / skill registration infra, the byte-mirrored `subagent.js`, package data dirs |
 
-Imports point inward: `lib` <- `channel` / `core` <- `server` / `tools` <- `index.js`. `client/` is loaded by the host module loader as a classic script and imports nothing from the host half. A cycle is a defect: `core/agentsmd.js` takes its remote-path helpers from `lib/remotepath.js` instead of `core/batch.js` for exactly that reason.
+Imports point inward: `lib` <- `channel` / `core` <- `server` / `tools` <- `index.js`. `client/` is loaded by the host module loader as a classic script and imports nothing from the host half. A cycle is a defect: `core/agentsmd.js` takes its remote-path helpers from `lib/paths.js` instead of `core/batch.js` for exactly that reason.
 
 ## Root modules
 
@@ -33,8 +33,7 @@ Imports point inward: `lib` <- `channel` / `core` <- `server` / `tools` <- `inde
 | File | Role |
 |---|---|
 | `io.js` | the single implementation of the promisified `execFile`, the BOM-tolerant JSON readers and the atomic tmp+rename writers |
-| `paths.js` | package-location and host-home (`DSH_HOME`) primitives |
-| `remotepath.js` | POSIX remote path string logic, no fs and no channel |
+| `paths.js` | the path primitives: package location and host home (`DSH_HOME`), and the POSIX remote path string logic; no fs and no channel |
 
 ## `channel/`
 
@@ -76,7 +75,7 @@ Imports point inward: `lib` <- `channel` / `core` <- `server` / `tools` <- `inde
 
 | File | Role |
 |---|---|
-| `dashboard.js` | report file resolution and payloads: each report's own directory is the boundary, MIME by extension, realpath fence; an unknown session/report id is retried 3 x 50 ms before the 404 (the sidebar's store write can still be in flight) |
+| `dashboard.js` | report file resolution and payloads: each report's own directory is the boundary, MIME by extension, realpath fence; an unknown session/report id is retried 3 x 50 ms before the 404 (the sidebar's store write can still be in flight); and the packaged assets behind `/harnessams/assets/<name>` (whitelist by lookup, daily revalidation with a content+time ETag) plus the console's asset status (`assetsStatus`) |
 | `dashorigin.js` | the plugin-owned listener report documents are served from: the web server's bind address, an OS-chosen port, a per-process token leading the path, `Content-Security-Policy: sandbox allow-scripts`, no cookies, no request-header logging |
 | `machines.js` | read-only projection of the dsh-ssh host registry (`ssh_list`), no credentials |
 | `progress.js` | `/api/progress` and `/api/progress-summary` file reads behind the tool cards |
@@ -131,7 +130,7 @@ The one function-to-test map of this package: each area maps to the test files t
 | Write routes: cross-site and opaque-origin refusal, the JSON content-type gate | `tests/routesguard.test.mjs` |
 | `subagent.js`: the effective session id walk, seeded-chain inheritance, the byte-identical mirror guard | `tests/subagent.test.mjs` |
 | `skills.js` and the bundled skill bodies: catalog registration, resources, the smith-chart series fragment | `tests/skills.test.mjs` |
-| `lib/` (`io.js`, `paths.js`, `remotepath.js`) | `tests/lib.test.mjs` |
+| `lib/` (`io.js`, `paths.js`) | `tests/lib.test.mjs` |
 | `batch_submit` / `batch_poll` - `tools/batch.js`, `core/batch.js`, `core/batchstate.js`, `core/scriptTree.js`, `channel/remote.js`: scheduler matrix, submit contract, pre-check gate, wait_sec polling, abort contract, toolchain pin resolution, auto-naming, relative `run_dir` anchoring, background submit, the background watcher, the scripts sync marker, the launch-time clean slate, the startup-log tail, the worker scripts root | `tests/batch.test.mjs` |
 | `core/batchstate.js`: the callId-keyed in-flight frame store | `tests/pollframes.test.mjs` |
 | `core/progress_files.js`, `server/progress.js`, `server/progressRemote.js`: the run-directory reading ladder, project summaries, the `/api/progress*` endpoints | `tests/progress.test.mjs` |
@@ -145,11 +144,11 @@ The one function-to-test map of this package: each area maps to the test files t
 | `gen_sweep_report` / `register_report` - `tools/gen_report.js`, `core/report_render.js`, `core/figs_export.js`: rendering, registration, the PNG gate, the smith kind and aux charts, relative `spec` / `report_path` anchoring | `tests/report_inject.test.mjs` |
 | `server/dashboard.js`, `channel/picker.js`, `channel/openlocal.js`: report file resolution, pickers, open-local, the viewer-origin handout | `tests/dashboard.test.mjs` |
 | `server/dashorigin.js`: the report viewer listener (own origin, path token, sandbox CSP, lifecycle) | `tests/dashorigin.test.mjs` |
-| `server/machines.js`, `server/assets.js`, `core/checks.js`, `channel/remote.js`: the dsh-ssh host projection, the plotly asset status, local environment facts | `tests/server.test.mjs` |
+| `server/machines.js`, `server/dashboard.js` (the asset status), `core/checks.js`, `channel/remote.js`: the dsh-ssh host projection, the plotly asset status, local environment facts | `tests/server.test.mjs` |
 | `server/remotebrowse.js`: the remote directory browser | `tests/remotebrowse.test.mjs` |
 | `safe_trash` - `tools/trash.js`: round trip, fences, purge, empty, rollback | `tests/trash.test.mjs` |
 | Automation - `tools/automation.js`, `core/automation.js`: the task store, the shared command library, the sequential runner, `config_automation` / `run_automation` / `local_exec`, the in-memory run status | `tests/automation.test.mjs` |
 | `core/safetyrules.js`: the pre-execute red lines (ssh token, PDK string, `dsh-ssh.json`) | `tests/safetyrules.test.mjs` |
 | `client/noUI.js`: the bilingual copy dictionary, key usage parity, no escaped CJK code point in server modules | `tests/noui.test.mjs` |
 | `core/globalstore.js` and `limits.js`: global timing / progress_remote config sections, duration parsing, console row patch routes, capacity limits table | `tests/globalconfig.test.mjs` |
-| `client/client.js`, `assets/`: the first-run guide, the console sections, bilingual copy, vendored packages | `tests/guide.test.mjs` |
+| `client/client.js`, `assets/`, `server/dashboard.js` (the vendored list): the first-run guide, the console sections, bilingual copy, vendored packages | `tests/guide.test.mjs` |
