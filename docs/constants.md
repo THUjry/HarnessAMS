@@ -68,7 +68,7 @@ Every value is a positive integer; `src/limits.js` is the single JS-side table (
 | `oversize_lines` | `200` | Command-file line warning threshold |
 | `run_memory_max` | `500` | In-memory automation run statuses kept per process |
 | `max_batches` | `256` | Batches listed in `/api/progress-summary` |
-| `store_max` | `256` | In-flight poll frames kept by `core/pollframes.js` |
+| `store_max` | `256` | In-flight poll frames kept by `core/batchstate.js` |
 | `max_entries` | `1000` | Remote directory listing entries |
 | `max_failed_entries` | `20` | Failed steps kept in a diagnosis prompt |
 | `max_text_chars` | `4000` | Per-field text cap in a diagnosis prompt |
