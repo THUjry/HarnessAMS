@@ -88,7 +88,7 @@ export function defaultSettings() {
     // run records that sessionId); 'session' spawns a fresh diagnosis session
     // (the behavior before the key existed).
     selfcheck_end_action: 'session',
-    scheduler: 'lsf',
+    scheduler: 'ssh',
     simulator: 'spectre',
     // cluster toolchain pins (§7.1): absolute paths to the executables the
     // batch channel runs on the cluster side; null = unpinned, the bare
@@ -305,7 +305,7 @@ export async function readSettings(workspacePath) {
 // Settings at a KNOWN project root, synchronously (the batch tools' setup is
 // synchronous). No walk-up (§2.1): the caller resolved the project from the
 // calling session (or an explicit project argument). A missing or corrupt file
-// = the defaults (out-of-cluster, lsf).
+// = the defaults (out-of-cluster, ssh).
 export function readSettingsAt(projectRoot) {
   const base = path.resolve(String(projectRoot ?? '.'))
   try {

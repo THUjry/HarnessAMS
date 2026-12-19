@@ -23,7 +23,7 @@ import { toolDefinitions } from '../src/index.js'
 import { makeTool } from '../src/tool.js'
 import { syncAgentsMd } from '../src/core/agentsmd.js'
 import { buildSshCommand, buildSubmitCommand, nextSimDir, parsePollOutput, pluginAssets, pluginScripts, pollCommand, postSubmitCommand, scriptsRootWarning, simScriptsDir } from '../src/core/batch.js'
-import { isUsableScriptsRoot, packagedScriptsCandidates } from '../src/core/settings.js'
+import { isUsableScriptsRoot, packagedScriptsCandidates, readSettingsAt } from '../src/core/settings.js'
 import { resetBatchTurnBudgetForTest, setBatchTimingForTest } from '../src/tools/batch.js'
 import { callTool } from '../src/channel/remote.js'
 import {
@@ -125,6 +125,7 @@ function fetchRoute(progress, { probe = ['sweep_progress.json', 'errlog.txt'] } 
 
 const REMOTE_JOB = {
   machine_id: 'node1', remote_root: '/home/op/sim', remote_dir: '/home/op/sim/batch1', job_id: '777', total_points: 2,
+  scheduler: 'lsf',
 }
 
 // The ssh_* tool shell mock: structured values per the installed dsh-ssh
@@ -326,7 +327,13 @@ function makeSharedRoot() {
   return `/hams_ic_${process.pid}_${Date.now()}`
 }
 
-function tool(ctx, name) {
+// The fixture projects declare their scheduler explicitly; the batch tools'
+// omitted `scheduler` argument now defaults to ssh, so the harness fills an
+// omitted argument from the fixture project's settings (the way a model
+// following the consistency gate's hint submits). The queue-chain tests keep
+// testing the lsf chain; the omitted-argument fallback itself is exercised
+// with fillScheduler: false.
+function tool(ctx, name, { fillScheduler = true } = {}) {
   const def = toolDefinitions(ctx).find((d) => d.name === name)
   assert.ok(def, name)
   const t = makeTool(def)
@@ -336,7 +343,13 @@ function tool(ctx, name) {
   const proj = ctx.__fixtureProject
   if (!proj) return t
   const run = t.execute
-  t.execute = (args = {}, exec) => run({ project: proj, ...args }, exec)
+  t.execute = (args = {}, exec) => {
+    const merged = { project: proj, ...args }
+    if (fillScheduler && name === 'batch_submit' && merged.scheduler === undefined && merged.project) {
+      merged.scheduler = readSettingsAt(merged.project).scheduler
+    }
+    return run(merged, exec)
+  }
   return t
 }
 
@@ -1107,37 +1120,50 @@ test('pollCommand: the login-node run reads the batch progress files, never bjob
 test('a model call whose scheduler mismatches the project setting is rejected up front', async () => {
   // the project fixture says lsf; a pipeline call id (not the internal
   // funnel's hams-sim- prefix) asking for scheduler=ssh fails BEFORE anything
-  // is staged or uploaded — and the omitted scheduler defaults to lsf, so an
-  // ssh-configured project catches the silent default through the same gate
+  // is staged or uploaded — and the omitted scheduler defaults to ssh, so an
+  // lsf-configured project catches the silent default through the same gate
   const run = makeRunDir()
   try {
     const ctx = makeCtx()
-    await assert.rejects(tool(ctx, 'batch_submit').execute({
+    await assert.rejects(tool(ctx, 'batch_submit', { fillScheduler: false }).execute({
       run_dir: run, remote_dir: 'fore', remote_root: '/home/op/sim',
       worker: 'spectre/spectre_sweep_worker.py', scheduler: 'ssh',
     }, { callId: 'toolu-sched-mismatch', agent: { id: 'sess-sched' } }),
       /scheduler "ssh" does not match the project's scheduler setting "lsf"/)
     assert.equal(ctx.calls.length, 0, 'no ssh call left the mock')
 
-    const sshRoot = makeAnchoredProject('out-of-cluster', { scheduler: 'ssh' })
-    const ctx2 = makeCtx({ project: sshRoot })
-    await assert.rejects(tool(ctx2, 'batch_submit').execute({
-      run_dir: run, remote_dir: 'fore', remote_root: '/home/op/sim',
-      worker: 'spectre/spectre_sweep_worker.py', project: sshRoot,
+    // the omitted scheduler resolves to ssh: an lsf-configured project rejects it
+    // through the same gate before any remote call leaves
+    await assert.rejects(tool(ctx, 'batch_submit', { fillScheduler: false }).execute({
+      run_dir: makeRunDir(), remote_dir: 'fore', remote_root: '/home/op/sim',
+      worker: 'spectre/spectre_sweep_worker.py',
     }, { callId: 'toolu-sched-omit', agent: { id: 'sess-sched2' } }),
-      /scheduler "lsf" does not match the project's scheduler setting "ssh"/)
+      /scheduler "ssh" does not match the project's scheduler setting "lsf"/)
+    assert.equal(ctx.calls.length, 0)
 
-    // a login-node project (scheduler=local) catches the silent lsf default
+    // an ssh-configured project takes the omitted default as its own channel
+    const sshRoot = makeAnchoredProject('out-of-cluster', {
+      machine_id: 'node1', remote_root: '/home/op/sim', scheduler: 'ssh',
+    })
+    const ctx2 = makeCtx({ project: sshRoot })
+    const res = await tool(ctx2, 'batch_submit', { fillScheduler: false }).execute({
+      run_dir: makeRunDir({ under: sshRoot }), remote_dir: 'fore', remote_root: '/home/op/sim',
+      worker: 'spectre/spectre_sweep_worker.py',
+    }, { callId: 'toolu-sched-ssh', agent: { id: 'sess-sched3' } })
+    assert.equal(res.ok, true, JSON.stringify(res))
+    assert.equal(res.scheduler, 'ssh')
+
+    // a login-node project (scheduler=local) catches the silent ssh default
     // through the same gate; the explicit local call is the matching channel
     const localRoot = makeAnchoredProject('out-of-cluster', {
       machine_id: 'lab9', remote_root: '/home/op/sim', scheduler: 'local',
     })
     const ctx3 = makeCtx({ project: localRoot })
-    await assert.rejects(tool(ctx3, 'batch_submit').execute({
+    await assert.rejects(tool(ctx3, 'batch_submit', { fillScheduler: false }).execute({
       run_dir: run, remote_dir: 'fore', remote_root: '/home/op/sim',
       worker: 'spectre/spectre_sweep_worker.py', project: localRoot,
-    }, { callId: 'toolu-sched-local', agent: { id: 'sess-sched3' } }),
-      /scheduler "lsf" does not match the project's scheduler setting "local"/)
+    }, { callId: 'toolu-sched-local', agent: { id: 'sess-sched4' } }),
+      /scheduler "ssh" does not match the project's scheduler setting "local"/)
     assert.equal(ctx3.calls.length, 0, 'no ssh call left the mock')
   } finally {
     restoreEnv()
@@ -1307,6 +1333,7 @@ test('batch_poll reads the job file, reports completed, auto-fetches and breaks 
   try {
     fs.writeFileSync(path.join(run, '.batch_job.json'), JSON.stringify({
       machine_id: 'node1', remote_root: '/home/op/sim', remote_dir: '/home/op/sim/batch1', job_id: '777', total_points: 2,
+      scheduler: 'lsf',
     }))
     const ctx = makeCtx({ poll: { meta: 2, total: 2 } })
     const res = await tool(ctx, 'batch_poll').execute({ run_dir: run, wait_sec: 30 }, {})
@@ -1343,6 +1370,7 @@ test('batch_poll wait_sec: re-polls through a running batch until it settles', a
   try {
     fs.writeFileSync(path.join(run, '.batch_job.json'), JSON.stringify({
       machine_id: 'node1', remote_root: '/home/op/sim', remote_dir: '/home/op/sim/batch1', job_id: '777', total_points: 2,
+      scheduler: 'lsf',
     }))
     // first poll: 1/2 running; the ~10 s gap is clamped to the 1 s deadline,
     // so the second poll (scripted completed) runs ~1 s in and breaks the loop
@@ -1366,6 +1394,7 @@ test('batch_poll wait_sec: deadline returns the last (non-terminal) payload', as
   try {
     fs.writeFileSync(path.join(run, '.batch_job.json'), JSON.stringify({
       machine_id: 'node1', remote_root: '/home/op/sim', remote_dir: '/home/op/sim/batch1', job_id: '777', total_points: 2,
+      scheduler: 'lsf',
     }))
     const ctx = makeCtx({ pollSeq: [{ meta: 1, total: 2, status: 'running', bjobs: '777 RUN' }] })
     const res = await tool(ctx, 'batch_poll').execute({ run_dir: run, wait_sec: 1 }, {})
@@ -1454,6 +1483,7 @@ test('batch_poll publishes its frames to the in-flight store under exec.callId',
   try {
     fs.writeFileSync(path.join(run, '.batch_job.json'), JSON.stringify({
       machine_id: 'node1', remote_root: '/home/op/sim', remote_dir: '/home/op/sim/batch1', job_id: '777', total_points: 3,
+      scheduler: 'lsf',
     }))
     resetPollFramesForTest()
     // hold the FIRST poll reply so the call stays observably in flight

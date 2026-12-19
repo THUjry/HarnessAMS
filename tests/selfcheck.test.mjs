@@ -591,7 +591,7 @@ test('settings: defaults, validation, persistence, workspace section', async () 
   assert.deepEqual(defaultSettings(), {
     cluster_env: 'out-of-cluster', machine_id: null, remote_root: null,
     selfcheck_remote_dir: '.harnessams/selfcheck', selfcheck_end_action: 'session',
-    scheduler: 'lsf', simulator: 'spectre',
+    scheduler: 'ssh', simulator: 'spectre',
     remote_python: null, remote_spectre_cmd: null,
     local_python_version: null, local_python_path: null, local_python_numpy: null, remote_python_numpy: null,
   })
@@ -724,14 +724,14 @@ test('settings: defaults, validation, persistence, workspace section', async () 
   // hand-edited junk falls back per-key instead of breaking the Overview
   await fsp.writeFile(configPath(tmp), '{"settings":{"scheduler":"bogus","machine_id":"x","report_figs":true}}', 'utf8')
   const dirty = await readSettings(tmp)
-  assert.equal(dirty.settings.scheduler, 'lsf')
+  assert.equal(dirty.settings.scheduler, 'ssh')
   assert.equal(dirty.settings.machine_id, 'x')
   // unknown scheduler values (incl. "direct"/"none") fall back to
   // the default — no migration, no compat table
   await fsp.writeFile(configPath(tmp), '{"settings":{"scheduler":"none"}}', 'utf8')
-  assert.equal((await readSettings(tmp)).settings.scheduler, 'lsf')
+  assert.equal((await readSettings(tmp)).settings.scheduler, 'ssh')
   await fsp.writeFile(configPath(tmp), '{"settings":{"scheduler":"direct"}}', 'utf8')
-  assert.equal((await readSettings(tmp)).settings.scheduler, 'lsf')
+  assert.equal((await readSettings(tmp)).settings.scheduler, 'ssh')
   // a hand-edited invalid pin (a bare name) reads as UNPINNED — the
   // worker then runs under the bare default, never under junk; a valid pin
   // beside it survives
@@ -750,7 +750,7 @@ test('settings: defaults, validation, persistence, workspace section', async () 
   const legacy = (await readSettings(tmp)).settings
   assert.equal(legacy.selfcheck_remote_dir, '.harnessams/legacycheck')
   assert.ok(!('remote_dir' in legacy), 'the legacy key does not surface as a setting')
-  assert.equal(legacy.scheduler, 'lsf', 'the rest stays at defaults')
+  assert.equal(legacy.scheduler, 'ssh', 'the rest stays at defaults')
 })
 
 test('settings: declarePlotlyUrl adds the declaration surgically (seed-on-open policy)', async () => {
@@ -997,7 +997,7 @@ test('routes: GET project-settings defaults + the /api/tool funnel + guards', as
   assert.equal(put.code, 200, JSON.stringify(put.body))
   assert.ok(put.body.path.endsWith('AGENTS.md'))
   assert.equal((await readSettings(projectPath)).settings.machine_id, 'm1')
-  assert.equal((await readSettings(projectPath)).settings.scheduler, 'lsf')
+  assert.equal((await readSettings(projectPath)).settings.scheduler, 'ssh')
 
   // a PARTIAL settings payload merges over the STORED settings — an
   // agent pins one value without echoing the whole table, and every untouched
@@ -1302,7 +1302,7 @@ test('autoPin: a green run pins the MEASURED toolchain and remembers the node', 
     assert.equal(mem.remote_spectre_cmd, PIN_SPECTRE)
 
     // in-cluster LSF (no machine): the memory keys by the telemetry hostname
-    await writeSettings(ws, { ...defaultSettings(), cluster_env: 'in-cluster', remote_root: '/home/op/sim' })
+    await writeSettings(ws, { ...defaultSettings(), cluster_env: 'in-cluster', scheduler: 'lsf', remote_root: '/home/op/sim' })
     const run2 = {
       summary: { ok: true },
       _priv: {
@@ -1352,10 +1352,10 @@ test('reconcile: a SYNCED block adopts legal hand-edits; illegal rows warn (agen
     // a legal hand-edit: flip the yaml scheduler row
     const file = agentsMdPath(ws)
     const md = await fsp.readFile(file, 'utf8')
-    await fsp.writeFile(file, md.replace('  scheduler: "lsf"', '  scheduler: "ssh"'), 'utf8')
+    await fsp.writeFile(file, md.replace('  scheduler: "ssh"', '  scheduler: "lsf"'), 'utf8')
     const rec = await reconcileSettings(ws)
     assert.deepEqual(rec.adopted, ['scheduler'])
-    assert.equal((await readSettings(ws)).settings.scheduler, 'ssh', 'the hand-edit landed in the json')
+    assert.equal((await readSettings(ws)).settings.scheduler, 'lsf', 'the hand-edit landed in the json')
     assert.equal(rec.warnings.length, 0)
 
     // an illegal hand-edit: a bare-name interpreter pin
@@ -1376,16 +1376,16 @@ test('reconcile: a SYNCED block adopts legal hand-edits; illegal rows warn (agen
     assert.match(ov.warnings.join('\n'), /remote_python .*not adopted/)
 
     // null/absent rows never CLEAR a stored value (omission is rendering)
-    await fsp.writeFile(file, (await fsp.readFile(file, 'utf8')).replace('  scheduler: "ssh"\n', ''), 'utf8')
+    await fsp.writeFile(file, (await fsp.readFile(file, 'utf8')).replace('  scheduler: "lsf"\n', ''), 'utf8')
     await reconcileSettings(ws)
-    assert.equal((await readSettings(ws)).settings.scheduler, 'ssh', 'a deleted row does not clear the value')
+    assert.equal((await readSettings(ws)).settings.scheduler, 'lsf', 'a deleted row does not clear the value')
 
     // a hand-edit whose ADOPTED SET breaks the working-form rule is refused as
     // one combined problem: an in-cluster lsf project (root, no machine) whose
     // yaml cluster_env row is flipped to out-of-cluster lands on a form that
     // needs a machine it does not have — the json keeps in-cluster (user
     // blocked, agent warned) and the read-side overlay keeps it too
-    const formSettings = { ...defaultSettings(), cluster_env: 'in-cluster', remote_root: '/home/op/sim' }
+    const formSettings = { ...defaultSettings(), cluster_env: 'in-cluster', scheduler: 'lsf', remote_root: '/home/op/sim' }
     const wsForm = path.join(tmp, 'proj-form')
     await writeSettings(wsForm, formSettings)
     await syncAgentsMd({}, { project: { path: wsForm, title: 'P' }, settings: formSettings })
@@ -1877,7 +1877,7 @@ test('start guards: unknown machine / missing remote root', async () => {
     sessionId: 's1', project: { id: 'ws-local', path: projectPath, title: 'P' }, lang: 'en',
   })
   assert.equal(r.code, 409)
-  assert.match(r.error, /remote_root is required for cluster_env=out-of-cluster \+ scheduler=lsf/)
+  assert.match(r.error, /remote_root is required for cluster_env=out-of-cluster \+ scheduler=ssh/)
 })
 
 test('re-entry: a second start while running gets 409', async () => {

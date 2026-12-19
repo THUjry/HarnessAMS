@@ -31,7 +31,7 @@ Location resolution: `HARNESSAMS_GLOBAL_STORE` (absolute path, used by tests) ->
 | `workspace.plotly_url` | absent | Project-local plotly declaration (seeded on demand) | Hand-edit / seeded copy |
 | `workspace.plotly_asset` | absent | Seed source override for the plotly copy | Hand-edit only |
 | `settings.cluster_env` | `out-of-cluster` | Working environment (`in-cluster` / `out-of-cluster`) | `harnessams_selfcheck` settings, console UI, or AGENTS.md config block |
-| `settings.scheduler` | `lsf` | Scheduler (`lsf` / `ssh` / `local`) | Same |
+| `settings.scheduler` | `ssh` | Scheduler (`lsf` / `ssh` / `local`) | Same |
 | `settings.simulator` | `spectre` | Simulator (`spectre` / `none`) | Same |
 | `settings.machine_id` | `null` | dsh-ssh alias for remote work | Same |
 | `settings.remote_root` | `null` | Remote root path fence | Same |

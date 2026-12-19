@@ -1395,7 +1395,7 @@ export function batchTools(ctx) {
         files: { type: 'array', items: { type: 'string' } },
         queue: { type: 'string' },
         scheduler: { type: 'string', enum: ['lsf', 'ssh', 'local'],
-          description: 'lsf (default) = bsub; ssh = detached nohup; local = this host (in-cluster) or the login node' },
+          description: 'ssh (default) = detached nohup; lsf = bsub; local = this host (in-cluster) or the login node' },
         lsf_node: { type: 'string', description: 'bsub -m host or host list' },
         job_name: { type: 'string' },
         sync_scripts: {
@@ -1439,7 +1439,7 @@ export function batchTools(ctx) {
               + " or raise the session's Max points per scan field")
           }
         }
-        const scheduler = args.scheduler === 'ssh' ? 'ssh' : args.scheduler === 'local' ? 'local' : 'lsf'
+        const scheduler = args.scheduler === 'lsf' ? 'lsf' : args.scheduler === 'local' ? 'local' : 'ssh'
         // Scheduler consistency (2026-12-01 user rule): a MODEL call's remote
         // scheduler must equal the project's settings.scheduler — a mismatched
         // channel does not run in the configured environment (the project
@@ -1633,7 +1633,7 @@ export function batchTools(ctx) {
         remote_root: { type: 'string', description: 'Remote root override' },
         remote_dir: { type: 'string', description: 'Remote dir override' },
         job_id: { type: 'string', description: 'Job id override' },
-        scheduler: { type: 'string', enum: ['lsf', 'ssh', 'local'], description: 'lsf (default) = bjobs; ssh / out-of-cluster local = progress files; in-cluster local = run dir files' },
+        scheduler: { type: 'string', enum: ['lsf', 'ssh', 'local'], description: 'ssh (default) / out-of-cluster local = progress files; lsf = bjobs; in-cluster local = run dir files' },
         wait_sec: { type: 'integer', description: `Blocking wait seconds, re-poll ~${Math.round(timing.waitGapMs / 1000)} s apart (cap ${timing.waitSecCapSec}); 0 = snapshot` },
         force_wait: { type: 'boolean', description: `Block even past the turn's ${timing.turnBudgetSec} s poll budget (default: a blocking call fails once the turn is older)` },
         project: { type: 'string', description: 'Workspace override (default: calling session)' },
@@ -1735,7 +1735,7 @@ export function batchTools(ctx) {
           + '(ssh_exec the run dir: cat sweep_progress.json / .worker_started / .hams_ssh_done, tail errlog.txt), '
           + 'or pass job_id')
         if (!/^[\w.-]+$/.test(jobId)) throw new Error(`invalid job_id ${JSON.stringify(jobId)} (word/dot/dash only — it is joined into local paths)`)
-        const scheduler = args.scheduler || job?.scheduler || 'lsf'
+        const scheduler = args.scheduler || job?.scheduler || 'ssh'
         // The submit's watcher is already reading this batch: wait on it and
         // make no remote request of our own. Override arguments name another
         // target than the record does, so they keep a poll of their own; so
