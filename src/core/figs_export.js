@@ -2,7 +2,7 @@
 // specs the report page embeds (report_render.chartSpecs) inside a jsdom
 // window with the bundled plotly.min.js, exports each as SVG via
 // Plotly.toImage, then rasterizes with @resvg/resvg-js. Spike-verified
-// (harnessams-workspace/spike-png-20261121, 2026-11-21) hard facts:
+// (2026-11-21) hard facts:
 //   - jsdom's window.eval is the HOST eval — page code must run through
 //     getInternalVMContext() + vm.runInContext (needs runScripts:'outside-only');
 //   - plotly's UMD probes `self` (jsdom gap) and URL.createObjectURL at load;

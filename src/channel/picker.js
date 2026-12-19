@@ -3,7 +3,7 @@
 //   pickFile(opts) — OUR OWN native FILE-open dialog, because the host has
 //     none (0.2.2-rc.5 ships directory pickers only; its native backend
 //     hardcodes FOS_PICKFOLDERS). win32 spawns the STA PowerShell script
-//     shipped next to this module (picker.ps1, spike-validated
+//     under windows/ next to this module (windows/picker.ps1, spike-validated
 //     2026-11-26: the keybd_event Alt press inside the script makes the
 //     dialog take the foreground even though a background host spawned it;
 //     exit 0 = chosen path on stdout, exit 2 = cancel); linux falls to

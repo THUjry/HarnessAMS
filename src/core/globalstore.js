@@ -25,9 +25,10 @@
 // Duration fields in the file are strings "<number><unit>" with unit s / min /
 // h, so the unit the user picked survives a reload; every reader parses them
 // to seconds for the runtime.
-// Location: HARNESSAMS_GLOBAL_STORE (tests point it at a tmp file) ->
-// (DSH_HOME || ~/.dsh)/harnessams.json — the dsh-ssh.json neighborhood, NOT the
-// family workspace (that one is cleanable at any time). Every read is
+// Location: HARNESSAMS_GLOBAL_STORE (tests point it at a file under
+// tests_workspace) -> (DSH_HOME || ~/.dsh)/harnessams.json — the dsh-ssh.json
+// neighborhood, never inside a workspace (workspace content is cleanable at
+// any time). Every read is
 // fail-open (missing/corrupt = defaults); writes are read-modify-write,
 // atomic, idempotent, and small.
 import fs from 'node:fs'

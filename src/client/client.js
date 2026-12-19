@@ -1,10 +1,9 @@
 // HarnessAMS client half — the three-tier UI:
 //   tier 1: global console page ("HarnessAMS" entry in the left sidebar -> full panel):
 //           first-run guide (centered entry until seen, then a persistent guide button;
-//           five sections chaining the scattered hints into one read), machines (the
-//           dsh-ssh host registry with each alias's configured remote root), digital
-//           assets (vendored .js packages with licenses + the served package
-//           copy);
+//           six sections chaining the scattered hints into one read), the core
+//           config section (the working-environment switch), display settings,
+//           and the global config groups (timing / progress_remote);
 //   tier 2: project = DSH workspace (a local folder) — every SESSION is a work
 //           unit (the task concept was retired 2026-11-19, decisions.md §2.2):
 //           each session carries its own dashboard reports and confirmed check
@@ -3463,7 +3462,7 @@ window.__ModuleLoader__.load({
               // a brand-new session enters the workspace registry only after its
               // first turn — retry briefly (bounded, silent) so "new session"
               // still resolves once the mapping lands (reason string is ours:
-              // server/project.js sessionProject)
+              // core/project.js sessionProject)
               if (!r?.project && attempts++ < 6 && String(r?.reason ?? '').includes('not accounted')) {
                 timer = setTimeout(load, 5000)
                 return

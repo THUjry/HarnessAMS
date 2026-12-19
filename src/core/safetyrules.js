@@ -110,9 +110,9 @@ export const PDK_ASK_DISPLAY = noUI('safety.pdkAsk')
 // One row per watched field: a rule names the tool, the argument field it
 // watches, the pattern a gated value must carry, the reason, and the action
 // — deny (the default: rows without an `action`) or ask. ssh_download
-// watches two fields and local_exec carries two patterns on its one field,
-// so each gets two rows. Adding a rule is adding a row — decideSafety is
-// the single generic loop that reads them.
+// watches two fields and local_exec carries three patterns on its one field,
+// so each gets one row per field or pattern. Adding a rule is adding a row —
+// decideSafety is the single generic loop that reads them.
 const RULES = [
   { tool: 'bash',         field: 'command',    pattern: SSH_TOKEN, reason: SSH_DENY_REASON },
   { tool: 'pwsh',         field: 'command',    pattern: SSH_TOKEN, reason: SSH_DENY_REASON },

@@ -1,4 +1,4 @@
-// Trash module (src/trash.js). The sharp edges are pinned here: restore/purge must
+// Trash module (src/tools/trash.js). The sharp edges are pinned here: restore/purge must
 // fence the entry name inside the trash root (no ../, no separators, no drive letters),
 // trashing a plain file must not break meta writing, and purge is fenced rmtree.
 import test from 'node:test'

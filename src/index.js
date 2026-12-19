@@ -1,6 +1,7 @@
 // HarnessAMS top-level plugin host half: the /harnessams/* API surface backing the
 // three-tier client UI (see client.js for the UI itself):
-//   tier 1 (global console page) — machines (the dsh-ssh host registry), digital assets;
+//   tier 1 (global console page) — the core config section, display settings
+//            and the global config groups;
 //   tier 2 (project = DSH workspace) — session-to-workspace mapping + the per-session
 //            config store at <workspace>/.harnessams/sessions.json (§2.2);
 //   tier 3 (session sidebar) — the Overview project settings / self-check surface:
@@ -41,15 +42,18 @@
 // project's cluster_env — §4.1 — + batch_poll with the
 // terminal auto-fetch; worker scripts come from the project's
 // workspace.sim_scripts_dir), the simulator-agnostic report/ops tools
-// (gen_sweep_report / safe_trash) and the automation trio (config_automation
-// — task CRUD over the shared .txt command library at .harnessams/automation/
-// + the automation.json task list; run_automation — the agent debug run face;
+// (gen_sweep_report / register_report / safe_trash) and the automation trio
+// (config_automation — task CRUD over the shared .txt command library at
+// .harnessams/automation/ + the automation.json task list; run_automation —
+// the agent debug run face;
 // local_exec — the local channel's host-command face, automation-internal
 // with a caller gate; the manual run route POST /api/automation/run is the
 // same runner, agent-free).
-// The session tool cards read two extra read-only endpoints (/api/progress and
-// /api/progress-summary, server/progress.js) to draw the simulation progress
-// cards inside the conversation — no execution surface, pure file reads.
+// The session tool cards read three extra read-only endpoints to draw the
+// simulation progress cards inside the conversation — no execution surface:
+// /api/progress and /api/progress-summary (server/progress.js, pure file
+// reads) and /api/progress-remote (server/progressRemote.js, the remote live
+// read for the batch_poll card).
 import fsp from 'node:fs/promises'
 import os from 'node:os'
 import { sessionProject, readSessionConfigs, writeSessionConfig } from './core/project.js'
@@ -492,13 +496,13 @@ async function handle(req, res, ctx, dashOrigin = null) {
       // ruling 2026-11-26): a report opened OUTSIDE the sidebar renders as a
       // file:// document whose step-1 relative reference needs the copy, and
       // this click is exactly what creates it (copy-if-missing; the
-      // report-resolved route step serves the packaged copy anyway when the
-      // page is viewed from the DSH web origin). When the copy exists at the
-      // default target afterwards (seedProjectPlotly's present flag), the
-      // workspace config gains the plotly_url declaration (declarePlotlyUrl —
-      // the config stays plotly-free until this click succeeds). Both steps
-      // fail-open — a seed or declare problem never blocks the open. Report
-      // documents only; PNGs/logs don't need it.
+      // report-resolved route step serves the packaged copy anyway while the
+      // page is viewed in the sidebar — on the viewer's own origin). When
+      // the copy exists at the default target afterwards (seedProjectPlotly's
+      // present flag), the workspace config gains the plotly_url declaration
+      // (declarePlotlyUrl — the config stays plotly-free until this click
+      // succeeds). Both steps fail-open — a seed or declare problem never
+      // blocks the open. Report documents only; PNGs/logs don't need it.
       let plotlySeed = null
       if (/\.(html?)$/i.test(target.abs)) {
         try { plotlySeed = seedProjectPlotly(project.path) } catch (e) { plotlySeed = { seeded: false, reason: String(e?.message ?? e) } }
@@ -783,7 +787,8 @@ async function handle(req, res, ctx, dashOrigin = null) {
     // Change signal for the Dashboard auto-refresh poll: mtime + size of the
     // report document. The generator rewrites the HTML on
     // every run, so the document stat alone is a sufficient freshness token —
-    // no body fetch. Resolution mirrors /dash (opaque ids, no secrets).
+    // no body fetch. Resolution mirrors the viewer listener's report route
+    // (server/dashorigin.js: opaque ids, no secrets).
     const sessionId = url.searchParams.get('sessionId')
     const reportId = url.searchParams.get('reportId')
     if (!sessionId || !reportId) { json(400, { error: 'sessionId and reportId are required' }); return }

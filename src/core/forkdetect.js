@@ -6,8 +6,7 @@
 //   { type: 'session/end-seed', data: { inherited: true } }
 // followed by synthetic {kind:'forked'} closers. Resumed (non-fork) sessions
 // also write session/end-seed events but WITHOUT inherited:true — the flag is
-// the exact predicate, not the event type alone (probe-verified live:
-// harnessams-workspace/probe-taskmerge-20261119/PROBE-RESULT.md).
+// the exact predicate, not the event type alone (probe-verified live).
 //
 // Everything here fails open to "not a fork": a missing log, a corrupt zstd
 // stream, or an unreadable DSH home must never break the sidebar's first-seen

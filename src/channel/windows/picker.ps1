@@ -13,7 +13,7 @@
 # the dialog is allowed to take the foreground instead of opening behind
 # every window.
 #
-# Output contract for the spawning driver (src/picker.js):
+# Output contract for the spawning driver (src/channel/picker.js):
 #   exit 0  -> chosen absolute path on stdout (UTF-8, no newline added)
 #   exit 2  -> user cancelled (empty stdout)
 #   exit 1  -> script error (message on stderr)

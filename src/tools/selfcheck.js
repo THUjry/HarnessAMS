@@ -9,7 +9,7 @@
 // follows the §2.2 precedent (exec.agent.id ≡ sessionId, as in
 // gen_sweep_report; a delegated subagent resolves to its topmost user-visible
 // ancestor via src/subagent.js) — no project guessing, and per §2.1 no
-// path walk-up either: resolveProjectTool (server/project.js) is the one
+// path walk-up either: resolveProjectTool (core/project.js) is the one
 // project anchor.
 // 2026-11-25, §2.3 write shape: every settings write (1) reconciles json ←
 // AGENTS.md first — the block is authoritative because the agent edits the

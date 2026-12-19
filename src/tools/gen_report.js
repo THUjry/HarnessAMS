@@ -32,11 +32,11 @@ import limits from '../limits.js'
 // Since the task retirement (2026-11-19, §2.2) each DSH session carries its
 // own report list in <workspace>/.harnessams/sessions.json; the calling session
 // is identified EXACTLY through the tool execution context (exec.agent.id IS
-// the SessionId — probe-verified, see probe-taskmerge-20261119; a delegated
+// the SessionId — probe-verified; a delegated
 // subagent resolves to its topmost user-visible ancestor via src/subagent.js,
 // so the store never gains child-id entries). Two consumers share this anchor:
 // gen_sweep_report's auto-registration (default on, register: false opts out)
-// and the register_report tool (any existing local HTML). server/project.js
+// and the register_report tool (any existing local HTML). core/project.js
 // owns the store and its validation; this side only merges one report into one
 // session entry through writeSessionConfig (atomic, defensive).
 

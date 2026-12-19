@@ -51,7 +51,7 @@
 // Background watcher: every model-initiated submit on a host with a job
 // registry starts a second ctx.jobs task as soon as its job record is
 // complete — the remote submit inside its own job body, the in-cluster
-// local one after the spawn. The watcher reads the batch every WAIT_GAP_MS
+// local one after the spawn. The watcher reads the batch every timing.waitGapMs
 // and its completion notice carries the verdict in batch_poll's own result
 // shape, so the model keeps working and waits for it. A batch that fails a
 // point while it keeps running hands itself over: the first watcher settles
@@ -60,7 +60,7 @@
 // wait: with a live watcher it waits on that watcher and makes no remote
 // request of its own; without one (a host restart, override arguments, the
 // funnel's inline submits) it polls by itself as before. A blocking poll is
-// budgeted to the CURRENT turn (POLL_TURN_BUDGET_MIN): once the turn is
+// budgeted to the CURRENT turn (timing.turnBudgetMs): once the turn is
 // older, the call fails and tells the model to wrap up — the watcher's
 // notice resumes the work in a fresh turn. (covered by tests/batch.test.mjs —
 // the background watcher and foreground budget groups)
@@ -1656,13 +1656,13 @@ export function batchTools(ctx) {
         const { settings, warnings: overlayWarnings } = overlaySettingsAt(p.project.path)
         let job = readJob(runDir)
         // wait_sec (§4.1): 0 keeps the single-snapshot contract; a positive
-        // value re-polls every WAIT_GAP_MS until a terminal state or the
+        // value re-polls every timing.waitGapMs until a terminal state or the
         // deadline, returning the LAST payload (shape unchanged). The blocking
         // call is the window where the session card live-updates: the card
         // polls this call's published frames (core/batchstate.js) at its 5 s
         // client cadence, so the tick gap IS the card's freshness.
         let waitSec = Math.max(0, Math.min(Number(args.wait_sec) || 0, timing.waitSecCapSec))
-        // Foreground budget (the POLL_TURN_BUDGET_MIN note): a blocking call
+        // Foreground budget (the timing.turnBudgetMs note above): a blocking call
         // may not START once the current turn is older than the budget — the
         // turn should wrap up and the watcher's notice opens a fresh one.
         // Snapshots never count, `force_wait: true` is the escape hatch, and

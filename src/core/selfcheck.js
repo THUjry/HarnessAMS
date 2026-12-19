@@ -1082,7 +1082,7 @@ function skipRestForUnprepared(run, mode, sim, reason) {
 }
 
 // The batch_poll wait loop shared by the local and remote chains: poll every
-// POLL_INTERVAL_MS until a terminal state, the poll budget runs out or the
+// timing.pollMs until a terminal state, the poll budget runs out or the
 // poll itself errors; the step row shows live counts (persisted for the
 // sidebar's refresh) and a user stop lands within one poll interval.
 async function pollBatchToTerminal(run, ctx, { runDir, machineId, label, stepRef }) {

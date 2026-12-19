@@ -917,8 +917,8 @@ function plotlyLayout(configRoot) {
 // design folder); `configRoot` is the session project root whose
 // workspace.plotly_url names the project copy.
 //   step 2 (the DEFAULT src): the plugin server's route to the packaged copy
-//     (PLOTLY_ROUTE) — same-origin whenever the report is served from the DSH
-//     web origin, zero per-project copying;
+//     (PLOTLY_ROUTE) — same-origin whenever the plugin serves the report (the
+//     viewer's own origin serves this route too), zero per-project copying;
 //   step 1 (in-page fallback): the PROJECT copy at workspace.plotly_url
 //     (default .harnessams/assets/plotly.min.js) by relative path — NOT
 //     seeded here anymore; it appears on demand when the user opens the
