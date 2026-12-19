@@ -12,7 +12,7 @@ Location resolution: `HARNESSAMS_GLOBAL_STORE` (absolute path, used by tests) ->
 | `timing.bridge_gap` | `"1s"` | `batch_poll` bridge tick while a background submit is still `submitting` (local job-file reads) | Same |
 | `timing.tick_budget` | `"30s"` | One remote poll/check exec budget and the wait for a watcher's first frame | Same |
 | `timing.watch_cap` | `"20min"` | Background watcher observation window (retires with the latest frame; the job keeps running) | Same; tool descriptions embed the value loaded at plugin start |
-| `timing.poll_turn_budget` | `"20min"` | Foreground `batch_poll(wait_sec>0)` turn-age budget; `force_wait: true` or `wait_sec: 0` bypasses | Same |
+| `timing.poll_turn_budget` | `"20min"` | Foreground `batch_poll(wait_sec>0)` turn-age budget; `force_wait: true` or `wait_sec: 0` bypasses; also rendered into the AGENTS.md workflow table's Monitor row | Same |
 | `timing.wait_sec_cap` | `"10min"` | Upper bound for a single `batch_poll` `wait_sec` | Same |
 | `timing.tool_timeout` | `"30s"` | Shared tool timeout for SmartAnaSim python tool calls (probe, `runPython` default, `post_check`, `snp_read`, `snp_extract`) | Hand-edit; re-read on each tool call in the SmartAnaSim package |
 | `progress_remote.cache_ttl` | `"4s"` | Single-flight cache window for `/api/progress-remote` | Hand-edit; re-read per request |

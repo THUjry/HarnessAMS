@@ -8,7 +8,11 @@
 // fork is the Analyze row's Tool cell. ASCII-only; one line per table row.
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import path from 'node:path'
 import { workflowTable } from '../src/core/selfcheckWorkflow.js'
+import { testsWorkspace } from './helpers.mjs'
+
+process.env.HARNESSAMS_GLOBAL_STORE = path.join(testsWorkspace(), 'hams-globalstore-workflow-' + process.pid + '.json')
 
 const S = (over = {}) => ({
   cluster_env: 'out-of-cluster', scheduler: 'lsf', simulator: 'spectre',
@@ -53,6 +57,9 @@ test('workflowTable: row contents', () => {
   assert.match(monitor, /every submit starts a background watcher/)
   assert.match(monitor, /wait for its notice/)
   assert.match(monitor, /bounded wait_sec/)
+  assert.match(monitor, /budgeted to the turn \(20 min;/, 'the default timing budget shows as 20 min')
+  assert.match(workflowTable(S(), { poll_turn_budget: 900 }).split('\n').find((l) => l.startsWith('| Monitor |')),
+    /budgeted to the turn \(15 min;/, 'the Monitor budget follows the timing config')
   assert.ok(!monitor.includes('terminal states auto-fetch'), 'the poll is not the monitor step')
   assert.ok(!monitor.includes('cadence'), 'no cadence pointer')
   assert.ok(!monitor.includes('blind-sleep'), 'no cadence rule restated')

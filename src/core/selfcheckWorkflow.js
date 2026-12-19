@@ -17,16 +17,30 @@
 // AGENTS.md + design folders only); the design folder holds the run dirs,
 // RawResults/, SimResults/, Figs/ and the report. English + ASCII by the
 // block's language ruling; one line per table row.
+import { readTimingConfigSync } from './globalstore.js'
+
+// The Monitor row's foreground turn budget is read from the plugin-global
+// timing config (`~/.dsh/harnessams.json` timing.poll_turn_budget) - the same
+// value the batch_poll description embeds - so the row the model reads in
+// AGENTS.md follows the user's console-page setting.
+function fmtBudgetSec(sec) {
+  const n = Number(sec)
+  if (!Number.isFinite(n) || n <= 0) return '20 min'
+  if (n >= 3600 && n % 3600 === 0) return `${n / 3600} h`
+  if (n >= 60 && n % 60 === 0) return `${n / 60} min`
+  return `${n} s`
+}
 
 // The five rows. Cells are md-table-safe (no pipes).
-export function workflowTable(settings) {
+export function workflowTable(settings, timing = readTimingConfigSync()) {
   const s = settings ?? {}
   const inCluster = s.cluster_env === 'in-cluster'
   const analyzeTool = inCluster ? 'python (direct)' : 'ssh_exec + ssh_download'
+  const turnBudget = fmtBudgetSec(timing?.poll_turn_budget)
   const rows = [
     ['Write', 'write', 'create the design folder (<project>/<design>, e.g. Pi12dB; the project root holds only .harnessams, AGENTS.md, and design folders) and the run dir directly under it: template*.scs + sweep_config.json'],
     ['Submit', 'batch_submit', 'run_dir + worker + worker_args; omit machine_id / remote_root / remote_python (they resolve from this config)'],
-    ['Monitor', 'batch_poll', 'every submit starts a background watcher (a first failed point is reported at once, the final verdict follows): wait for its notice; poll {run_dir, bounded wait_sec} only to hold the turn - a blocking poll is budgeted to the turn (20 min; past it the call fails - write the plan and end the turn; wait_sec: 0 snapshots stay free)'],
+    ['Monitor', 'batch_poll', `every submit starts a background watcher (a first failed point is reported at once, the final verdict follows): wait for its notice; poll {run_dir, bounded wait_sec} only to hold the turn - a blocking poll is budgeted to the turn (${turnBudget}; past it the call fails - write the plan and end the turn; wait_sec: 0 snapshots stay free)`],
     ['Analyze', analyzeTool, 'run the parsers on the host that holds the data and write compact JSON into <design>/SimResults/'],
     ['Report', 'gen_sweep_report', 'spec = path to the report spec JSON, placed in <design>/SimResults/'],
   ]
