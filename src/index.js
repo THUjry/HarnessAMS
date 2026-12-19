@@ -58,7 +58,7 @@ import fsp from 'node:fs/promises'
 import os from 'node:os'
 import { sessionProject, readSessionConfigs, writeSessionConfig } from './core/project.js'
 import { isForkSession } from './core/forkdetect.js'
-import { remoteMachinesStatus, fetchMachines, checkableMachines } from './server/machines.js'
+import { fetchMachines, checkableMachines } from './server/machines.js'
 import { initProjectStorage, healFromGlobalMemory, readSettings, declarePlotlyUrl } from './core/settings.js'
 import { reconcileSettings } from './core/reconcile.js'
 import { parseFacts } from './core/agentsmd.js'
@@ -702,11 +702,7 @@ async function handle(req, res, ctx, dashOrigin = null) {
     json(200, { ok: true, ...entry })
     return
   }
-  // ---- tier 1: machines / assets ----
-  if (route === '/api/machines') {
-    json(200, { ok: true, ...(await remoteMachinesStatus(ctx.tools)) })
-    return
-  }
+  // ---- tier 1: assets ----
   if (route === '/api/assets') {
     // package copies + served routes; no workspace scan (the family workspace
     // root is retired — per-project copies live under each project's assets/)

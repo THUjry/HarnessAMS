@@ -3,8 +3,8 @@
 // through the batch-contract funnel in ../remote.js. Structured values, no
 // credentials. The per-alias remote root is NOT registry data and NOT a family
 // map anymore (2026-11-19, §2.1): it is the project's settings.remote_root —
-// consumers that need a root pass it explicitly; the machine projections here
-// are pure registry facts.
+// consumers that need a root pass it explicitly; the machine facts projected
+// here are pure registry facts.
 import { listMachines } from '../channel/remote.js'
 
 // List the configured hosts (single channel; never throws).
@@ -14,10 +14,11 @@ export async function fetchMachines(tools) {
   return r
 }
 
-// The registry projection shared by both consumers (the settings-table
-// dropdown and the tier-1 machine card): pure facts, the same seven fields.
-function projectMachine(m) {
-  return {
+// Machines for the settings table's dropdown: the full host registry (picking
+// a host is picking its alias; the remote root is a separate per-project
+// setting, not a machine fact) — pure facts, the same seven fields.
+export function checkableMachines(machineList) {
+  return (machineList ?? []).map((m) => ({
     id: m.id,
     name: m.name,
     host: m.host,
@@ -25,26 +26,5 @@ function projectMachine(m) {
     username: m.username,
     auth: m.auth,
     keyReady: m.keyReady,
-  }
-}
-
-// Machines for the settings table's dropdown: the full host registry (picking
-// a host is picking its alias; the remote root is a separate per-project
-// setting, not a machine fact).
-export function checkableMachines(machineList) {
-  return (machineList ?? []).map(projectMachine)
-}
-
-// Aggregate for the tier-1 machine card: the full host list — pure registry
-// facts. Never throws; the console renders a degraded note on failure.
-export async function remoteMachinesStatus(tools) {
-  const channel = await fetchMachines(tools)
-  if (!channel.ok) {
-    return { installed: false, source: null, machines: [], reason: channel.reason }
-  }
-  return {
-    installed: true,
-    source: channel.source,
-    machines: channel.machines.map(projectMachine),
-  }
+  }))
 }

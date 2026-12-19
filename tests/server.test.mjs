@@ -10,7 +10,7 @@ import path from 'node:path'
 import { batchOf, firstCall, testsWorkspace } from './helpers.mjs'
 import { sessionProject, readSessionConfigs, writeSessionConfig, sessionConfigsPath } from '../src/core/project.js'
 import { assetsStatus } from '../src/server/dashboard.js'
-import { fetchMachines, checkableMachines, remoteMachinesStatus } from '../src/server/machines.js'
+import { fetchMachines, checkableMachines } from '../src/server/machines.js'
 import {
   callTool, execRemote, uploadFile, downloadFile, resolveMachine, listMachines,
   resultText, resultValue, attributeSshError,
@@ -232,7 +232,7 @@ test('machines: absent tool and empty registry report reasons, never throw', asy
   assert.match(thrown.reason, /boom/)
 })
 
-test('machines: checkableMachines projects the whole registry; remoteMachinesStatus is registry-only', async () => {
+test('machines: checkableMachines projects the whole registry', () => {
   const machines = [
     { id: 'node1', name: 'node1', host: '192.0.2.11', port: 22, username: 'op', auth: 'key', keyReady: true },
     { id: 'farm', name: 'farm', host: '10.0.0.8', port: 2222, username: 'root', auth: 'agent', keyReady: false },
@@ -245,21 +245,6 @@ test('machines: checkableMachines projects the whole registry; remoteMachinesSta
   })
   assert.deepEqual(checkableMachines([]), [])
   assert.deepEqual(checkableMachines(null), [])
-
-  const tools = { get: () => ({}), execute: async () => batchOf(hostsValue(machines.map((m) => ({
-    alias: m.id, host: m.host, port: m.port, user: m.username, auth: m.auth, keyReady: m.keyReady,
-  })))) }
-  const status = await remoteMachinesStatus(tools)
-  assert.equal(status.installed, true)
-  assert.equal(status.machines.length, 2)
-  assert.deepEqual(status.machines[0], {
-    id: 'node1', name: 'node1', host: '192.0.2.11', port: 22, username: 'op',
-    auth: 'key', keyReady: true,
-  })
-
-  const down = await remoteMachinesStatus({ get: () => undefined })
-  assert.equal(down.installed, false)
-  assert.match(down.reason, /ssh_list is not registered/)
 })
 
 // ---- remote.js funnel contracts ----
