@@ -41,10 +41,12 @@ import { readJsonBom } from '../lib/io.js'
 
 const PLOTLY_CDN = 'https://cdn.plot.ly/plotly-3.0.1.min.js'
 // The plugin server's own route to the SAME packaged copy (whitelist lookup,
-// immutable caching with a size ETag — server/assets.js): the report chain's
-// DEFAULT first step. Any page served from the DSH web origin (a /dash URL,
-// the retired dashboard iframe) resolves it same-origin with ZERO per-project
-// copying; from a file:// document it simply fails and the chain moves on.
+// daily revalidation with a content+time ETag — the packaged-assets half of
+// server/dashboard.js): the report chain's DEFAULT first step. Both plugin
+// origins serve it (the web origin's /harnessams prefix and the report
+// viewer's own listener, server/dashorigin.js), so a report shown in the
+// sidebar resolves it same-origin with ZERO per-project copying; from a
+// file:// document it simply fails and the chain moves on.
 const PLOTLY_ROUTE = '/harnessams/assets/plotly.min.js'
 
 // JSON reads tolerating a UTF-8 BOM come from lib/io.js (the single

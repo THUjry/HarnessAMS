@@ -8,7 +8,7 @@ import { readFile } from 'node:fs/promises'
 import { clientSrc, assertDictKeys } from './helpers.mjs'
 
 const src = await clientSrc()
-const assetsSrc = await readFile(new URL('../src/server/assets.js', import.meta.url), 'utf8')
+const dashboardSrc = await readFile(new URL('../src/server/dashboard.js', import.meta.url), 'utf8')
 const indexSrc = await readFile(new URL('../src/index.js', import.meta.url), 'utf8')
 
 test('guide: console page wiring — seen flag, centered first-run state, persistent entry', () => {
@@ -52,8 +52,8 @@ test('guide: bilingual copy — every key exactly twice, slurm marked not suppor
 })
 
 test('assets: vendored .js packages with license and the served package copy', () => {
-  assert.ok(assetsSrc.includes("file: 'plotly.min.js'"), 'assets.js must list plotly.min.js as vendored')
-  assert.equal((assetsSrc.match(/license: 'MIT'/g) ?? []).length, 1, 'exactly one vendored package: plotly')
+  assert.ok(dashboardSrc.includes("file: 'plotly.min.js'"), 'the packaged-assets half of dashboard.js must list plotly.min.js as vendored')
+  assert.equal((dashboardSrc.match(/license: 'MIT'/g) ?? []).length, 1, 'exactly one vendored package: plotly')
   // the client consumes packages from /api/assets; the route serves the
   // package copies only — no workspace scan
   assert.ok(/assetsStatus\(\)/.test(indexSrc), '/api/assets serves the package copies without a workspace scan')

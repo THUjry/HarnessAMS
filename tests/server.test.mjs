@@ -9,7 +9,7 @@ import { promisify } from 'node:util'
 import path from 'node:path'
 import { batchOf, firstCall, testsWorkspace } from './helpers.mjs'
 import { sessionProject, readSessionConfigs, writeSessionConfig, sessionConfigsPath } from '../src/core/project.js'
-import { assetsStatus } from '../src/server/assets.js'
+import { assetsStatus } from '../src/server/dashboard.js'
 import { fetchMachines, checkableMachines, remoteMachinesStatus } from '../src/server/machines.js'
 import {
   callTool, execRemote, uploadFile, downloadFile, resolveMachine, listMachines,

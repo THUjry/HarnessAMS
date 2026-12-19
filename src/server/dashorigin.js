@@ -22,8 +22,7 @@
 import http from 'node:http'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import fsp from 'node:fs/promises'
-import { mimeFor, resolveReportFile } from './dashboard.js'
-import { serveAsset } from './assets.js'
+import { mimeFor, resolveReportFile, serveAsset } from './dashboard.js'
 
 const ASSET_PREFIX = '/harnessams/assets/'
 
