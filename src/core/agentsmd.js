@@ -27,7 +27,7 @@ import fsp from 'node:fs/promises'
 import path from 'node:path'
 import { workflowTable } from './selfcheckWorkflow.js'
 import { atomicWrite } from '../lib/io.js'
-import { defaultRemoteScriptsDir } from '../lib/remotepath.js'
+import { defaultRemoteScriptsDir } from '../lib/paths.js'
 
 const BEGIN = '<!-- hams-config:begin (HarnessAMS plugin-managed block; the harnessams_selfcheck tool overwrites it — keep edits outside the markers) -->'
 const END = '<!-- hams-config:end -->'
@@ -92,7 +92,7 @@ function yamlLines({ syncedAt, workspaceRoot, settings, env, run }) {
   row('remote_python_numpy', s.remote_python_numpy ?? null)
   if (s.remote_root) {
     row('remote_root', s.remote_root)
-    // the same convention lib/remotepath.js defaultRemoteScriptsDir encodes
+    // the same convention lib/paths.js defaultRemoteScriptsDir encodes
     // (the batch channel's default remote scripts root)
     row('remote_scripts_dir', defaultRemoteScriptsDir(s.remote_root))
   }

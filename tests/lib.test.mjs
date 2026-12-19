@@ -8,8 +8,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { mkdtemp, writeFile, rm, readFile, open } from 'node:fs/promises'
 import { execFileAsync, readJsonTolerant, readJsonBom, atomicWrite, atomicWriteSync } from '../src/lib/io.js'
-import { PKG_ROOT, dshHome } from '../src/lib/paths.js'
-import { remoteJoin, normalizeRemoteRoot, resolveRemoteDir, defaultRemoteScriptsDir, sanitizeRel } from '../src/lib/remotepath.js'
+import { PKG_ROOT, dshHome, remoteJoin, normalizeRemoteRoot, resolveRemoteDir, defaultRemoteScriptsDir, sanitizeRel } from '../src/lib/paths.js'
 import { testsWorkspace } from './helpers.mjs'
 
 test('io: BOM-tolerant reads, atomic writes, promisified exec', async () => {

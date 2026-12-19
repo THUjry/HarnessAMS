@@ -26,7 +26,7 @@ import path from 'node:path'
 import { readRunProgress } from '../core/progress_files.js'
 import { getPollFrame, isLiveSubmit } from '../core/batchstate.js'
 import { readJob, pollCommand, parsePollOutput } from '../core/batch.js'
-import { resolveRemoteDir } from '../lib/remotepath.js'
+import { resolveRemoteDir } from '../lib/paths.js'
 import { resolveMachine, buildChannel } from '../channel/remote.js'
 import { readProgressRemoteConfig } from '../core/globalstore.js'
 

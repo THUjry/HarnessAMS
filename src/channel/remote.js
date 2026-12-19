@@ -269,7 +269,7 @@ export async function lookupMachine(ctx, machineId) {
 // Resolve an alias (machine_id) + the project's remote root to
 // { machine, alias, remoteRoot }: the machine must exist in the dsh-ssh host
 // registry and the root must be an absolute remote path — it fences every
-// remote_dir (resolveRemoteDir in lib/remotepath.js). Callers pass the project's
+// remote_dir (resolveRemoteDir in lib/paths.js). Callers pass the project's
 // settings.remote_root (or a per-call remote_root argument).
 export async function resolveMachine(ctx, machineId, remoteRoot) {
   if (!machineId) {

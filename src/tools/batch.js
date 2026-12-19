@@ -78,7 +78,7 @@ import { spawn } from 'node:child_process'
 import { hostPython, NO_HOST_PYTHON, resolveDir } from '../channel/py.js'
 import { callTool, resolveMachine, shq, buildChannel } from '../channel/remote.js'
 import { readJsonTolerant } from '../lib/io.js'
-import { defaultRemoteScriptsDir, remoteJoin, resolveRemoteDir, sanitizeRel } from '../lib/remotepath.js'
+import { defaultRemoteScriptsDir, remoteJoin, resolveRemoteDir, sanitizeRel } from '../lib/paths.js'
 import { readRunProgress, totalFromConfig } from '../core/progress_files.js'
 import {
   BgSubmitCancelled, clearBatchWatch, clearLiveSubmit, deletePollFrame, getBatchWatch, isLiveSubmit,

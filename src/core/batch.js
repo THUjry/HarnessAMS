@@ -29,7 +29,7 @@ import path from 'node:path'
 import { configPath, isUsableScriptsRoot, resolveScriptsSourceInfo, SIM_WORKER_REL } from './settings.js'
 import { listPyTree, listAssets } from './scriptTree.js'
 import { shq } from '../channel/remote.js'
-import { normalizeRemoteRoot, sanitizeRel } from '../lib/remotepath.js'
+import { normalizeRemoteRoot, sanitizeRel } from '../lib/paths.js'
 import { atomicWriteSync } from '../lib/io.js'
 import limits from '../limits.js'
 
