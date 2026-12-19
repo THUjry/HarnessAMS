@@ -35,7 +35,7 @@ A stage-level summary of what changed, newest stage last. All three stages belon
 - The copy server modules hand to the user (the seeded demo task name/description, the approval prompt) lives in one bilingual dictionary, `src/client/noUI.js`, under the client dictionary's key discipline.
 - Test baseline is 289 node tests (289 pass); a Chinese `README-zh.md` now sits beside the English one.
 
-## Preview stage 3 — background watcher and centralized configuration (2026-12-08 → 2026-12-18, unreleased)
+## Preview stage 3 — background watcher and centralized configuration (2026-12-08 → 2026-12-19, unreleased)
 
 - `batch_submit` hands the calling session's confirmed check-parameter table to `spectre_pre_check` as its inline `check_params` argument; an unconfirmed session runs on the built-in defaults, and the project-level `.harnessams/check_params.json` baseline file is removed.
 - `batch_poll` answers with one verdict line per frame — `All success at <time>`, `Wrong at <time>: n/N success` with the first non-success entry and where the errlog is, `<State>: n/N at <time>`, or `Unknown at <time>` — instead of the full point list and raw output; the per-point records stay in the run directory's `sweep_progress.json`, which a terminal poll pulls back together with `errlog.txt`.
@@ -50,4 +50,5 @@ A stage-level summary of what changed, newest stage last. All three stages belon
 - The `cluster-setup` skill is renamed `harnessams-setup` and repositioned as the onboarding guide: inventory, project settings and a green self-check come first, the harvest / verify / pin stages stay as the takeover for when the automatic pinning cannot decide, and a log the user supplies (`spectre.out` and the like) outranks the startup files as the source of candidate paths.
 - The console page's first-run guide is rewritten as eight sections (enabling in two steps, working mode, job submission, the five-step workflow and the six skills, workspace location, tool suites, UI quick reference, progress cards) and split out of `client.js` into the package-local chunk `client.guide.js`, loaded through the host's chunk channel with no build chain.
 - The default scheduler is `ssh`: a fresh project's settings default to it and `batch_submit` / `batch_poll` fall back to it when the `scheduler` argument is omitted.
+- The recommended-workflow table's Monitor row takes its foreground turn budget from `timing.poll_turn_budget` in the plugin-global store, the same value the `batch_poll` description embeds, instead of a fixed 20 minutes.
 - Test baseline is 315 node tests (315 pass).

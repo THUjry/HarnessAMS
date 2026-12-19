@@ -27,12 +27,12 @@ All three schedulers submit the SAME run directory + worker; they differ in wher
 | Mode | Selection | in-cluster | out-of-cluster |
 |---|---|---|---|
 | local | `batch_submit(scheduler="local")` | this host, background — poll with `batch_poll` | the login node directly: the same detached launch and progress-file poll as `ssh` |
-| ssh | `batch_submit(scheduler="ssh")` | another node over ssh: staging is a local copy, only the detached launch crosses ssh | the ssh node itself, detached launch (a second hop goes through the dsh-ssh proxy config) |
+| ssh | `batch_submit(scheduler="ssh")` — default | another node over ssh: staging is a local copy, only the detached launch crosses ssh | the ssh node itself, detached launch (a second hop goes through the dsh-ssh proxy config) |
 
 The ssh mode launches the worker as a DETACHED background process: the guarded block (`flock` + replay markers + worker + done marker) runs as one `nohup sh -c` with stdout/stderr in the run directory's `ssh_worker.log`, so it survives the ssh channel closing; the submit waits ~20 s for the worker's own `.worker_started` marker before returning `running`. There is NO per-run ssh deadline — the exec budget is launch-scale and the worker's own global budget is the only run deadline. Pressing the session stop settles the submit call at once but deliberately leaves the launched worker running: re-verify with the ABORT recipe in Monitor below, then re-submit (markers + flock make it idempotent; `overwrite: true` clears stale replay markers for a rerun).
 
 **One sweep layer per simulation.** Every spectre simulation carries exactly ONE sweep layer — never nest sweep layers inside one deck. A multi-dimensional study decomposes into several single-layer runs merged in data (e.g. a 2-D port-impedance sweep plus one `sweeppss` per point).
-| lsf | `batch_submit(scheduler="lsf")` — default | bsub on this host, bjobs polled locally | the cluster's queue through the ssh node |
+| lsf | `batch_submit(scheduler="lsf")` | bsub on this host, bjobs polled locally | the cluster's queue through the ssh node |
 
 `remote_root`, `machine_id` and the toolchain pins resolve from the project config when omitted — the normal case. The pins are the project's absolute paths on the cluster side: `remote_python` (the interpreter that runs the worker) and `remote_spectre_cmd` (the spectre executable the bundled worker drives); a green self-check measures and pins them automatically, and the `harnessams-setup` skill is the onboarding face that takes over when the automation cannot decide. Pass `machine_id` (a configured dsh-ssh host, any of them works as the target) only to spread a sweep across nodes; pass `remote_root` only as a one-off override.
 
