@@ -620,9 +620,8 @@ async function handle(req, res, ctx, dashOrigin = null) {
     return
   }
 
-  // ---- tier 3 Overview: the machine list (the settings table's machine
-  // dropdown consumes the same projection; the remote root is a separate
-  // per-project setting, not a machine fact) ----
+  // ---- tier 3 Overview: host facts for the settings table's machine dropdown
+  // (the remote root is a separate per-project setting, not a machine fact) ----
   if (route === '/api/checks') {
     const sessionId = url.searchParams.get('sessionId')
     const { project, reason } = sessionProject(ctx.workspaceRegistry, sessionId)

@@ -181,7 +181,7 @@ test('agentsmd: the registry inventory never renders — only the configured mac
     assert.equal(r.ok, true)
     const md = await readFile(agentsMdPath(ws), 'utf8')
     // the one configured machine renders; the registry (other aliases, hosts)
-    // never does — the machine card / ssh_list stays the inventory
+    // never does — the dsh-ssh host panel / ssh_list stays the inventory
     assert.ok(md.includes('  machine_id: "node1"'), 'the configured machine renders (settings, not the registry)')
     assert.ok(!md.includes('lab9') && !md.includes('node2') && !md.includes('192.0.2'), 'no alias names or hosts leak into the block')
   } finally { await rm(ws, { recursive: true, force: true }) }

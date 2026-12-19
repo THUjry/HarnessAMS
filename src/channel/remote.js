@@ -274,7 +274,7 @@ export async function lookupMachine(ctx, machineId) {
 export async function resolveMachine(ctx, machineId, remoteRoot) {
   if (!machineId) {
     throw new Error('no machine configured for this project (machine_id) — set one in the Overview '
-      + 'settings table or the AGENTS.md config block, or see the machine card / ssh_list')
+      + 'settings table or the AGENTS.md config block, or see the dsh-ssh host panel / ssh_list')
   }
   const root = typeof remoteRoot === 'string' ? remoteRoot.trim().replace(/\\/g, '/') : ''
   if (!root || !root.startsWith('/')) {

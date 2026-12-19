@@ -58,8 +58,8 @@ const scalar = (v) => (v === null || v === undefined ? 'null' : typeof v === 'bo
 // (§2.3, revising the 2024-11-24 alias-absent clause): the CONFIGURED
 // machine_id renders as one row so the model sees which ssh alias the
 // project's batches and remote-first analysis use; alias INVENTORIES and host
-// addresses never appear — the machine card / ssh_list is the inventory. The
-// remote side is stated as paths (remote_root, remote_scripts_dir, the
+// addresses never appear — the dsh-ssh host panel / ssh_list is the inventory.
+// The remote side is stated as paths (remote_root, remote_scripts_dir, the
 // toolchain pins remote_python / remote_spectre_cmd, the remote_python_numpy
 // tri-state, and the self-check dir).
 // 2026-11-25 shape (§7.1/§2.3): the local env rows carry the local_ prefix,
