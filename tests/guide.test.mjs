@@ -58,8 +58,8 @@ test('guide: bilingual copy — every key exactly twice, slurm marked not suppor
   const keys = [...guide.matchAll(/'(guide\.[a-zA-Z0-9.]+)':/g)].map((m) => m[1])
   assert.ok(keys.length >= 14, 'the guide key set must be present, found ' + keys.length)
   assertDictKeys(guide, [...new Set(keys)])
-  assert.match(guide, /'guide\.s2slurm': '[^']*\u6682\u4e0d\u652f\u6301/, 'slurm must be marked \u6682\u4e0d\u652f\u6301 in zh')
-  assert.match(guide, /'guide\.s2slurm': '[^']*not supported/, 'slurm must be marked not supported in en')
+  assert.match(guide, /'guide\.s3slurm': '[^']*\u6682\u4e0d\u652f\u6301/, 'slurm must be marked \u6682\u4e0d\u652f\u6301 in zh')
+  assert.match(guide, /'guide\.s3slurm': '[^']*not supported/, 'slurm must be marked not supported in en')
   // the start-page guide card description is a dictionary key like the rest
   assertDictKeys(src, ['tasks.guideDesc'])
 })

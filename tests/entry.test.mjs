@@ -172,7 +172,7 @@ test('client half: simulation tool cards keyed by exact wire tool names', async 
   assert.ok(src.includes('TOOLVIEW_EVENT'), 'mounted cards must flip without a reload')
   assert.ok(src.includes('DisplaySettingsSection'), 'console page must host the display toggle')
   const guide = await readFile(new URL('../src/client/client.guide.js', import.meta.url), 'utf8')
-  assert.ok(guide.includes("sec('guide.s6t', 'guide.s6')"), 'guide must cover the tool cards')
+  assert.ok(guide.includes("sec('guide.s8t', 'guide.s8')"), 'guide must cover the tool cards')
 })
 
 test('client half: single tab — two-entry strip (project overview + this session)', async () => {
@@ -352,7 +352,7 @@ test('client half: zh/en dictionaries keep identical key sets', async () => {
     }
   }
   sameKeys(src, ['card.agg.line', 'set.toolview', 'tasks.guideDesc'])
-  sameKeys(guide, ['guide.s6', 'guide.s2slurm'])
+  sameKeys(guide, ['guide.s8', 'guide.s3slurm'])
 })
 
 test('client half: config row titles and hints stay within 80 half-width chars', async () => {
