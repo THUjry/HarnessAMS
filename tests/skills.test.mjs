@@ -25,7 +25,7 @@ const zOf = (gre, gim) => {
 test('skills: the packaged skills register with catalog metadata and a directory resourceBase', () => {
   const reg = []
   const names = registerSkills({ skills: { register: (s) => reg.push(s) } })
-  assert.deepEqual(names, ['automation', 'batch-sweep', 'cluster-setup', 'dca-cascade-analysis', 'dca-cell-design', 'smith-chart'])
+  assert.deepEqual(names, ['automation', 'batch-sweep', 'dca-cascade-analysis', 'dca-cell-design', 'harnessams-setup', 'smith-chart'])
   assert.equal(reg.length, 6)
   for (const s of reg) {
     assert.match(s.name, /^[a-z0-9]+(?:-[a-z0-9]+)*$/) // the kebab-case grammar
@@ -57,27 +57,33 @@ test('skills: automation documents the task store, the shared command library an
   assert.ok(/^[\x00-\x7F]*$/.test(content), 'ASCII-only skill body')
 })
 
-test('skills: cluster-setup is harvest, verify, pin: read-only, through ssh_exec, no path to guess', () => {
-  const s = bundledSkills().find((x) => x.name === 'cluster-setup')
-  assert.ok(s && !s.error, s?.error ?? 'cluster-setup missing')
+test('skills: harnessams-setup is onboarding to a green self-check, then harvest, verify, pin: read-only, through ssh_exec, no path to guess', () => {
+  const s = bundledSkills().find((x) => x.name === 'harnessams-setup')
+  assert.ok(s && !s.error, s?.error ?? 'harnessams-setup missing')
   const { description, content } = s.manifest
-  assert.match(description, /harvest/i)
-  // the three stages, in order
-  const i1 = content.indexOf('Stage 1')
-  const i2 = content.indexOf('Stage 2')
-  const i3 = content.indexOf('Stage 3')
-  assert.ok(0 <= i1 && i1 < i2 && i2 < i3, 'harvest, verify, pin: in that order')
+  assert.match(description, /green self-check/i)
+  // the three steps, then the three stages, in order
+  const at = ['\n## Step 0', '\n## Step 1', '\n## Step 2', '\n### Stage 1', '\n### Stage 2', '\n### Stage 3']
+    .map((h) => content.indexOf(h))
+  assert.ok(at.every((i, k) => i >= 0 && (k === 0 || i > at[k - 1])), 'Step 0-2 then harvest, verify, pin: in that order')
   // stage 1 keeps the whole startup chain including the alias line (a lead to
   // harvest, not something to delete); stage 2 probes with command -v; stage 3
   // pins through the self-check's partial settings write
-  for (const needle of ['~/.bashrc', '~/.bash_profile', '/etc/profile.d', 'alias python3=',
+  for (const needle of [
+    // the read and write faces a model has for the project
+    '## Project Config (HarnessAMS)', 'harnessams_selfcheck { action: "env" }', 'ssh_list',
+    'harnessams_selfcheck { action: "save_agentsmd", settings:', 'scheduler: "ssh"', 'action: "status"',
+    '~/.bashrc', '~/.bash_profile', '/etc/profile.d', 'alias python3=',
     'command -v spectre', 'remote_python', 'remote_spectre_cmd', 'ssh_exec', 'never raw shell ssh',
     'harnessams_selfcheck { action: "run", settings: { remote_python:',
     // the host is not visible to a model: take it from the user or ask
     'ask which configured host',
     // a spectre candidate has a version probe of its own
-    '<spectre candidate> -V']) {
-    assert.ok(content.includes(needle), `cluster-setup lost "${needle}"`)
+    '<spectre candidate> -V',
+    // a log the user supplies outranks the startup files
+    'spectre.out', 'read the log first',
+  ]) {
+    assert.ok(content.includes(needle), `harnessams-setup lost "${needle}"`)
   }
   // probes go through ssh_exec: no raw shell ssh, no host placeholder to guess
   assert.ok(!/ssh <[a-z]+>/.test(content), 'no raw shell ssh probe')

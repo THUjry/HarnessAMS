@@ -47,4 +47,5 @@ A stage-level summary of what changed, newest stage last. All three stages belon
 - The dashboard viewer never mounts a report iframe on an unconfirmed report id, and the second-hop warning is scoped to `ssh` and names the worker path.
 - Capacity limits live in one JS table, `src/limits.js`, with the defaults raised; runtime timing, progress and display settings are read from the plugin-global store (`~/.dsh/harnessams.json`), edited on the console page's execution-limit and polling-parameter rows, and stored as duration strings (`s` / `min` / `h`).
 - Host upgrade to DSH `0.3.0-rc.4` with `@linxin666/dsh-ssh` `0.4.29` and re-pinned `engines.dsh`; a business-constants reference (`docs/constants.md`) lists where every constant lives.
+- The `cluster-setup` skill is renamed `harnessams-setup` and repositioned as the onboarding guide: inventory, project settings and a green self-check come first, the harvest / verify / pin stages stay as the takeover for when the automatic pinning cannot decide, and a log the user supplies (`spectre.out` and the like) outranks the startup files as the source of candidate paths.
 - Test baseline is 315 node tests (315 pass).

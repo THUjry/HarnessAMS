@@ -14,7 +14,7 @@ const BUDGETS = {
   batch_submit: 600,
   batch_poll: 555,
   gen_sweep_report: 578,
-  harnessams_selfcheck: 432,
+  harnessams_selfcheck: 431,
   config_automation: 410,
   register_report: 300,
   local_exec: 260,

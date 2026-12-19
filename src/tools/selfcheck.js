@@ -138,8 +138,8 @@ export function selfcheckTools(ctx) {
       + 'the single config write face. Keys: cluster_env, scheduler (lsf/ssh/local — with cluster_env one of six working forms), machine_id, remote_root, '
       + 'simulator, selfcheck_remote_dir, selfcheck_end_action (inject | '
       + 'session, default session), '
-      + 'remote_python/remote_spectre_cmd (ABSOLUTE-path toolchain pins — bare names refused, '
-      + 'harvest via the cluster-setup skill), measured python-fact rows (null until a green run). '
+      + 'remote_python/remote_spectre_cmd (ABSOLUTE-path pins — bare names refused, verified '
+      + 'via the harnessams-setup skill), measured python-fact rows (null until a green run). '
       + 'remote_root + machine_id are required except in-cluster local (neither) and in-cluster lsf (root only). AGENTS.md '
       + 'yaml edits are AUTHORITATIVE at read and write: invalid rows are refused (warning on '
       + 'agent calls, error blocks UI saves); null rows never clear a stored value.',

@@ -34,7 +34,7 @@
 | `run_automation` | the agent debug run face: entry key plus the analysis prompt language | `src/tools/automation.js` |
 | `local_exec` | one host shell command through the official `ctx.shell` seam; automation-internal, a direct model call is rejected | `src/tools/automation.js` |
 
-Bundled skills (registered into the host `ctx.skills` catalog by `src/skills.js`): `batch-sweep` (the generic scan methodology), `cluster-setup` (once-per-cluster toolchain bootstrap: harvest the login startup chain, verify the candidates as absolute paths, pin them in the project settings), `dca-cell-design`, `dca-cascade-analysis`, `automation` (the automation task list and the execution contract behind the trio), `smith-chart` (the Smith-chart series computation feeding `gen_sweep_report`'s smith kind).
+Bundled skills (registered into the host `ctx.skills` catalog by `src/skills.js`): `batch-sweep` (the generic scan methodology), `harnessams-setup` (onboarding: inventory, project settings, a green self-check, and the harvest/verify/pin takeover when the automatic pinning cannot decide), `dca-cell-design`, `dca-cascade-analysis`, `automation` (the automation task list and the execution contract behind the trio), `smith-chart` (the Smith-chart series computation feeding `gen_sweep_report`'s smith kind).
 
 ## Product surfaces
 

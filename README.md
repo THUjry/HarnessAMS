@@ -155,7 +155,7 @@ Installing dsh-ssh raises a script-execution warning; choose "Allow these script
 | Workflow automation | Task records live in `.harnessams/automation.json` and the command library is `automation/*.txt` beside it; `remote` runs shell on the named machine, `local` makes one tool call per line with host commands going through `local_exec` | `config_automation`, `run_automation`, `local_exec` |
 | Recycle bin | Move in, list, restore, purge and empty; nothing is destroyed by default | `safe_trash` |
 | UI | The console page (working-environment switch, display settings), the project overview (settings and self-check), the session dashboard (report panel, per-session check parameters) and the live progress card for `batch_poll` | carried by the tools above; no dedicated tool |
-| Method | The generic sweep method, cluster toolchain verification, unit-cell design, cascade analysis, task-list usage and Smith series computation | skills `batch-sweep`, `cluster-setup`, `dca-cell-design`, `dca-cascade-analysis`, `automation`, `smith-chart` |
+| Method | The generic sweep method, onboarding, unit-cell design, cascade analysis, task-list usage and Smith series computation | skills `batch-sweep`, `harnessams-setup`, `dca-cell-design`, `dca-cascade-analysis`, `automation`, `smith-chart` |
 
 The mechanics of a sweep (schedulers and working environment, terminal verdicts, machine and toolchain resolution) are in [`docs/dependenciesIntro.md`](docs/dependenciesIntro.md) and this repo's skill pages; so is the fix for `windows-acl workspace grant failed (Win32 5)` when creating a workspace on Windows.
 

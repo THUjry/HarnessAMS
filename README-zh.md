@@ -155,7 +155,7 @@ https://github.com/THUjry/HarnessAMS#path:src
 | 工作流自动化 | 任务档在 `.harnessams/automation.json`，命令库是同目录 `automation/*.txt`；`remote` 在指定机器跑 shell，`local` 每行一次工具调用、本机命令走 `local_exec` | `config_automation`、`run_automation`、`local_exec` |
 | 回收站 | 移入、列出、恢复、清除与清空；默认不销毁 | `safe_trash` |
 | 界面 | 控制台页（工作环境开关、显示设置）、项目总览（设置与自检）、会话仪表盘（报告面板、按会话检查参数）、`batch_poll` 的实时进度卡片 | 由上述工具承载，无独立工具 |
-| 方法 | 通用扫描方法、集群工具链核验、单元设计、级联分析、任务列表用法、Smith 序列计算 | 技能 `batch-sweep`、`cluster-setup`、`dca-cell-design`、`dca-cascade-analysis`、`automation`、`smith-chart` |
+| 方法 | 通用扫描方法、启用引导、单元设计、级联分析、任务列表用法、Smith 序列计算 | 技能 `batch-sweep`、`harnessams-setup`、`dca-cell-design`、`dca-cascade-analysis`、`automation`、`smith-chart` |
 
 扫描的机制细节（调度与工作环境、终态判定、机器与工具链解析）在 [`docs/dependenciesIntro.md`](docs/dependenciesIntro.md) 与本仓技能页里；Windows 新建工作区报 `windows-acl workspace grant failed (Win32 5)` 的处置也在那里。
 

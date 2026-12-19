@@ -398,8 +398,9 @@ export async function ensureTrashDir(workspacePath) {
 // ---- cluster toolchain pins (§7.1) --------------------------------------------
 //
 // remote_python / remote_spectre_cmd name the executables the batch channel
-// runs on the cluster side by ABSOLUTE path (the cluster-setup skill harvests
-// and verifies them); null = unpinned, the bare defaults apply (python3 /
+// runs on the cluster side by ABSOLUTE path (a green self-check measures and
+// pins them; the harnessams-setup skill takes over when it cannot decide);
+// null = unpinned, the bare defaults apply (python3 /
 // spectre on PATH). ONE normalizer guards every face — settings file, tool
 // argument, UI row — because the value is joined into a remote command line:
 // absolute POSIX path to the executable FILE, ASCII, no whitespace or shell
@@ -419,7 +420,7 @@ export function normalizePin(value, key) {
   if (!norm.startsWith('/')) {
     return { value: null, error: `${key} must be an ABSOLUTE path to the executable (starts with "/"), not the bare name `
       + `${JSON.stringify(norm)}: a bare name resolves through whatever PATH the shell startup chain left behind — `
-      + 'omit it (null keeps the default) or run the cluster-setup skill to harvest and verify the real path' }
+      + 'omit it (null keeps the default) or run the harnessams-setup skill to verify and pin the real path' }
   }
   if (norm.length > limits.max_string_chars) return { value: null, error: `${key} too long (max ${limits.max_string_chars} chars)` }
   if (norm.split('/').includes('..')) return { value: null, error: `${key} must not contain ".."` }
