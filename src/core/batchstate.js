@@ -1,12 +1,30 @@
+// In-process state of the batch lifecycle — the registries batch_submit, its
+// background watcher and batch_poll run on: the submits in flight plus the
+// naming lock and the alias slots, the in-flight batch watchers, and the
+// in-flight poll frames. Pure module state, no ctx coupling: core/, tools/ and
+// server/ import this directly. A host restart clears all of it: for a submit
+// that is exactly what the stale-submitting detection relies on (a job file
+// still in its provisional `submitting` state with no live entry here means
+// the host died mid-submit), and the job file records nothing about a
+// watcher, so batch_poll then polls on its own.
+import path from 'node:path'
+import limits from '../limits.js'
+
+// The live table and the watcher table are keyed by run directory. Windows
+// path casing is not canonical (D:\x vs d:\x are the same directory but
+// different strings), so the key folds case there — a mixed-case poll used to
+// read as "no live submit" and report a phantom host restart.
+const runKey = (runDir) => {
+  const abs = path.resolve(String(runDir))
+  return process.platform === 'win32' ? abs.toLowerCase() : abs
+}
+
+// ---- submit coordination ------------------------------------------------------
+//
 // Background-submit coordination for batch_submit's ctx.jobs task (the typed
 // handle a MODEL call's remote submit returns): the in-process registry of
 // submits still in flight plus the two serialization devices concurrent
-// background submits need. Pure module state, no ctx coupling — tools/,
-// server/ and core/progress_files.js import it directly (the
-// core/pollframes.js precedent). A host restart clears all of it, which is
-// exactly what the stale-submitting detection relies on: a job file still in
-// its provisional `submitting` state with no live entry here means the host
-// died mid-submit.
+// background submits need.
 //
 // - live table: resolved run dir -> { bgJobId, startedAt }. Written inside
 //   the jobs starter (synchronously, before the registry commits the job) and
@@ -36,8 +54,6 @@
 // Both waits are abortable by the task-owned signal: a cancelled submit that
 // is still queued never reaches the remote side.
 // (covered by tests/batch.test.mjs — the background submit group)
-import path from 'node:path'
-
 export const BG_SUBMIT_CONCURRENCY = 3
 
 const live = new Map() // resolved run dir -> { bgJobId, startedAt }
@@ -126,27 +142,19 @@ export async function withAliasSlot(alias, fn, signal = null) {
   }
 }
 
-// Windows path casing is not canonical (D:\x vs d:\x are the same directory but
-// different strings), so the key folds case there — a mixed-case poll used to
-// read as "no live submit" and report a phantom host restart.
-const liveKey = (runDir) => {
-  const abs = path.resolve(String(runDir))
-  return process.platform === 'win32' ? abs.toLowerCase() : abs
-}
-
 export function markLiveSubmit(runDir, { bgJobId = null, startedAt = null } = {}) {
-  live.set(liveKey(runDir), { bgJobId, startedAt })
+  live.set(runKey(runDir), { bgJobId, startedAt })
 }
 
 export function isLiveSubmit(runDir) {
-  return live.has(liveKey(runDir))
+  return live.has(runKey(runDir))
 }
 
 // Only the submit that OWNS the live entry may clear it: two overlapping
 // background submits of the same run_dir used to delete each other's record,
 // and the survivor was then reported as a stale mid-submit from a restart.
 export function clearLiveSubmit(runDir, bgJobId = null) {
-  const key = liveKey(runDir)
+  const key = runKey(runDir)
   const cur = live.get(key)
   if (!cur) return
   if (bgJobId != null && cur.bgJobId != null && cur.bgJobId !== bgJobId) return
@@ -158,4 +166,96 @@ export function resetBgSubmitForTest() {
   live.clear()
   lockTails.clear()
   aliasSlots.clear()
+}
+
+// ---- batch watchers -----------------------------------------------------------
+//
+// The ctx.jobs tasks that monitor a submitted batch and report its verdict.
+// One watcher per run directory.
+//
+// - a watcher is { id, jobId, remoteDir, frame, settled, result, done, cancel }:
+//   `frame` is the latest poll frame, `result` the payload a settled watcher
+//   hands out (the terminal verdict, or the frame it retired on at the end of
+//   its watch window) and null when it was lost or cancelled, `done` never
+//   rejects;
+// - one per run directory: registering a second watcher cancels the first,
+//   and a submit into a directory supersedes its watcher the same way — the
+//   previous run's terminal verdict is never handed out as the new run's.
+const watches = new Map() // resolved run dir -> watcher
+
+export function getBatchWatch(runDir) {
+  return watches.get(runKey(runDir)) ?? null
+}
+
+// Register a watcher for a run directory, cancelling the one already there.
+// Called inside the jobs starter, so the entry is committed synchronously
+// with the job: a poll that reads a complete job record always finds the
+// watcher registered right after it.
+export function registerBatchWatch(runDir, watch) {
+  const key = runKey(runDir)
+  const previous = watches.get(key)
+  if (previous && previous !== watch) {
+    previous.cancel('superseded by a newer submit for this run directory')
+  }
+  watches.set(key, watch)
+  return watch
+}
+
+// Only the watcher that OWNS the entry may clear it.
+export function clearBatchWatch(runDir, watch) {
+  const key = runKey(runDir)
+  if (watches.get(key) === watch) watches.delete(key)
+}
+
+// Cancel and forget whatever watches a run directory — a submit into it.
+export function supersedeBatchWatch(runDir) {
+  const previous = getBatchWatch(runDir)
+  if (previous) previous.cancel('superseded by a newer submit for this run directory')
+  watches.delete(runKey(runDir))
+}
+
+// Test seam: a watcher loop keeps ticking until it is cancelled, so the
+// suite cancels every live one between cases.
+export function cancelAllBatchWatchesForTest() {
+  for (const watch of watches.values()) watch.cancel('test teardown')
+  watches.clear()
+}
+
+// ---- poll frames --------------------------------------------------------------
+//
+// In-flight poll frames keyed by tool call id (§4.1): while a blocking
+// batch_poll call ticks, every parsed frame is published here under the
+// call's exec.callId — the host mints that id at dispatch (the dsh-tools
+// pipeline) and the session card's toolview owner carries the same one, so
+// /api/progress-remote can serve the card the tool's own latest frame
+// straight from memory, zero exec on the read side: one poller, every reader
+// of that call. An entry lives exactly as long as the call — the tool deletes
+// it in a finally on settle whatever the outcome — so existence IS the
+// in-flight signal: no TTL, and settled or replayed cards simply miss and
+// fall back to the endpoint's own poll. The cap is only a leak guard
+// (insertion-order prune, the progressRemote.js remoteCache idiom).
+// (covered by tests/pollframes.test.mjs — the store contract; the write and
+// read sides by tests/batch.test.mjs and tests/progress.test.mjs)
+const STORE_MAX = limits.store_max
+const frames = new Map() // callId -> { ts, runDir, frame }
+
+export function setPollFrame(callId, runDir, frame) {
+  frames.set(String(callId), { ts: Date.now(), runDir, frame })
+  if (frames.size > STORE_MAX) {
+    // Insertion-order prune: drop the oldest entry (first Map key).
+    frames.delete(frames.keys().next().value)
+  }
+}
+
+export function getPollFrame(callId) {
+  return frames.get(String(callId)) ?? null
+}
+
+export function deletePollFrame(callId) {
+  frames.delete(String(callId))
+}
+
+// Test seam: the store is module state; tests reset it between cases.
+export function resetPollFramesForTest() {
+  frames.clear()
 }

@@ -25,13 +25,11 @@ import { syncAgentsMd } from '../src/core/agentsmd.js'
 import { buildSshCommand, buildSubmitCommand, nextSimDir, parsePollOutput, pluginAssets, pluginScripts, pollCommand, postSubmitCommand, scriptsRootWarning, simScriptsDir } from '../src/core/batch.js'
 import { isUsableScriptsRoot, packagedScriptsCandidates } from '../src/core/settings.js'
 import { resetBatchTurnBudgetForTest, setBatchTimingForTest } from '../src/tools/batch.js'
-import { cancelAllBatchWatchesForTest, getBatchWatch } from '../src/core/batchwatch.js'
 import { callTool } from '../src/channel/remote.js'
-import { getPollFrame, resetPollFramesForTest } from '../src/core/pollframes.js'
 import {
-  BG_SUBMIT_CONCURRENCY, clearLiveSubmit, isLiveSubmit, markLiveSubmit, resetBgSubmitForTest,
-  withAliasSlot, withSubmitLock,
-} from '../src/core/bgsubmit.js'
+  BG_SUBMIT_CONCURRENCY, cancelAllBatchWatchesForTest, clearLiveSubmit, getBatchWatch, getPollFrame,
+  isLiveSubmit, markLiveSubmit, resetBgSubmitForTest, resetPollFramesForTest, withAliasSlot, withSubmitLock,
+} from '../src/core/batchstate.js'
 import { testsWorkspace } from './helpers.mjs'
 
 process.env.HARNESSAMS_GLOBAL_STORE = path.join(testsWorkspace(), `hams-globalstore-batch-${process.pid}.json`)

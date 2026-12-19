@@ -5,7 +5,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   setPollFrame, getPollFrame, deletePollFrame, resetPollFramesForTest,
-} from '../src/core/pollframes.js'
+} from '../src/core/batchstate.js'
 
 test('pollframes: set, read and delete a frame under its call id', () => {
   resetPollFramesForTest()

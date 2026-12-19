@@ -825,7 +825,7 @@ async function handle(req, res, ctx, dashOrigin = null) {
     // are resolved server-side from the run dir's .batch_job.json (written by
     // batch_submit) — the caller supplies nothing beyond the fenced runDir.
     // While the card's own batch_poll call is in flight, its callId param is
-    // served from that call's published frames (core/pollframes.js via
+    // served from that call's published frames (core/batchstate.js via
     // progressRemote.js) — zero exec; a short single-flight cache keeps one
     // ssh exec per run dir per ~4 s however many cards poll otherwise;
     // failures answer 200 {unreachable} so the card keeps its last frame

@@ -13,8 +13,7 @@ import { registerRoutes, callGet, testsWorkspace } from './helpers.mjs'
 import { projectRootOf, readRunProgress } from '../src/core/progress_files.js'
 import { summarizeProject } from '../src/server/progress.js'
 import { resetRemoteCacheForTest } from '../src/server/progressRemote.js'
-import { setPollFrame, resetPollFramesForTest } from '../src/core/pollframes.js'
-import { clearLiveSubmit, markLiveSubmit, resetBgSubmitForTest } from '../src/core/bgsubmit.js'
+import { clearLiveSubmit, markLiveSubmit, resetBgSubmitForTest, resetPollFramesForTest, setPollFrame } from '../src/core/batchstate.js'
 
 async function makeHandler(registryList = [], ctxExtra = {}) {
   const handler = await registerRoutes({ workspaceRegistry: { list: () => registryList }, ...ctxExtra })

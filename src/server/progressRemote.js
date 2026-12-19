@@ -19,16 +19,15 @@
 // blank — the §4.1 rule: a visible card at every moment, placeholder never.
 // The callId fast path comes first: a card whose own batch_poll call is in
 // flight passes that call's id (exec.callId) and is served the tool's latest
-// published frame from the in-flight store (core/pollframes.js) — zero exec
+// published frame from the in-flight store (core/batchstate.js) — zero exec
 // while the single poller ticks. Misses (settled calls, replayed cards, hosts
 // without callId) fall through to the single-flight poll below.
 import path from 'node:path'
 import { readRunProgress } from '../core/progress_files.js'
-import { getPollFrame } from '../core/pollframes.js'
+import { getPollFrame, isLiveSubmit } from '../core/batchstate.js'
 import { readJob, pollCommand, parsePollOutput } from '../core/batch.js'
 import { resolveRemoteDir } from '../lib/remotepath.js'
 import { resolveMachine, buildChannel } from '../channel/remote.js'
-import { isLiveSubmit } from '../core/bgsubmit.js'
 import { readProgressRemoteConfig } from '../core/globalstore.js'
 
 const remoteCache = new Map() // resolved runDir -> { ts, promise }

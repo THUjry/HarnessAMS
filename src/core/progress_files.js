@@ -6,7 +6,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { readJsonTolerant } from '../lib/io.js'
-import { isLiveSubmit } from './bgsubmit.js'
+import { isLiveSubmit } from './batchstate.js'
 
 // Planned point count from sweep_config.json — the same cross-product rule as
 // the worker's combination generator (zip takes the first list's length).

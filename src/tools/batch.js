@@ -80,10 +80,10 @@ import { callTool, resolveMachine, shq, buildChannel } from '../channel/remote.j
 import { readJsonTolerant } from '../lib/io.js'
 import { defaultRemoteScriptsDir, remoteJoin, resolveRemoteDir, sanitizeRel } from '../lib/remotepath.js'
 import { readRunProgress, totalFromConfig } from '../core/progress_files.js'
-import { setPollFrame, deletePollFrame } from '../core/pollframes.js'
 import {
-  BgSubmitCancelled, clearLiveSubmit, isLiveSubmit, markLiveSubmit, withAliasSlot, withSubmitLock,
-} from '../core/bgsubmit.js'
+  BgSubmitCancelled, clearBatchWatch, clearLiveSubmit, deletePollFrame, getBatchWatch, isLiveSubmit,
+  markLiveSubmit, registerBatchWatch, setPollFrame, supersedeBatchWatch, withAliasSlot, withSubmitLock,
+} from '../core/batchstate.js'
 import { configPath, normalizePin, scheduleFormOf } from '../core/settings.js'
 import { overlaySettingsAt } from '../core/reconcile.js'
 import { anchorToolPath, resolveProjectTool } from '../core/project.js'
@@ -96,7 +96,6 @@ import {
   startupLogName, startupTailCommand, submitScriptsRoot, templateUploadPlan, writeJob,
 } from '../core/batch.js'
 import { markScriptsSynced, scriptsSyncKey, scriptsSynced, scriptsTreeFingerprint } from '../core/scriptSync.js'
-import { clearBatchWatch, getBatchWatch, registerBatchWatch, supersedeBatchWatch } from '../core/batchwatch.js'
 import { readTimingConfig, readTimingConfigSync } from '../core/globalstore.js'
 import limits from '../limits.js'
 
@@ -432,7 +431,7 @@ async function submitLocal(args, runDir, settings, projectPath, signal, pythonFa
 
 // The frame fields the progress card reads off the result; no other field of
 // a poll frame reaches the model (the card's live frames keep their own
-// per-point digest, core/pollframes.js).
+// per-point digest, core/batchstate.js).
 const POLL_RESULT_FIELDS = ['state', 'job_state', 'total', 'completed', 'succeeded', 'failed', 'pending',
   'simulator', 'compute_node', 'updated_at']
 
@@ -895,7 +894,7 @@ async function waitOnWatch(watch, { waitSec, signal, callId, runDir, job }) {
 // Both compose the SAME helpers below — the command strings and error texts
 // are the contract — only the order differs: the inline path names the batch
 // dir first, the background task stages the scripts tree first, inside the
-// naming critical section (core/bgsubmit.js), and places the dir with an
+// naming critical section (core/batchstate.js), and places the dir with an
 // explicit mkdir so the next submit's listing already sees it.
 
 // The host job registry through ctx.get — the one cordis channel that reads
@@ -1660,7 +1659,7 @@ export function batchTools(ctx) {
         // value re-polls every WAIT_GAP_MS until a terminal state or the
         // deadline, returning the LAST payload (shape unchanged). The blocking
         // call is the window where the session card live-updates: the card
-        // polls this call's published frames (core/pollframes.js) at its 5 s
+        // polls this call's published frames (core/batchstate.js) at its 5 s
         // client cadence, so the tick gap IS the card's freshness.
         let waitSec = Math.max(0, Math.min(Number(args.wait_sec) || 0, timing.waitSecCapSec))
         // Foreground budget (the POLL_TURN_BUDGET_MIN note): a blocking call
@@ -1752,7 +1751,7 @@ export function batchTools(ctx) {
         }
         // §4.1 shared source: while this call ticks, the session card polls
         // /api/progress-remote with this call's exec.callId and is served the
-        // frames published below straight from memory (core/pollframes.js) —
+        // frames published below straight from memory (core/batchstate.js) —
         // one poller, every reader. The entry lives exactly as long as the
         // call (the finally deletes it whatever the outcome), so a settled or
         // replayed card misses and falls back to the endpoint's own poll; a
