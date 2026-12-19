@@ -16,7 +16,7 @@
 | `client/` | the browser half plus the non-UI copy dictionary |
 | root | entry, tool / skill registration infra, the byte-mirrored `subagent.js`, package data dirs |
 
-Imports point inward: `lib` <- `channel` / `core` <- `server` / `tools` <- `index.js`. `client/` is loaded by the host module loader as a classic script and imports nothing from the host half. A cycle is a defect: `core/agentsmd.js` takes its remote-path helpers from `lib/paths.js` instead of `core/batch.js` for exactly that reason.
+Imports point inward: `lib` <- `channel` / `core` <- `server` / `tools` <- `index.js`. `client/` is loaded by the host module loader as classic scripts and imports nothing from the host half; `client.guide.js` is a package-local chunk of the client entry (`deps` in the entry registration, synchronous `require('./client.guide.js')`), not a separate module of its own. A cycle is a defect: `core/agentsmd.js` takes its remote-path helpers from `lib/paths.js` instead of `core/batch.js` for exactly that reason.
 
 ## Root modules
 
@@ -96,7 +96,8 @@ Imports point inward: `lib` <- `channel` / `core` <- `server` / `tools` <- `inde
 
 | File | Role |
 |---|---|
-| `client.js` | the whole browser half as one classic script registered on `window.__ModuleLoader__` (combo-loaded classic scripts cannot import siblings, so there is no build chain and no second file); locale-owned copy in the `L = { zh, en }` dictionary; every console section wrapped in the error boundary |
+| `client.js` | the browser half's entry as one classic script registered on `window.__ModuleLoader__` (no build chain; the host's package-local chunk channel serves the second file, `client.guide.js`, listed in the registration deps and required synchronously); locale-owned copy in the `L = { zh, en }` dictionary (the guide's lines come from the chunk and are merged in before `makeTr()`); every console section wrapped in the error boundary |
+| `client.guide.js` | the console page's first-run guide as a package-local chunk: its own `{ id, chunk: 'client.guide.js', factory }` registration exporting `{ zh, en, css, GuideView }` — the `guide.*` zh/en dictionary lines, the guide stylesheet lines (appended inside the entry's one `<style>`), and the guide view (`tr` passed in as a prop); the first-run flag, centered entry and persistent button stay in `client.js` |
 | `noUI.js` | the non-UI twin dictionary `NOUI = { zh, en }`: one `'key': 'text',` entry per line, literal text, `noUI(key)` returns a fresh `{en, zh}` pair and throws on an unknown key; product copy that reaches the user from the host half lives here, never inline and never escaped |
 
 ## Data directories
@@ -151,4 +152,4 @@ The one function-to-test map of this package: each area maps to the test files t
 | `core/safetyrules.js`: the pre-execute red lines (ssh token, PDK string, `dsh-ssh.json`) | `tests/safetyrules.test.mjs` |
 | `client/noUI.js`: the bilingual copy dictionary, key usage parity, no escaped CJK code point in server modules | `tests/noui.test.mjs` |
 | `core/globalstore.js` and `limits.js`: global timing / progress_remote config sections, duration parsing, console row patch routes, capacity limits table | `tests/globalconfig.test.mjs` |
-| `client/client.js`, `assets/`, `server/dashboard.js` (the vendored list): the first-run guide, the console sections, bilingual copy, vendored packages | `tests/guide.test.mjs` |
+| `client/client.js`, `client/client.guide.js`, `assets/`, `server/dashboard.js` (the vendored list): the first-run guide, the console sections, bilingual copy, vendored packages | `tests/guide.test.mjs` |

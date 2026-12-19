@@ -113,6 +113,17 @@ export async function clientSrc() {
   return clientSource
 }
 
+// The package-local chunk beside client.js: the console page's first-run guide
+// (dictionary lines, stylesheet lines and the GuideView component).
+let guideSource = null
+export async function guideSrc() {
+  if (guideSource === null) {
+    const { readFile } = await import('node:fs/promises')
+    guideSource = await readFile(new URL('../src/client/client.guide.js', import.meta.url), 'utf8')
+  }
+  return guideSource
+}
+
 // Every listed key must appear exactly twice (once in zh, once in en). The full
 // zh/en key-set equality lives in entry.test.mjs; this catches a listed key
 // missing from one language or gaining a stray third copy.

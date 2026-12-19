@@ -123,6 +123,7 @@ test('packaging contract: client half declared and whitelisted', async () => {
 
 test('client half: syntax valid and registers the three tiers', async () => {
   execFileSync(process.execPath, ['--check', new URL('../src/client/client.js', import.meta.url).pathname.replace(/^\/([A-Z]:)/, '$1')])
+  execFileSync(process.execPath, ['--check', new URL('../src/client/client.guide.js', import.meta.url).pathname.replace(/^\/([A-Z]:)/, '$1')])
   const src = await readFile(new URL('../src/client/client.js', import.meta.url), 'utf8')
   assert.ok(src.includes("window.__ModuleLoader__.load"), 'must register as a classic script')
   assert.ok(src.includes("exports.apply = apply"), 'must export apply for the loader')
@@ -170,7 +171,8 @@ test('client half: simulation tool cards keyed by exact wire tool names', async 
   assert.ok(src.includes('hams-toolview'), 'card display toggle must persist via localStorage')
   assert.ok(src.includes('TOOLVIEW_EVENT'), 'mounted cards must flip without a reload')
   assert.ok(src.includes('DisplaySettingsSection'), 'console page must host the display toggle')
-  assert.ok(src.includes("sec('guide.s6t', 'guide.s6')"), 'guide must cover the tool cards')
+  const guide = await readFile(new URL('../src/client/client.guide.js', import.meta.url), 'utf8')
+  assert.ok(guide.includes("sec('guide.s6t', 'guide.s6')"), 'guide must cover the tool cards')
 })
 
 test('client half: single tab — two-entry strip (project overview + this session)', async () => {
@@ -321,30 +323,36 @@ test('client half: fork adopt awaits session persistence before mounting an inhe
 
 test('client half: zh/en dictionaries keep identical key sets', async () => {
   const src = await readFile(new URL('../src/client/client.js', import.meta.url), 'utf8')
-  const blockKeys = (name) => {
-    const start = src.indexOf(name + ': {')
+  const guide = await readFile(new URL('../src/client/client.guide.js', import.meta.url), 'utf8')
+  const blockKeys = (text, name) => {
+    let start = text.indexOf(name + ': {')
+    if (start < 0) start = text.indexOf(name + ' = {')
     assert.ok(start >= 0, `dict block ${name} must exist`)
-    const open = src.indexOf('{', start)
+    const open = text.indexOf('{', start)
     let depth = 0
     let end = -1
-    for (let i = open; i < src.length; i++) {
-      if (src[i] === '{') depth++
-      else if (src[i] === '}') { depth--; if (depth === 0) { end = i; break } }
+    for (let i = open; i < text.length; i++) {
+      if (text[i] === '{') depth++
+      else if (text[i] === '}') { depth--; if (depth === 0) { end = i; break } }
     }
     const keys = []
     const re = /^\s+'([A-Za-z0-9_.-]+)':/gm
     let mm
-    const body = src.slice(open, end)
+    const body = text.slice(open, end)
     while ((mm = re.exec(body))) keys.push(mm[1])
     return keys
   }
-  const zh = blockKeys('zh')
-  const en = blockKeys('en')
-  assert.equal(zh.length, en.length, 'same key count')
-  assert.deepEqual([...zh].sort(), [...en].sort(), 'same key sets')
-  for (const probe of ['card.agg.line', 'set.toolview', 'guide.s6']) {
-    assert.ok(zh.includes(probe), `zh dictionary must carry ${probe}`)
+  const sameKeys = (text, probes) => {
+    const zh = blockKeys(text, 'zh')
+    const en = blockKeys(text, 'en')
+    assert.equal(zh.length, en.length, 'same key count')
+    assert.deepEqual([...zh].sort(), [...en].sort(), 'same key sets')
+    for (const probe of probes) {
+      assert.ok(zh.includes(probe), `zh dictionary must carry ${probe}`)
+    }
   }
+  sameKeys(src, ['card.agg.line', 'set.toolview', 'tasks.guideDesc'])
+  sameKeys(guide, ['guide.s6', 'guide.s2slurm'])
 })
 
 test('client half: config row titles and hints stay within 80 half-width chars', async () => {

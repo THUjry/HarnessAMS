@@ -5,17 +5,30 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
-import { clientSrc, assertDictKeys } from './helpers.mjs'
+import { clientSrc, guideSrc, assertDictKeys } from './helpers.mjs'
 
 const src = await clientSrc()
+const guide = await guideSrc()
 const dashboardSrc = await readFile(new URL('../src/server/dashboard.js', import.meta.url), 'utf8')
 const indexSrc = await readFile(new URL('../src/index.js', import.meta.url), 'utf8')
 
 test('guide: console page wiring — seen flag, centered first-run state, persistent entry', () => {
   assert.ok(src.includes("'hams-guide-seen'"), 'first-run flag must persist in localStorage')
   assert.ok(src.includes('hams-guidecenter'), 'the centered first-run state needs its layout class')
-  assert.ok(src.includes('function GuideView'), 'the guide view component must exist')
+  assert.ok(guide.includes('function GuideView'), 'the guide view component must live in the chunk')
+  assert.ok(!src.includes('function GuideView'), 'the entry must not carry the guide view any more')
   assert.ok(/function guideSeenMark\(\)/.test(src), 'seen-flag writer must exist')
+  // the chunk is registered and loaded through the host's package-local chunk
+  // channel: the entry lists it in its deps and requires it synchronously
+  assert.ok(src.includes("deps: ['./client.guide.js']"), 'entry registration must list the chunk in its deps')
+  assert.ok(src.includes("const guide = require('./client.guide.js')"), 'entry must require the chunk synchronously')
+  assert.ok(guide.includes("id: 'dsh-harnessams'"), 'chunk registers under the same package id')
+  assert.ok(guide.includes("chunk: 'client.guide.js'"), 'chunk registration must name the chunk file')
+  assert.ok(guide.includes('return { zh, en, css, GuideView }'), 'chunk exports its four surfaces')
+  assert.ok(src.includes('guide.GuideView'), 'the console page renders the chunk component')
+  assert.ok(src.includes('Object.assign(L.zh, guide.zh)'), 'entry merges the chunk dictionary lines')
+  assert.equal([...src.matchAll(/'(guide\.[a-zA-Z0-9.]+)':/g)].length, 0,
+    'the entry must carry no guide.* dictionary lines')
 })
 
 test('console page: settings-style core config and display sections', () => {
@@ -42,11 +55,11 @@ test('console page: settings-style core config and display sections', () => {
 })
 
 test('guide: bilingual copy — every key exactly twice, slurm marked not supported', () => {
-  const keys = [...src.matchAll(/'(guide\.[a-zA-Z0-9.]+)':/g)].map((m) => m[1])
+  const keys = [...guide.matchAll(/'(guide\.[a-zA-Z0-9.]+)':/g)].map((m) => m[1])
   assert.ok(keys.length >= 14, 'the guide key set must be present, found ' + keys.length)
-  assertDictKeys(src, [...new Set(keys)])
-  assert.match(src, /'guide\.s2slurm': '[^']*\u6682\u4e0d\u652f\u6301/, 'slurm must be marked \u6682\u4e0d\u652f\u6301 in zh')
-  assert.match(src, /'guide\.s2slurm': '[^']*not supported/, 'slurm must be marked not supported in en')
+  assertDictKeys(guide, [...new Set(keys)])
+  assert.match(guide, /'guide\.s2slurm': '[^']*\u6682\u4e0d\u652f\u6301/, 'slurm must be marked \u6682\u4e0d\u652f\u6301 in zh')
+  assert.match(guide, /'guide\.s2slurm': '[^']*not supported/, 'slurm must be marked not supported in en')
   // the start-page guide card description is a dictionary key like the rest
   assertDictKeys(src, ['tasks.guideDesc'])
 })
