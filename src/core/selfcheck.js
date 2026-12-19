@@ -65,7 +65,7 @@ import { healFromGlobalMemory, readSettings, configuredScriptsSource, configPath
 import { reconcileSettings } from './reconcile.js'
 import { updateNodePins, updateLocalFacts, readTimingConfig, readTimingConfigSync } from './globalstore.js'
 import { localEnvFacts } from './checks.js'
-import { ensureProjectScripts, isProjectLocalScriptsRoot } from './scriptStage.js'
+import { ensureProjectScripts, isProjectLocalScriptsRoot } from './scriptTree.js'
 import { parseFacts, syncAgentsMd } from './agentsmd.js'
 import { sanitizeFailed, createDiagnosisSession, injectDiagnosisPrompt } from './diagnose.js'
 import limits from '../limits.js'

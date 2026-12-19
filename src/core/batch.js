@@ -27,7 +27,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { configPath, isUsableScriptsRoot, resolveScriptsSourceInfo, SIM_WORKER_REL } from './settings.js'
-import { listPyTree, listAssets } from './scriptStage.js'
+import { listPyTree, listAssets } from './scriptTree.js'
 import { shq } from '../channel/remote.js'
 import { normalizeRemoteRoot, sanitizeRel } from '../lib/remotepath.js'
 import { atomicWriteSync } from '../lib/io.js'
@@ -91,7 +91,7 @@ export function scriptsRootWarning(projectRoot, overrideArg = null) {
 
 // Every Python script under the worker scripts root (relative POSIX paths).
 // Uploaded as a unit so any worker and its shared modules resolve remotely.
-// The tree walk is scriptStage's listPyTree — the single implementation (the
+// The tree walk is scriptTree's listPyTree — the single implementation (the
 // lazy healer stages the same tree).
 export function pluginScripts(root = simScriptsDir()) {
   return listPyTree(root)
@@ -104,7 +104,7 @@ export function pluginScripts(root = simScriptsDir()) {
 // (.harnessams/scripts + .harnessams/assets) resolve through this one probe,
 // so the upload carries the fallback the remote host needs when numpy is
 // missing (2026-11-24: the live incident had to patch it in by hand).
-// The listing is scriptStage's listAssets — the single implementation.
+// The listing is scriptTree's listAssets — the single implementation.
 export function pluginAssets(root = simScriptsDir()) {
   return listAssets(root).files
 }

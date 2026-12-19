@@ -95,7 +95,7 @@ import {
   pollCommand, postSubmitCommand, readJob, scriptsRootWarning,
   startupLogName, startupTailCommand, submitScriptsRoot, templateUploadPlan, writeJob,
 } from '../core/batch.js'
-import { markScriptsSynced, scriptsSyncKey, scriptsSynced, scriptsTreeFingerprint } from '../core/scriptSync.js'
+import { markScriptsSynced, scriptsSyncKey, scriptsSynced, scriptsTreeFingerprint } from '../core/scriptTree.js'
 import { readTimingConfig, readTimingConfigSync } from '../core/globalstore.js'
 import limits from '../limits.js'
 
@@ -916,7 +916,7 @@ function jobsRegistry(ctx) {
 function planRemoteSubmit(args, runDir, projectPath, target, settings, remotePython) {
   // sync_scripts, three states: false never stages the tree, true stages it
   // now whatever the sync marker says, omitted stages it once per (machine,
-  // remote scripts root) until the local tree changes (core/scriptSync.js).
+  // remote scripts root) until the local tree changes (core/scriptTree.js).
   const syncMode = args.sync_scripts === false ? 'off'
     : args.sync_scripts === true ? 'force' : 'auto'
   const rawScripts = args.remote_scripts_dir
