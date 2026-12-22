@@ -212,4 +212,22 @@ The remaining boundaries:
 
 Please report vulnerabilities through this repo's GitHub private reporting (Security ▸ Report a vulnerability).
 
+## 5. Citation
+
+If you use HarnessAMS in academic work, please cite:
+
+```bibtex
+@software{jiang2026harnessams,
+  title   = {HarnessAMS: A Native Agentic AMS Design Workflow},
+  author  = {Jiang, Ruiyang and Jia, Haikun},
+  year    = {2026},
+  url     = {https://github.com/THUjry/HarnessAMS},
+  note    = {School of Electrical and Information Engineering, Tsinghua University; MIT License}
+}
+```
+
+**Author affiliation:** School of Electrical and Information Engineering, Tsinghua University.
+
+**Contact:** [jiangruiyang@bupt.cn](mailto:jiangruiyang@bupt.cn)
+
 License: [MIT](LICENSE)

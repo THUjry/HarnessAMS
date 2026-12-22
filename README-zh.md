@@ -212,4 +212,22 @@ DSH 是宿主；dsh-ssh 提供远程连接，运行时经工具壳消费（不�
 
 漏洞请使用本仓的 GitHub 私密报告（Security ▸ Report a vulnerability）。
 
+## 5. 引用（Citation）
+
+如在学术工作中使用 HarnessAMS，请引用：
+
+```bibtex
+@software{jiang2026harnessams,
+  title   = {HarnessAMS: A Native Agentic AMS Design Workflow},
+  author  = {Jiang, Ruiyang and Jia, Haikun},
+  year    = {2026},
+  url     = {https://github.com/THUjry/HarnessAMS},
+  note    = {School of Electrical and Information Engineering, Tsinghua University; MIT License}
+}
+```
+
+**作者单位：** School of Electrical and Information Engineering, Tsinghua University。
+
+**Contact:** [jiangruiyang@bupt.cn](mailto:jiangruiyang@bupt.cn)
+
 许可证：[MIT](LICENSE)
